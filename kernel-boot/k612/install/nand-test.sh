@@ -217,6 +217,11 @@ fake; stick; mkstate var/lib/bluetooth/../../../etc/x 2>/dev/null; run
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/call-audio.conf (allowed by state_path_ok)" || bad "call-audio.conf not in NAND_STATE_COPY"
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/webui.conf "*) state_path_ok var/lib/openp2000/webui.conf ;; *) false ;; esac) &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/webui.conf (the web interface on/off setting)" || bad "webui.conf not in NAND_STATE_COPY"
+# the settings of LIVI's configuration that the settings pages keep (research/settings-simplify-and-persist.md)
+(. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/ui-settings.conf "*) state_path_ok var/lib/openp2000/ui-settings.conf ;; *) false ;; esac) &&
+	grep -q '^		OPENP2000_UI_SETTINGS_FILE=\$ROOT/var/lib/openp2000/ui-settings.conf \\$' "$K/initramfs/p2000-autostart" &&
+	grep -q '^UI_SETTINGS=\${UI_SETTINGS:-/newroot/var/lib/openp2000/ui-settings.conf}$' "$K/rootfs/outer/carplay-config.sh" &&
+	ok "NAND_STATE_COPY keeps var/lib/openp2000/ui-settings.conf: the file the UI is told to write and carplay-config.sh reads" || bad "ui-settings.conf: NAND_STATE_COPY, the UI's environment and carplay-config.sh disagree"
 # LIVI's CarPlay accessory identity and pairings (approved 2026-12-07): kept, allowed; its config never
 (. "$K/install/nand-root.sh"; for f in root/.config/LIVI/cp/identity.json root/.config/LIVI/cp/pairings.json root/.config/LIVI/cp/accessory-id; do
 	case " $NAND_STATE_COPY " in *" $f "*) state_path_ok "$f" || exit 1 ;; *) exit 1 ;; esac; done

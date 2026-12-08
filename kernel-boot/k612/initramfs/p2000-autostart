@@ -164,6 +164,7 @@ ui_start() {
 		OPENP2000_CALL_AUDIO_DEFAULT=$ROOT/etc/openp2000/call-audio.conf \
 		OPENP2000_DSP_FILE=$ROOT/var/lib/openp2000/dsp-eq.conf \
 		OPENP2000_DSP_ENABLE=$ROOT/etc/openp2000/dsp-eq.enable \
+		OPENP2000_UI_SETTINGS_FILE=$ROOT/var/lib/openp2000/ui-settings.conf \
 		exec "$UI_BIN" --width 1280 --height 480 \
 		--output /tmp/openp2000-ui/out --framebuffer /dev/fb0 --core <> "$FIFO" > /tmp/openp2000-ui/log 2>&1 &)
 }

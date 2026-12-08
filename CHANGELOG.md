@@ -40,6 +40,11 @@ Offline only:
   deployed, not run on a unit).
 - Restoring the complete original system (kernel and root) from a stick
   (never run on the unit).
+- Simpler settings pages (Devices, CarPlay, Car, Audio, System) and the
+  CarPlay settings (auto connect, phone appearance, volumes, camera on
+  reverse gear) kept across power-offs: a proposed UI patch and the boot-side
+  merge, tested on the host, not installed
+  (`kernel-boot/k612/research/settings-simplify-and-persist.md`).
 
 Not working: Android Auto (switched off, never tried), wired CarPlay.
 

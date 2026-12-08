@@ -1,0 +1,1348 @@
+From b8929fd4bdee78c3b4d17e8a173ee42997453bd4 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <yonigozman@mac.lan>
+Date: Wed, 9 Dec 2026 09:40:24 +1100
+Subject: [PATCH] openp2000-ui: simpler P2000 settings tree; kept settings
+ written to a file
+
+The P2000 tree showed rows that do nothing on this unit and spread the few
+that matter over General, Car, Audio and Appearance; and a change to one of
+core's rows was gone after a power-off (the unit writes config.json anew at
+every start). Both through the profile, LIVI's schema files untouched; the
+full tree (OPENP2000_PROFILE=full, a desktop) is as before.
+
+Tree (settings/profile.rs):
+- Devices; CarPlay (the unit's own page: Auto Connect, Phone Appearance,
+  Music / Navigation / Voice assistant / Call volume); Car (Automatic on
+  reverse gear, Reverse Guidelines, Reverse radar); Audio (Equalizer, Call
+  quality); System (About, Web interface, SSH access, Restart last).
+- Hidden: speed and temperature unit, front camera time out, dedicated right
+  view, the wireless CarPlay switch, start page, language, DAB+, system
+  sounds volume, Dark Mode, Overlay Messages.
+- Developer page (same flag as before): car name, fuel type, steering wheel
+  position, CarPlay dock, and Car Setting with the camera type and the
+  reverse condition.
+- New in the profile: PAGES (own top-level pages), MOVE to a page in a given
+  order, LAST, LABELS. The two MCU rows shown on Car are the Car Setting
+  page's own nodes; the page with all six stays where the profile is off.
+  car_setting::is_page also answers for a page that shows some of its rows,
+  so Car gets the MCU values and the 'sent' note in its title.
+
+Kept settings (settings/kept.rs, new):
+- autoConn, appearanceMode, audioVolume, navVolume, voiceAssistantVolume,
+  callVolume, autoSwitchOnReverse: when a page changes one, its value is
+  also written to $OPENP2000_UI_SETTINGS_FILE (key=value, only these keys,
+  only true/false, auto/day/night, 0.00 to 1.00). The unit's boot script
+  reads the file with the same list. Core still gets every change.
+- One write a moment (1.5 s) after the last change, only if the text
+  differs, temporary file + fsync + rename, no command run: a volume turned
+  through 35 steps is one write.
+- Without the variable (desktop, simulator) nothing is read or written.
+
+The simulator's --check follows the tree (CarPlay and Car pages, Developer >
+Car, the kept file after pushes and a volume turn).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../livi-ui-model/src/settings/car_setting.rs |  12 +-
+ .../crates/livi-ui-model/src/settings/kept.rs | 445 ++++++++++++++++++
+ .../crates/livi-ui-model/src/settings/mod.rs  |   1 +
+ .../livi-ui-model/src/settings/profile.rs     | 327 +++++++++----
+ .../livi-ui/examples/openp2000_simulator.rs   | 185 +++++++-
+ 5 files changed, 869 insertions(+), 101 deletions(-)
+ create mode 100644 native/crates/livi-ui-model/src/settings/kept.rs
+
+diff --git a/native/crates/livi-ui-model/src/settings/car_setting.rs b/native/crates/livi-ui-model/src/settings/car_setting.rs
+index 9d675438..9c5672af 100644
+--- a/native/crates/livi-ui-model/src/settings/car_setting.rs
++++ b/native/crates/livi-ui-model/src/settings/car_setting.rs
+@@ -14,6 +14,11 @@
+ // `p2000-mcu-ready --settings-only --send --settings-file <file>` on a
+ // helper thread, so the UI thread never waits for the MCU.
+ //
++// The P2000 settings tree (`settings::profile`) shows Reverse Guidelines and
++// Reverse radar on Car, the camera type and the reverse condition on the
++// Developer page and the two rows this unit has no use for nowhere; the file
++// always holds all six.
++//
+ // The page exists only where the tool does (`available()`); on the desktop
+ // and in the simulator it is not part of the schema. Paths can be moved for
+ // tests: OPENP2000_CAR_SETTINGS_FILE, OPENP2000_CAR_SETTINGS_DEFAULT and
+@@ -243,10 +248,13 @@ pub fn page() -> Node {
+     .icon("car")
+ }
+ 
+-/// Whether the node is the page or one of its rows (what needs the values).
++/// Whether the node is the page, a page showing some of its rows (the P2000
++/// tree has two of them on Car) or one of its rows: what needs the values.
+ pub fn is_page(node: &Node) -> bool {
+     match &node.kind {
+-        Kind::Route { route, .. } => *route == ROUTE,
++        Kind::Route { route, children, .. } => {
++            *route == ROUTE || children.iter().any(|c| c.path.starts_with("mcuCar."))
++        }
+         _ => node.path.starts_with("mcuCar."),
+     }
+ }
+diff --git a/native/crates/livi-ui-model/src/settings/kept.rs b/native/crates/livi-ui-model/src/settings/kept.rs
+new file mode 100644
+index 00000000..be10b699
+--- /dev/null
++++ b/native/crates/livi-ui-model/src/settings/kept.rs
+@@ -0,0 +1,445 @@
++// SPDX-FileCopyrightText: 2026 Yoni Gozman
++// SPDX-License-Identifier: GPL-3.0-or-later
++//
++// OpenP2000 (fork only): the few settings of core's configuration that the
++// P2000 keeps across a power-off.
++//
++// On the unit core's config.json is written anew at every start (it holds the
++// access point's passphrase and is deliberately not in the NAND state), so a
++// row changed on a settings page was back at its default after the next
++// start. The rows of the P2000 tree that are core's (`settings::profile`:
++// CarPlay, and the camera's automatic switch on Car) are therefore also
++// written here, to a small file of their own:
++//
++//   $OPENP2000_UI_SETTINGS_FILE     /newroot/var/lib/openp2000/ui-settings.conf on the unit
++//
++// one `key=value` line per setting that was ever changed on a page, in the
++// order of KEYS. The boot script (`carplay-config.sh` in the P2000 tree)
++// puts the lines it finds valid into config.json; it has the same list and
++// the same ranges, so nothing else can get into core's configuration this
++// way. The file is in the NAND state (`NAND_STATE_COPY`).
++//
++// Without the environment variable (a desktop, the simulator: core keeps its
++// own config.json there) nothing is read or written.
++//
++// The flash is written as little as possible: the file is written a moment
++// after the last change (DEBOUNCE: turning a volume is one write, not one
++// per step), only if its text differs from the file's, with a temporary
++// file, a flush and a rename. No command is run.
++
++use std::io::Write;
++use std::path::{Path, PathBuf};
++use std::sync::Mutex;
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::time::{Duration, Instant};
++
++use serde_json::Value;
++
++use crate::settings::view::Change;
++
++pub const FILE_ENV: &str = "OPENP2000_UI_SETTINGS_FILE";
++/// How long after the last change the file is written.
++pub const DEBOUNCE: Duration = Duration::from_millis(1500);
++/// Tests: another wait, in milliseconds.
++pub const DEBOUNCE_ENV: &str = "OPENP2000_UI_SETTINGS_DEBOUNCE_MS";
++/// A file longer than this is not ours (the boot script's limit too).
++pub const MAX_BYTES: usize = 1024;
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Form {
++    /// `true` or `false`.
++    Switch,
++    /// `auto`, `day` or `night`.
++    Appearance,
++    /// 0.00 to 1.00, two decimals.
++    Level,
++}
++
++/// Core's configuration keys that are kept, and what a value looks like.
++/// The same list, in the same order, is in `carplay-config.sh`.
++pub const KEYS: [(&str, Form); 7] = [
++    ("autoConn", Form::Switch),
++    ("appearanceMode", Form::Appearance),
++    ("audioVolume", Form::Level),
++    ("navVolume", Form::Level),
++    ("voiceAssistantVolume", Form::Level),
++    ("callVolume", Form::Level),
++    ("autoSwitchOnReverse", Form::Switch),
++];
++
++/// The file's text for a value of core's configuration; `None` for a value
++/// that is not what the key takes.
++pub fn text_of(form: Form, value: &Value) -> Option<String> {
++    match form {
++        Form::Switch => value.as_bool().map(|b| b.to_string()),
++        Form::Appearance => value
++            .as_str()
++            .filter(|s| ["auto", "day", "night"].contains(s))
++            .map(str::to_string),
++        Form::Level => value
++            .as_f64()
++            .filter(|v| (0.0..=1.0).contains(v))
++            .map(|v| format!("{v:.2}")),
++    }
++}
++
++/// Whether a line's value is what the boot script takes for the key.
++pub fn valid(form: Form, text: &str) -> bool {
++    match form {
++        Form::Switch => text == "true" || text == "false",
++        Form::Appearance => ["auto", "day", "night"].contains(&text),
++        Form::Level => {
++            let b = text.as_bytes();
++            let digits = |d: &[u8]| !d.is_empty() && d.len() <= 2 && d.iter().all(u8::is_ascii_digit);
++            match b {
++                [b'0'] | [b'1'] => true,
++                [b'0', b'.', rest @ ..] => digits(rest),
++                [b'1', b'.', rest @ ..] => digits(rest) && rest.iter().all(|&c| c == b'0'),
++                _ => false,
++            }
++        }
++    }
++}
++
++/// One value per key, `None` where the file has none.
++pub type Values = [Option<String>; 7];
++
++/// The valid lines of a file; anything else in it is left out (as the boot
++/// script ignores it). The last valid line of a key counts.
++pub fn parse(text: &str) -> Values {
++    let mut out = Values::default();
++    if text.len() > MAX_BYTES {
++        return out;
++    }
++    for line in text.split('\n') {
++        let Some((key, value)) = line.split_once('=') else {
++            continue;
++        };
++        if let Some(i) = KEYS.iter().position(|(k, _)| *k == key)
++            && valid(KEYS[i].1, value)
++        {
++            out[i] = Some(value.to_string());
++        }
++    }
++    out
++}
++
++pub fn render(values: &Values) -> String {
++    let mut text = String::from(
++        "# Settings kept across power-offs, written by the OpenP2000 settings pages.\n\
++         # carplay-config.sh puts the valid lines into LIVI's config.json at start.\n",
++    );
++    for ((key, _), value) in KEYS.iter().zip(values) {
++        if let Some(value) = value {
++            text += &format!("{key}={value}\n");
++        }
++    }
++    text
++}
++
++/// The file, where one is kept (the unit).
++pub fn file() -> Option<PathBuf> {
++    std::env::var_os(FILE_ENV)
++        .filter(|v| !v.is_empty())
++        .map(PathBuf::from)
++}
++
++fn debounce() -> Duration {
++    std::env::var(DEBOUNCE_ENV)
++        .ok()
++        .and_then(|v| v.parse().ok())
++        .map_or(DEBOUNCE, Duration::from_millis)
++}
++
++struct Pending {
++    /// What the file is to hold; read from the file at the first change.
++    values: Option<Values>,
++    /// When to write; `None`: nothing to write.
++    due: Option<Instant>,
++    /// A thread is waiting to write.
++    waiting: bool,
++}
++
++static PENDING: Mutex<Pending> = Mutex::new(Pending {
++    values: None,
++    due: None,
++    waiting: false,
++});
++static WRITES: AtomicUsize = AtomicUsize::new(0);
++
++/// How often the file was written by this process.
++pub fn writes() -> usize {
++    WRITES.load(Ordering::SeqCst)
++}
++
++/// Looks at the changes on their way to core (they are not taken out): a
++/// kept key's new value is noted and the file written a moment later.
++pub fn observe(changes: &[Change]) {
++    let Some(path) = file() else {
++        return;
++    };
++    let mut found = Vec::new();
++    for change in changes {
++        let Change::Config(patch) = change else {
++            continue;
++        };
++        let Some(object) = patch.as_object() else {
++            continue;
++        };
++        for (i, (key, form)) in KEYS.iter().enumerate() {
++            let Some(value) = object.get(*key) else {
++                continue;
++            };
++            match text_of(*form, value) {
++                Some(text) => found.push((i, text)),
++                None => println!("[ui] kept settings: {key}={value} is not kept (not a value it takes)"),
++            }
++        }
++    }
++    if found.is_empty() {
++        return;
++    }
++    let Ok(mut pending) = PENDING.lock() else {
++        return;
++    };
++    let values = pending.values.get_or_insert_with(|| {
++        std::fs::read_to_string(&path)
++            .map(|text| parse(&text))
++            .unwrap_or_default()
++    });
++    for (i, text) in found {
++        values[i] = Some(text);
++    }
++    pending.due = Some(Instant::now() + debounce());
++    if pending.waiting {
++        return;
++    }
++    pending.waiting = true;
++    drop(pending);
++    let spawned = std::thread::Builder::new()
++        .name("kept-settings".into())
++        .spawn(move || write_when_due(&path));
++    if let Err(e) = spawned {
++        println!("[ui] kept settings: no thread: {e}");
++        if let Ok(mut pending) = PENDING.lock() {
++            pending.waiting = false;
++        }
++    }
++}
++
++/// Sleeps until no change has come for the debounce time, then writes once.
++fn write_when_due(path: &Path) {
++    loop {
++        let wait = {
++            let Ok(mut pending) = PENDING.lock() else {
++                return;
++            };
++            let now = Instant::now();
++            match pending.due {
++                Some(due) if due > now => due - now,
++                _ => {
++                    pending.due = None;
++                    let values = pending.values.clone().unwrap_or_default();
++                    // Written under the lock: a change that comes meanwhile
++                    // waits and starts a thread of its own after.
++                    save(path, &values);
++                    pending.waiting = false;
++                    return;
++                }
++            }
++        };
++        std::thread::sleep(wait);
++    }
++}
++
++/// Writes the file unless it already has this text.
++fn save(path: &Path, values: &Values) {
++    let text = render(values);
++    if std::fs::read_to_string(path).is_ok_and(|now| now == text) {
++        return;
++    }
++    match write_atomic(path, &text) {
++        Ok(()) => {
++            WRITES.fetch_add(1, Ordering::SeqCst);
++            println!(
++                "[ui] kept settings: wrote {} ({})",
++                path.display(),
++                text.lines().skip(2).collect::<Vec<_>>().join(" ")
++            );
++        }
++        Err(e) => println!("[ui] kept settings: cannot write {}: {e}", path.display()),
++    }
++}
++
++/// Temporary file in the same directory, flushed, then renamed over the file.
++fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
++    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
++        std::fs::create_dir_all(dir)?;
++    }
++    let tmp = path.with_extension("conf.tmp");
++    let result = (|| {
++        let mut f = std::fs::File::create(&tmp)?;
++        f.write_all(text.as_bytes())?;
++        f.sync_all()?;
++        std::fs::rename(&tmp, path)
++    })();
++    if result.is_err() {
++        let _ = std::fs::remove_file(&tmp);
++    }
++    result
++}
++
++/// Waits (tests) until nothing is left to write.
++pub fn wait_idle(limit: Duration) -> bool {
++    let start = Instant::now();
++    while start.elapsed() < limit {
++        if PENDING.lock().is_ok_and(|p| !p.waiting) {
++            return true;
++        }
++        std::thread::sleep(Duration::from_millis(10));
++    }
++    false
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    #[test]
++    fn the_keys_are_cores_and_shown_on_the_p2000_pages() {
++        use crate::settings::profile::{Profile, apply_as};
++        // every key is a field of core's configuration, with a value this file can hold
++        let config = serde_json::to_value(livi_core_proto::config::defaults()).unwrap();
++        for (key, form) in KEYS {
++            let value = &config[key];
++            let text = text_of(form, value).unwrap_or_else(|| panic!("{key}: {value}"));
++            assert!(valid(form, &text), "{key}={text}");
++        }
++        // and a row of the P2000 tree: CarPlay's six and Car's switch, nothing else of core's
++        let tree = apply_as(
++            crate::settings::raw_schema(),
++            Profile {
++                p2000: true,
++                developer: false,
++            },
++        );
++        let rows = |route: &str| -> Vec<&'static str> {
++            let page = tree.children().iter().find(|c| c.route_key() == Some(route)).unwrap();
++            page.children()
++                .iter()
++                .map(|c| c.path)
++                .filter(|p| !p.starts_with("mcuCar."))
++                .collect()
++        };
++        let shown: Vec<_> = rows("carplay").into_iter().chain(rows("car")).collect();
++        let kept: Vec<_> = KEYS.iter().map(|(k, _)| *k).collect();
++        assert_eq!(shown, kept);
++    }
++
++    #[test]
++    fn values_are_what_the_boot_script_takes() {
++        assert_eq!(text_of(Form::Switch, &json!(false)).as_deref(), Some("false"));
++        assert_eq!(text_of(Form::Switch, &json!(1)), None);
++        assert_eq!(text_of(Form::Appearance, &json!("night")).as_deref(), Some("night"));
++        assert_eq!(text_of(Form::Appearance, &json!("pink")), None);
++        assert_eq!(text_of(Form::Level, &json!(0.65)).as_deref(), Some("0.65"));
++        assert_eq!(text_of(Form::Level, &json!(1)).as_deref(), Some("1.00"));
++        assert_eq!(text_of(Form::Level, &json!(0.0)).as_deref(), Some("0.00"));
++        assert_eq!(text_of(Form::Level, &json!(1.01)), None);
++        assert_eq!(text_of(Form::Level, &json!(-0.1)), None);
++        assert_eq!(text_of(Form::Level, &json!("0.5")), None);
++        for good in ["0", "1", "0.5", "0.05", "1.0", "1.00", "0.00"] {
++            assert!(valid(Form::Level, good), "{good}");
++        }
++        for bad in ["", "2", "1.5", "1.01", "0.", ".5", "0.555", "-0.5", "0,5", "1e0", " 0.5", "0.5 ", "0.5\r"] {
++            assert!(!valid(Form::Level, bad), "{bad:?}");
++        }
++        assert!(!valid(Form::Switch, "True") && !valid(Form::Switch, "1"));
++        assert!(!valid(Form::Appearance, "Auto"));
++    }
++
++    #[test]
++    fn a_file_keeps_only_valid_lines_of_listed_keys() {
++        let text = "# c\n\nautoConn=false\nwifiPassword=x\ncallVolume=7\nnavVolume=0.4\nnavVolume=0.30\nappearanceMode=night\"\nhand=1\n";
++        let v = parse(text);
++        assert_eq!(
++            v,
++            [Some("false".into()), None, None, Some("0.30".into()), None, None, None]
++        );
++        assert_eq!(
++            render(&v).lines().skip(2).collect::<Vec<_>>(),
++            ["autoConn=false", "navVolume=0.30"]
++        );
++        assert_eq!(parse(&render(&v)), v);
++        assert_eq!(parse(&"autoConn=false\n".repeat(200)), Values::default(), "too long: not ours");
++        let all = KEYS.map(|(_, form)| {
++            Some(match form {
++                Form::Switch => "false".to_string(),
++                Form::Appearance => "night".to_string(),
++                Form::Level => "0.00".to_string(),
++            })
++        });
++        assert!(render(&all).len() < 400, "{}", render(&all).len());
++    }
++
++    /// Env and files: one test only (the process environment is shared).
++    #[test]
++    fn a_drag_is_one_write_and_only_listed_keys_are_written() {
++        let dir = std::env::temp_dir().join(format!("kept-settings-test-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        let path = dir.join("state/ui-settings.conf");
++        let config = |v: Value| vec![Change::Config(v)];
++
++        // no file named: nothing happens
++        observe(&config(json!({"audioVolume": 0.5})));
++        assert!(wait_idle(Duration::from_secs(1)));
++        assert_eq!(writes(), 0);
++
++        unsafe {
++            std::env::set_var(FILE_ENV, &path);
++            std::env::set_var(DEBOUNCE_ENV, "150");
++        }
++        // changes that are not kept: no file
++        observe(&config(json!({"darkMode": false, "wifiPassword": "x", "mcuCar": {"reverseRadar": 0}})));
++        observe(&config(json!({"audioVolume": 1.5})));
++        observe(&config(json!({"appearanceMode": "pink"})));
++        observe(&[Change::Act(livi_core_proto::message::Action::Quit)]);
++        assert!(wait_idle(Duration::from_secs(1)));
++        assert!(!path.exists() && writes() == 0);
++
++        // a volume turned from 0.95 down to 0.60, one step at a time: one write
++        for step in (60..95).rev() {
++            observe(&config(json!({"audioVolume": f64::from(step) / 100.0})));
++            std::thread::sleep(Duration::from_millis(5));
++        }
++        assert_eq!(writes(), 0, "not before the turning has stopped");
++        assert!(wait_idle(Duration::from_secs(5)));
++        assert_eq!(writes(), 1);
++        let text = std::fs::read_to_string(&path).unwrap();
++        assert_eq!(text.lines().skip(2).collect::<Vec<_>>(), ["audioVolume=0.60"]);
++        assert!(!path.with_extension("conf.tmp").exists());
++
++        // the same value again: the file is not written
++        observe(&config(json!({"audioVolume": 0.6})));
++        assert!(wait_idle(Duration::from_secs(5)));
++        assert_eq!(writes(), 1);
++
++        // other keys join it; the order is KEYS'
++        observe(&config(json!({"autoSwitchOnReverse": false})));
++        observe(&config(json!({"autoConn": false, "appearanceMode": "night", "language": "de"})));
++        assert!(wait_idle(Duration::from_secs(5)));
++        assert_eq!(writes(), 2);
++        let text = std::fs::read_to_string(&path).unwrap();
++        assert_eq!(
++            text.lines().skip(2).collect::<Vec<_>>(),
++            ["autoConn=false", "appearanceMode=night", "audioVolume=0.60", "autoSwitchOnReverse=false"]
++        );
++        assert!(text.len() <= MAX_BYTES);
++        unsafe {
++            std::env::remove_var(FILE_ENV);
++            std::env::remove_var(DEBOUNCE_ENV);
++        }
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++}
+diff --git a/native/crates/livi-ui-model/src/settings/mod.rs b/native/crates/livi-ui-model/src/settings/mod.rs
+index 75db96a1..b83c1fc2 100644
+--- a/native/crates/livi-ui-model/src/settings/mod.rs
++++ b/native/crates/livi-ui-model/src/settings/mod.rs
+@@ -8,6 +8,7 @@ pub mod car_setting;
+ pub mod color;
+ pub mod custom;
+ pub mod dsp_eq;
++pub mod kept;
+ pub mod node;
+ pub mod profile;
+ pub mod restart;
+diff --git a/native/crates/livi-ui-model/src/settings/profile.rs b/native/crates/livi-ui-model/src/settings/profile.rs
+index 2ebcda12..ccae562c 100644
+--- a/native/crates/livi-ui-model/src/settings/profile.rs
++++ b/native/crates/livi-ui-model/src/settings/profile.rs
+@@ -15,7 +15,15 @@
+ //   `/etc/openp2000/developer.enable` or `/var/lib/openp2000/developer.enable`
+ //   exists or `OPENP2000_DEVELOPER=1`. The page mirrors where each row came
+ //   from (Developer > General > Key Bindings, ...).
+-// - MOVE: shown elsewhere (the reverse camera's automatic switch, under Car).
++// - MOVE: shown elsewhere (the reverse camera's automatic switch, under Car;
++//   what the phone's session uses, on the unit's own CarPlay page).
++// - PAGES: the unit's own top-level pages (CarPlay), filled by MOVE.
++// - LAST and LABELS: a row put last on its page; a row named differently.
++//
++// The tree the unit shows (2026-12-09, research/settings-simplify-and-persist.md
++// in the P2000 tree): Devices; CarPlay (auto connect, phone appearance, four
++// volumes); Car (camera on reverse gear, guidelines, radar); Audio (Equalizer,
++// Call quality); System (About, Web interface, SSH access, Restart).
+ //
+ // Everything else stays where it is. A hidden row's configuration key is
+ // untouched: core still reads its value, only the page to change it is gone.
+@@ -69,6 +77,20 @@ pub const DROP: &[&str] = &[
+     "car:redlineRpm",
+     "car:carPlayVehicleClimate",
+     "car:carPlayHlsVideo",
++    // Nothing on this unit reads them: no gauges, no climate, no front or side
++    // camera, one start page, English only, no DAB+ receiver, no system sounds,
++    // one (dark) look, no overlay messages; wireless CarPlay is all there is.
++    "car:speedUnit",
++    "car:temperatureUnit",
++    "car/carSetting:mcuCar.frontCameraTimeout",
++    "car/carSetting:mcuCar.rightView",
++    "general/connections:wirelessCpEnabled",
++    "general:startPage",
++    "general:language",
++    "general/dab",
++    "audio:systemSoundsVolume",
++    "appearance:darkMode",
++    "appearance:overlayMessages",
+     // The unit is updated and switched off by other means.
+     "system/softwareUpdate",
+     "system/poweroff",
+@@ -77,6 +99,14 @@ pub const DROP: &[&str] = &[
+ /// Moved to the Developer page.
+ pub const DEVELOPER: &[&str] = &[
+     "general/connections:oemName",
++    // Set once for the car (the boot script writes the dock, the hand and the
++    // name into core's configuration at every start).
++    "general/connections:carName",
++    "car:carType",
++    "car:hand",
++    "car:carPlayDockPosition",
++    "car/carSetting:mcuCar.reverseCamera",
++    "car/carSetting:mcuCar.reverseCondition",
+     "general/tabSettings/camera:cameraMirror",
+     "general/tabSettings/camera:cameraRotation",
+     "general/tabSettings/camera:cameraId",
+@@ -94,16 +124,39 @@ pub const DEVELOPER: &[&str] = &[
+     "system/logs",
+ ];
+ 
+-/// Shown elsewhere: (row, page it goes to, the row it follows there).
+-pub const MOVE: &[(&str, &str, &str)] = &[(
+-    "general/tabSettings/camera:autoSwitchOnReverse",
+-    "car",
+-    "car:carPlayDockPosition",
+-)];
++/// The unit's own top-level pages: (route, label, icon, the page it follows).
++/// They hold what MOVE sends them.
++pub const PAGES: &[(&str, &str, &str, &str)] = &[("carplay", "CarPlay", "wirelessCp", "devices")];
++
++/// Shown elsewhere: (row, the top-level page it goes to). The rows come first
++/// on that page, in this order.
++pub const MOVE: &[(&str, &str)] = &[
++    ("general/connections:autoConn", "carplay"),
++    ("appearance:appearanceMode", "carplay"),
++    ("audio:audioVolume", "carplay"),
++    ("audio:navVolume", "carplay"),
++    ("audio:voiceAssistantVolume", "carplay"),
++    ("audio:callVolume", "carplay"),
++    ("general/tabSettings/camera:autoSwitchOnReverse", "car"),
++    ("car/carSetting:mcuCar.reverseGuidelines", "car"),
++    ("car/carSetting:mcuCar.reverseRadar", "car"),
++];
+ 
+-/// Choices not offered: (row, option values).
+-pub const OPTIONS_DROPPED: &[(&str, &[&str])] =
+-    &[("general:startPage", &["/telemetry", "/camera"])];
++/// Put last on their page.
++pub const LAST: &[&str] = &["system/restart"];
++
++/// Named differently (the row and its own page): on LIVI's Audio page "Music"
++/// is a volume by its place, on the CarPlay page it has to say so.
++pub const LABELS: &[(&str, &str)] = &[
++    ("audio:audioVolume", "Music volume"),
++    ("audio:navVolume", "Navigation volume"),
++    ("audio:voiceAssistantVolume", "Voice assistant volume"),
++    ("audio:callVolume", "Call volume"),
++];
++
++/// Choices not offered: (row, option values). None now (the start page, the
++/// one row that had some, is not shown).
++pub const OPTIONS_DROPPED: &[(&str, &[&str])] = &[];
+ 
+ pub const DEVELOPER_ROUTE: &str = "developer";
+ pub const DEVELOPER_FLAGS: [&str; 2] = [
+@@ -158,17 +211,23 @@ pub fn apply_as(mut root: Node, profile: Profile) -> Node {
+     if let Kind::Route { children, .. } = &mut root.kind {
+         let taken = std::mem::take(children);
+         *children = sift(taken, "", &mut developer, &mut moved);
+-        for (node, to, after) in moved {
++        for &(route, text, icon, after) in PAGES {
++            let at = children
++                .iter()
++                .position(|c| c.route_key() == Some(after))
++                .map_or(children.len(), |i| i + 1);
++            children.insert(at, Node::route(route, Label::plain(text), Vec::new()).icon(icon));
++        }
++        // First on their page, in MOVE's order (MOVE names only PAGES and
++        // pages `sift` keeps: `filled_later`).
++        moved.sort_by_key(|(order, _)| std::cmp::Reverse(*order));
++        for (order, node) in moved {
+             if let Some(page) = children
+                 .iter_mut()
+-                .find(|c| c.route_key() == Some(to))
++                .find(|c| c.route_key() == Some(MOVE[order].1))
+                 && let Kind::Route { children, .. } = &mut page.kind
+             {
+-                let at = children
+-                    .iter()
+-                    .position(|c| address(to, c) == after)
+-                    .map_or(children.len(), |i| i + 1);
+-                children.insert(at, node);
++                children.insert(0, node);
+             }
+         }
+         // The Call quality page (OpenP2000's own, not in LIVI's tree): last in
+@@ -206,17 +265,24 @@ pub fn address(route: &str, node: &Node) -> String {
+ }
+ 
+ /// Keeps what stays; takes the Developer rows into `developer` (as copies of
+-/// their pages holding only them) and the moved rows into `moved`. A page
+-/// left empty is dropped.
++/// their pages holding only them) and the moved rows into `moved` (with
++/// their place in MOVE). A page left empty is dropped, unless rows are still
++/// to come to it (`filled_later`).
+ fn sift(
+     nodes: Vec<Node>,
+     route: &str,
+     developer: &mut Vec<Node>,
+-    moved: &mut Vec<(Node, &'static str, &'static str)>,
++    moved: &mut Vec<(usize, Node)>,
+ ) -> Vec<Node> {
+     let mut kept = Vec::new();
+     for mut node in nodes {
+         let at = address(route, &node);
++        if let Some(&(_, text)) = LABELS.iter().find(|(row, _)| *row == at) {
++            node.label = Label::plain(text);
++            if node.page_title.is_some() {
++                node.page_title = Some(Label::plain(text));
++            }
++        }
+         if DROP.contains(&at.as_str()) {
+             continue;
+         }
+@@ -224,8 +290,8 @@ fn sift(
+             developer.push(only_kept(node, route));
+             continue;
+         }
+-        if let Some(&(_, to, after)) = MOVE.iter().find(|(row, _, _)| *row == at) {
+-            moved.push((node, to, after));
++        if let Some(order) = MOVE.iter().position(|(row, _)| *row == at) {
++            moved.push((order, node));
+             continue;
+         }
+         if let Some((_, values)) = OPTIONS_DROPPED.iter().find(|(row, _)| *row == at)
+@@ -241,7 +307,7 @@ fn sift(
+             if !inner.is_empty() {
+                 developer.push(with_children(node.clone(), inner));
+             }
+-            if rest.is_empty() {
++            if rest.is_empty() && !filled_later(&at) {
+                 continue;
+             }
+             if let Kind::Route { children, .. } = &mut node.kind {
+@@ -250,9 +316,19 @@ fn sift(
+         }
+         kept.push(node);
+     }
++    let (mut kept, last): (Vec<_>, Vec<_>) = kept
++        .into_iter()
++        .partition(|n| !LAST.contains(&address(route, n).as_str()));
++    kept.extend(last);
+     kept
+ }
+ 
++/// Top-level pages that get rows after `sift`: MOVE's targets, and Audio
++/// (the Call quality page).
++fn filled_later(at: &str) -> bool {
++    at == "audio" || MOVE.iter().any(|(_, to)| *to == at)
++}
++
+ /// A page moved as a whole keeps only what is not dropped on it.
+ fn only_kept(mut node: Node, route: &str) -> Node {
+     let page = address(route, &node);
+@@ -322,42 +398,40 @@ mod tests {
+         out
+     }
+ 
+-    /// The rows the P2000 shows (the approved design), in tree order.
++    /// The rows the P2000 shows (the approved design of 2026-12-09), in tree
++    /// order; the unit's own pages (Car's MCU rows, Equalizer, Call quality,
++    /// Web interface, SSH access) are checked by their own tests.
+     const VISIBLE: &[&str] = &[
+         "devices:bluetoothPairedDevices",
+-        "general/connections:carName",
+-        "general/connections:wirelessCpEnabled",
+-        "general/connections:autoConn",
+-        "general:startPage",
+-        "general:language",
+-        "general/dab:page=DabReceiver",
+-        "general/dab/dab-stations:page=DabStations",
+-        "general/dab:dabGainAuto",
+-        "general/dab:dabGainDb",
+-        "general/dab:dabPpm",
+-        "car:carType",
+-        "car:hand",
+-        "car:speedUnit",
+-        "car:temperatureUnit",
+-        "car:carPlayDockPosition",
++        "carplay:autoConn",
++        "carplay:appearanceMode",
++        "carplay:audioVolume",
++        "carplay:navVolume",
++        "carplay:voiceAssistantVolume",
++        "carplay:callVolume",
+         "car:autoSwitchOnReverse",
+-        "audio:audioVolume",
+-        "audio:navVolume",
+-        "audio:voiceAssistantVolume",
+-        "audio:callVolume",
+-        "audio:systemSoundsVolume",
+-        "appearance:darkMode",
+-        "appearance:overlayMessages",
+-        "appearance:appearanceMode",
+         "system/about:page=About",
+         "system/restart:page=Restart",
+     ];
+ 
++    /// LIVI's tree with the Car Setting page (there only where the tool is).
++    fn raw_with_car_setting() -> Node {
++        let mut raw = raw_schema();
++        if let Kind::Route { children, .. } = &mut raw.kind
++            && let Some(car) = children.iter_mut().find(|c| c.route_key() == Some("car"))
++            && let Kind::Route { children, .. } = &mut car.kind
++            && !children.iter().any(|c| c.route_key() == Some(crate::settings::car_setting::ROUTE))
++        {
++            children.push(crate::settings::car_setting::page());
++        }
++        raw
++    }
++
+     /// Where a row of the P2000 tree is in LIVI's: the Developer page
+     /// mirrors the routes, a MOVE row is named by its new page.
+     fn origin(at: &str) -> String {
+         let at = at.strip_prefix("developer/").unwrap_or(at);
+-        for (row, to, _) in MOVE {
++        for (row, to) in MOVE {
+             let key = row.rsplit_once(':').map_or("", |(_, k)| k);
+             if at == format!("{to}:{key}") {
+                 return row.to_string();
+@@ -378,15 +452,33 @@ mod tests {
+ 
+     #[test]
+     fn every_listed_address_exists_in_livis_tree() {
+-        let raw = addresses(&raw_schema());
++        let raw = addresses(&raw_with_car_setting());
+         let listed = DROP
+             .iter()
+             .chain(DEVELOPER)
+-            .chain(MOVE.iter().map(|(r, _, _)| r))
+-            .chain(MOVE.iter().map(|(_, _, a)| a))
++            .chain(MOVE.iter().map(|(r, _)| r))
++            .chain(LAST)
++            .chain(LABELS.iter().map(|(r, _)| r))
+             .chain(OPTIONS_DROPPED.iter().map(|(r, _)| r));
+         let missing: Vec<_> = listed.filter(|a| !raw.contains(&a.to_string())).collect();
+         assert!(missing.is_empty(), "stale addresses: {missing:?}");
++        // A moved row goes to one of the unit's pages or to a page that stays.
++        for (row, to) in MOVE {
++            assert!(
++                PAGES.iter().any(|p| p.0 == *to) || raw.contains(&to.to_string()),
++                "{row} goes to {to}, which is no page"
++            );
++        }
++        for (route, _, _, after) in PAGES {
++            assert!(!raw.contains(&route.to_string()), "{route} is LIVI's page already");
++            assert!(raw.contains(&after.to_string()), "{route} follows {after}, which is no page");
++        }
++        // No row is listed twice.
++        let mut all: Vec<_> = DROP.iter().chain(DEVELOPER).chain(MOVE.iter().map(|(r, _)| r)).collect();
++        all.sort();
++        let n = all.len();
++        all.dedup();
++        assert_eq!(all.len(), n, "a row is in two of DROP, DEVELOPER and MOVE");
+     }
+ 
+     #[test]
+@@ -395,7 +487,7 @@ mod tests {
+         let shown: Vec<String> = all_rows(&tree)
+             .into_iter()
+             .map(|(a, _)| a)
+-            .filter(|a| !a.starts_with("car/carSetting"))
++            .filter(|a| !a.contains(":mcuCar."))
+             .filter(|a| !a.starts_with("audio/dspEq"))
+             .filter(|a| !a.starts_with("system/webInterface"))
+             .collect();
+@@ -406,8 +498,8 @@ mod tests {
+         let top: Vec<_> = tree.children().iter().filter_map(Node::route_key).collect();
+         assert_eq!(
+             top,
+-            ["devices", "general", "car", "audio", "appearance", "system"],
+-            "Video is empty and gone; no Developer page without the flag"
++            ["devices", "carplay", "car", "audio", "system"],
++            "General, Video and Appearance are empty and gone; no Developer page without the flag"
+         );
+         let audio = tree.children().iter().find(|c| c.route_key() == Some("audio")).unwrap();
+         assert_eq!(
+@@ -433,51 +525,112 @@ mod tests {
+         }
+     }
+ 
++    /// What does nothing on this unit is on no page, with or without the
++    /// Developer flag; core keeps the values it has.
+     #[test]
+-    fn the_p2000_tree_keeps_dab_and_the_start_page_has_no_hidden_pages() {
+-        let tree = apply_as(raw_schema(), P2000);
+-        let general = tree.children().iter().find(|c| c.route_key() == Some("general")).unwrap();
+-        let dab = general.children().iter().find(|c| c.route_key() == Some("dab")).unwrap();
+-        assert_eq!(dab, &crate::settings::schemas::dab::schema(), "the whole DAB+ page");
+-        let start = general.children().iter().find(|c| c.path == "startPage").unwrap();
+-        let Kind::Select { options, .. } = &start.kind else { panic!() };
+-        let values: Vec<_> = options
+-            .iter()
+-            .map(|o| match o.value {
+-                OptionValue::Text(v) => v,
+-                OptionValue::Number(_) => "",
+-            })
+-            .collect();
+-        assert_eq!(values, ["/", "/media", "/settings", "last"]);
++    fn the_p2000_tree_hides_what_this_unit_has_no_use_for() {
++        for profile in [P2000, P2000_DEV] {
++            let tree = apply_as(raw_with_car_setting(), profile);
++            let shown = addresses(&tree);
++            for hidden in [
++                ":speedUnit",
++                ":temperatureUnit",
++                ":mcuCar.frontCameraTimeout",
++                ":mcuCar.rightView",
++                ":wirelessCpEnabled",
++                ":startPage",
++                ":language",
++                "dab",
++                ":systemSoundsVolume",
++                ":darkMode",
++                ":overlayMessages",
++            ] {
++                let found: Vec<_> = shown.iter().filter(|a| a.contains(hidden)).collect();
++                assert!(found.is_empty(), "{hidden} is shown: {found:?}");
++            }
++        }
+     }
+ 
++    /// The CarPlay page is the unit's own: six of LIVI's rows, unchanged but
++    /// for the volumes' names.
+     #[test]
+-    fn the_car_setting_page_stays_when_it_exists() {
+-        let mut raw = raw_schema();
+-        if let Kind::Route { children, .. } = &mut raw.kind
+-            && let Some(car) = children.iter_mut().find(|c| c.route_key() == Some("car"))
+-            && let Kind::Route { children, .. } = &mut car.kind
+-            && !children.iter().any(|c| c.route_key() == Some(crate::settings::car_setting::ROUTE))
+-        {
+-            children.push(crate::settings::car_setting::page());
++    fn the_carplay_page_has_the_session_rows_with_volume_names() {
++        let tree = apply_as(raw_schema(), P2000);
++        let page = &tree.children()[1];
++        assert_eq!(page.route_key(), Some("carplay"));
++        assert_eq!((page.label.text, page.icon), ("CarPlay", Some("wirelessCp")));
++        let labels: Vec<_> = page.children().iter().map(|c| c.label.text).collect();
++        assert_eq!(
++            labels,
++            [
++                "Auto Connect",
++                "Phone Appearance",
++                "Music volume",
++                "Navigation volume",
++                "Voice assistant volume",
++                "Call volume"
++            ]
++        );
++        for row in &page.children()[2..] {
++            assert!(matches!(row.kind, Kind::Slider));
++            assert_eq!(row.page_title.map(|l| l.text), Some(row.label.text));
+         }
+-        let tree = apply_as(raw, P2000);
++        // LIVI's own tree keeps its names.
++        let full = apply_as(raw_schema(), Profile::FULL);
++        let audio = full.children().iter().find(|c| c.route_key() == Some("audio")).unwrap();
++        assert!(audio.children().iter().any(|c| c.label.text == "Music"));
++    }
++
++    /// Car: the camera's automatic switch and the two MCU rows a driver uses;
++    /// the camera type and the reverse condition on the Developer page; the
++    /// Car Setting page itself is gone from Car.
++    #[test]
++    fn the_car_page_has_the_reverse_rows_and_the_rest_is_developer_only() {
++        let tree = apply_as(raw_with_car_setting(), P2000);
+         let car = tree.children().iter().find(|c| c.route_key() == Some("car")).unwrap();
+         let keys: Vec<_> = car.children().iter().map(|c| address("car", c)).collect();
+         assert_eq!(
+             keys,
++            [
++                "car:autoSwitchOnReverse",
++                "car:mcuCar.reverseGuidelines",
++                "car:mcuCar.reverseRadar",
++            ]
++        );
++        let labels: Vec<_> = car.children().iter().map(|c| c.label.text).collect();
++        assert_eq!(labels, ["Automatic on reverse gear", "Reverse Guidelines", "Reverse radar"]);
++        assert!(crate::settings::car_setting::is_page(car), "Car is given the MCU values");
++        let stock = crate::settings::car_setting::page();
++        assert_eq!(&car.children()[1..], &stock.children()[4..], "the stock rows, unchanged");
++
++        let dev = apply_as(raw_with_car_setting(), P2000_DEV);
++        let page = dev.children().last().unwrap();
++        let rows: Vec<_> = all_rows(page)
++            .into_iter()
++            .map(|(a, _)| a)
++            .filter(|a| a.starts_with("car"))
++            .collect();
++        assert_eq!(
++            rows,
+             [
+                 "car:carType",
+                 "car:hand",
+-                "car:speedUnit",
+-                "car:temperatureUnit",
+                 "car:carPlayDockPosition",
+-                "car:autoSwitchOnReverse",
+-                "car/carSetting",
++                "car:page=CarReadings",
++                "car/theme:carPlayTheme",
++                "car/theme:carPlayVehicleModel",
++                "car/carSetting:mcuCar.reverseCamera",
++                "car/carSetting:mcuCar.reverseCondition",
+             ]
+         );
+-        let page = car.children().last().unwrap();
+-        assert_eq!(page, &crate::settings::car_setting::page(), "six MCU rows, unchanged");
++        assert!(all_rows(page).iter().any(|(a, _)| a == "general/connections:carName"));
++
++        // Without the tool (the simulator, a desktop): the automatic switch alone.
++        let tree = apply_as(raw_schema(), P2000);
++        let car = tree.children().iter().find(|c| c.route_key() == Some("car")).unwrap();
++        if !car.children().iter().any(|c| c.path.starts_with("mcuCar.")) {
++            assert_eq!(car.children().len(), 1);
++        }
+     }
+ 
+     #[test]
+@@ -522,7 +675,7 @@ mod tests {
+         let tree = apply_as(raw_schema(), P2000_DEV);
+         for (at, node) in all_rows(&tree) {
+             // the unit's own pages (their tests set files up in the same process)
+-            if at.starts_with("system/webInterface") || at.starts_with("car/carSetting") {
++            if at.starts_with("system/webInterface") || at.contains(":mcuCar.") {
+                 continue;
+             }
+             assert!(!node.path.is_empty(), "{at} has no config key");
+@@ -553,8 +706,8 @@ mod tests {
+             let tree = apply_as(raw.clone(), profile);
+             let system = tree.children().iter().find(|c| c.route_key() == Some("system")).unwrap();
+             let keys: Vec<_> = system.children().iter().map(|c| address("system", c)).collect();
+-            assert_eq!(keys, ["system/about", "system/restart", "system/sshAccess"]);
+-            let page = system.children().last().unwrap();
++            assert_eq!(keys, ["system/about", "system/sshAccess", "system/restart"], "Restart is last");
++            let page = &system.children()[1];
+             assert_eq!(page, &crate::settings::ssh_access::page(), "the page, unchanged");
+             let rows: Vec<_> = all_rows(page).into_iter().map(|(a, _)| a).collect();
+             assert_eq!(rows, [":page=SshAccess"]);
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 6389ef58..685b1926 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -650,6 +650,8 @@ impl Controller {
+                 let _ = tx.send(core_link::Msg::Redraw);
+             }
+         });
++        // What the P2000 keeps across a power-off (a file of its own; core still gets the change).
++        livi_ui_model::settings::kept::observe(&changes);
+         for change in changes {
+             // Shown at once; with a core its answer follows as a state patch.
+             if let Change::Config(patch) = &change {
+@@ -1625,7 +1627,8 @@ fn snapshot(
+ }
+ 
+ /// From the settings root: open Appearance, push Dark Mode twice with the
+-/// controller and touch its box once. Each push flips the value, keeps the
++/// controller and touch its box once (the P2000 tree has no such row: CarPlay,
++/// Auto Connect there, and the file of kept settings is read back after). Each push flips the value, keeps the
+ /// page and the focus, and changes the drawn box; back on the root after.
+ fn toggle_checks(
+     ui: &AppWindow,
+@@ -1633,15 +1636,16 @@ fn toggle_checks(
+     capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+ ) -> Result<(), Box<dyn std::error::Error>> {
+     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+-    let appearance = index_of("Appearance").ok_or("no Appearance row")?;
++    let (page, label) = if Profile::detect().p2000 { ("CarPlay", "Auto Connect") } else { ("Appearance", "Dark Mode") };
++    let appearance = index_of(page).ok_or("no page with a checkbox")?;
+     // The root page has no Back stop: focus stop i is row i.
+     assert_eq!(ui.global::<Focus>().get_main_index(), 0);
+     for _ in 0..appearance {
+         tap(ui, "Down")?;
+     }
+     tap(ui, "Enter")?;
+-    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Appearance");
+-    let row = index_of("Dark Mode").ok_or("no Dark Mode row")?;
++    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), page);
++    let row = index_of(label).ok_or("no checkbox row")?;
+     let checked = || c.borrow().rows[row].checked;
+     let focus = row as i32 + 1; // Back is focus stop 0
+     for _ in 0..focus {
+@@ -1653,7 +1657,7 @@ fn toggle_checks(
+     tap(ui, "Enter")?;
+     assert_eq!(checked(), !before, "a push on a checkbox flips it");
+     assert_eq!(ui.global::<Focus>().get_main_index(), focus, "the focus stays on the row");
+-    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Appearance");
++    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), page);
+     let on = capture("toggle-after")?;
+     assert_ne!(
+         off["frame_fingerprint"], on["frame_fingerprint"],
+@@ -1667,6 +1671,9 @@ fn toggle_checks(
+     assert_eq!(checked(), !before, "touching the box flips it");
+     ui.global::<SettingsState>().invoke_toggle(row as i32);
+     assert_eq!(checked(), before);
++    if Profile::detect().p2000 {
++        kept_checks(ui, c, row, capture)?;
++    }
+     tap(ui, "Escape")?;
+     assert!(c.borrow().route.is_empty());
+     for _ in 0..12 {
+@@ -1675,6 +1682,66 @@ fn toggle_checks(
+     Ok(())
+ }
+ 
++/// `--check`: the file of settings kept across a power-off, in the output directory.
++fn kept_test_files(output: &Path) -> std::io::Result<()> {
++    use livi_ui_model::settings::kept;
++    let dir = output.join("kept-settings-test");
++    let _ = std::fs::remove_dir_all(&dir);
++    std::fs::create_dir_all(&dir)?;
++    // SAFETY: before any other thread exists (called from main, before the UI is built).
++    unsafe {
++        std::env::set_var(kept::FILE_ENV, dir.join("state/ui-settings.conf"));
++        std::env::set_var(kept::DEBOUNCE_ENV, "200");
++    }
++    Ok(())
++}
++
++/// On the P2000's CarPlay page, focus on Auto Connect (row `auto`), after its
++/// four pushes: the file of kept settings holds the switch as it is now, in
++/// one write. Then the music volume, turned down ten steps on its own page:
++/// one more write, with the last level. Back on the CarPlay page after.
++fn kept_checks(
++    ui: &AppWindow,
++    c: &Rc<RefCell<Controller>>,
++    auto: usize,
++    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
++) -> Result<(), Box<dyn std::error::Error>> {
++    use livi_ui_model::settings::kept;
++    let file = kept::file().ok_or("no kept settings test file")?;
++    let lines = || -> Vec<String> {
++        std::fs::read_to_string(&file).unwrap_or_default().lines().filter(|l| !l.starts_with('#')).map(str::to_string).collect()
++    };
++    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
++    let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
++    assert_eq!(labels, ["Auto Connect", "Phone Appearance", "Music volume", "Navigation volume", "Voice assistant volume", "Call volume"]);
++    assert!(kept::wait_idle(Duration::from_secs(5)));
++    let on = c.borrow().rows[auto].checked;
++    assert_eq!(lines(), [format!("autoConn={on}")], "the four pushes, one line");
++    let written = kept::writes();
++    assert!((1..=4).contains(&written), "{written}");
++    // Music volume: its own page, ten steps down.
++    let music = index_of("Music volume").ok_or("no Music volume row")?;
++    for _ in 0..(music - auto) {
++        tap(ui, "Down")?;
++    }
++    tap(ui, "Enter")?;
++    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Music volume");
++    capture("settings-carplay-volume")?;
++    let before = c.borrow().state["config"]["audioVolume"].as_f64();
++    for _ in 0..10 {
++        c.borrow_mut().adjust(ui, -1);
++    }
++    let level = c.borrow().state["config"]["audioVolume"].as_f64().ok_or("the knob does not change the level")?;
++    assert_ne!(Some(level), before);
++    assert!(kept::wait_idle(Duration::from_secs(5)));
++    assert_eq!(lines(), [format!("autoConn={on}"), format!("audioVolume={level:.2}")]);
++    assert_eq!(kept::writes(), written + 1, "ten steps, one write");
++    assert!(!file.with_extension("conf.tmp").exists());
++    tap(ui, "Escape")?;
++    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "CarPlay");
++    Ok(())
++}
++
+ /// Down `n` times then Enter.
+ fn down_enter(ui: &AppWindow, n: usize) -> Result<(), String> {
+     for _ in 0..n {
+@@ -1703,21 +1770,31 @@ fn profile_checks(
+     let full = tree(Profile::FULL);
+     let p2000 = tree(Profile { p2000: true, developer: false });
+     let developer = tree(Profile { p2000: true, developer: true });
+-    let sections = ["Devices", "General", "Car", "Audio", "Appearance", "System"];
++    let sections = ["Devices", "CarPlay", "Car", "Audio", "System"];
+     assert_eq!(root_labels(&full), ["Devices", "General", "Car", "Audio", "Video", "Appearance", "System"]);
+     assert!(full.find(&["general", "windowSettings"]).is_some());
+     assert!(full.find(&["video", "clusterVideo"]).is_some());
+     assert_eq!(root_labels(&p2000), sections);
+-    assert!(p2000.find(&["general", "windowSettings"]).is_none());
+-    assert!(p2000.find(&["general", "gps"]).is_none());
+-    assert!(p2000.find(&["general", "dab"]).is_some(), "DAB+ stays");
++    assert!(p2000.find(&["general"]).is_none() && p2000.find(&["appearance"]).is_none());
++    for key in ["autoConn", "appearanceMode", "audioVolume", "navVolume", "voiceAssistantVolume", "callVolume"] {
++        assert!(p2000.find(&["carplay", key]).is_some(), "{key} is on the CarPlay page");
++    }
+     assert!(p2000.find(&["car", "autoSwitchOnReverse"]).is_some());
++    assert!(p2000.find(&["car", "carType"]).is_none() && p2000.find(&["car", "speedUnit"]).is_none());
++    let system = match p2000.find(&["system"]).and_then(|at| p2000.screen(&at, &Controller::stand_alone_state(), &Strings::new("en"))) {
++        Some(Screen::List { rows, .. }) => rows.into_iter().map(|r| r.label).collect(),
++        _ => Vec::new(),
++    };
++    assert_eq!(system.first().map(String::as_str), Some("About"), "{system:?}");
++    assert_eq!(system.last().map(String::as_str), Some("Restart System"), "Restart is last: {system:?}");
+     assert!(p2000.find(&["audio", "callAudio"]).is_some(), "Call quality is under Audio");
+     assert!(p2000.find(&["callAudio"]).is_none(), "and no longer a section of its own");
+     assert!(p2000.find(&[profile::DEVELOPER_ROUTE]).is_none());
+     assert_eq!(root_labels(&developer), [&sections[..], &["Developer"][..]].concat());
+     assert!(developer.find(&[profile::DEVELOPER_ROUTE, "general", "keyBindings"]).is_some());
+     assert!(developer.find(&[profile::DEVELOPER_ROUTE, "video", "mainVideo"]).is_some());
++    assert!(developer.find(&[profile::DEVELOPER_ROUTE, "car", "hand"]).is_some());
++    assert!(developer.find(&[profile::DEVELOPER_ROUTE, "general", "connections", "carName"]).is_some());
+ 
+     // On the screen: the tree this system has.
+     let detected = Profile::detect();
+@@ -1729,10 +1806,10 @@ fn profile_checks(
+     }
+     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+     for (label, name) in [
+-        ("General", "settings-general"),
++        ("Devices", "settings-devices"),
++        ("CarPlay", "settings-carplay"),
+         ("Car", "settings-car"),
+         ("Audio", "settings-audio"),
+-        ("Appearance", "settings-appearance"),
+         ("System", "settings-system"),
+     ] {
+         down_enter(ui, index_of(label).ok_or(label)?)?;
+@@ -1751,6 +1828,15 @@ fn profile_checks(
+     down_enter(ui, index_of("Developer").ok_or("no Developer row")?)?;
+     assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Developer");
+     capture("settings-developer")?;
++    // Developer > Car: what is set once for the car.
++    down_enter(ui, 1 + index_of("Car").ok_or("no Developer > Car row")?)?;
++    assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Car");
++    let car: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
++    for label in ["Fuel Type", "Steering Wheel Position", "CarPlay Dock", "Car Setting"] {
++        assert!(car.iter().any(|l| l == label), "{label} is on Developer > Car: {car:?}");
++    }
++    capture("settings-developer-car")?;
++    tap(ui, "Escape")?;
+     tap(ui, "Escape")?;
+     c.borrow_mut().settings = live.map_or_else(std::cell::OnceCell::new, std::cell::OnceCell::from);
+     c.borrow_mut().settings_screen(ui);
+@@ -1789,7 +1875,9 @@ fn reverse_auto_checks(
+             // Below the root, Back is focus stop 0.
+             down_enter(ui, at + usize::from(depth > 0))?;
+         }
+-        assert_eq!(ui.global::<SettingsState>().get_title().as_str(), if keys.len() == 2 { "Car" } else { "Reverse Camera" });
++        // On the P2000 the Car page's title also says how the last MCU setting went.
++        let title = ui.global::<SettingsState>().get_title();
++        assert!(if keys.len() == 2 { title.starts_with("Car") } else { title == "Reverse Camera" }, "{title}");
+         tap(ui, "Home")?;
+         Ok(())
+     };
+@@ -2146,6 +2234,7 @@ fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
+ /// choose Gear Position -> Reverse State with the controller and Front camera
+ /// time out -> 15S, then read back the file written (atomically, all six
+ /// lines) and the tool's one call each (`--settings-only --send`).
++/// The P2000 tree has no such page: `car_rows_checks`.
+ fn car_setting_checks(
+     ui: &AppWindow,
+     c: &Rc<RefCell<Controller>>,
+@@ -2174,6 +2263,9 @@ fn car_setting_checks(
+     down(ui, car)?;
+     tap(ui, "Enter")?;
+     assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Car");
++    if Profile::detect().p2000 {
++        return car_rows_checks(ui, c, capture);
++    }
+     let page = index_of("Car Setting").ok_or("no Car Setting row (the tool is there)")?;
+     down(ui, page + 1)?; // Back is focus stop 0
+     tap(ui, "Enter")?;
+@@ -2258,6 +2350,74 @@ fn car_setting_checks(
+     Ok(())
+ }
+ 
++/// The P2000 tree, on Settings > Car: the camera's automatic switch and the
++/// two MCU rows (Reverse Guidelines, Reverse radar) with the image's values,
++/// no Car Setting page. Guidelines turned off with the controller: the file
++/// holds all six lines (the four rows not shown keep the image's values) and
++/// the tool is called once; then a failing tool. Back on the root after.
++fn car_rows_checks(
++    ui: &AppWindow,
++    c: &Rc<RefCell<Controller>>,
++    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
++) -> Result<(), Box<dyn std::error::Error>> {
++    use livi_ui_model::settings::car_setting;
++    let dir = std::env::var_os("OPENP2000_MCU_READY")
++        .map(PathBuf::from)
++        .and_then(|p| p.parent().map(Path::to_path_buf))
++        .ok_or("no car setting test files")?;
++    let file = dir.join("state/car-settings.conf");
++    let calls = || std::fs::read_to_string(dir.join("p2000-mcu-ready.calls")).unwrap_or_default();
++    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
++    let value_of = |label: &str| c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.value.clone());
++    let title = || ui.global::<SettingsState>().get_title().to_string();
++    // Move to a row of the list (focus stop 0 is Back), open it, push its first choice (Off).
++    let turn_off = |label: &str| -> Result<(), Box<dyn std::error::Error>> {
++        let row = index_of(label).ok_or("no such row")? as i32 + 1;
++        let from = ui.global::<Focus>().get_main_index();
++        for _ in 0..(row - from).max(0) {
++            tap(ui, "Down")?;
++        }
++        for _ in 0..(from - row).max(0) {
++            tap(ui, "Up")?;
++        }
++        tap(ui, "Enter")?;
++        assert_eq!(title(), label);
++        tap(ui, "Down")?; // choice 0 is the first stop after Back
++        tap(ui, "Enter")?;
++        assert!(car_setting::wait_idle(Duration::from_secs(10)));
++        c.borrow_mut().redraw_settings(ui);
++        Ok(())
++    };
++    let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
++    assert_eq!(labels, ["Automatic on reverse gear", "Reverse Guidelines", "Reverse radar"]);
++    assert_eq!(value_of("Reverse Guidelines").as_deref(), Some("On"), "the image's default file is shown");
++    assert_eq!(value_of("Reverse radar").as_deref(), Some("On"));
++    assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
++    capture("car-setting")?;
++    turn_off("Reverse Guidelines")?;
++    assert_eq!(value_of("Reverse Guidelines").as_deref(), Some("Off"));
++    assert_eq!(std::fs::read_to_string(&file)?.lines().filter(|l| l.starts_with("0x")).collect::<Vec<_>>(),
++        ["0x83=1", "0x8A=2", "0x84=0", "0x87=0", "0x93=0", "0x94=1"], "all six lines, the hidden rows as the image has them");
++    assert!(!file.with_extension("conf.tmp").exists(), "temporary file renamed away");
++    assert_eq!(calls().lines().count(), 2, "one call: argument line and its settings line");
++    assert!(calls().starts_with(&format!("--settings-only --send --settings-file {}\n", file.display())), "{}", calls());
++    assert_eq!(title(), "Car - sent", "status in the title");
++    capture("car-setting-changed")?;
++    // a failing tool is shown, the choice stays saved
++    std::fs::write(dir.join("p2000-mcu-ready"), "#!/bin/sh\nexit 3\n")?;
++    turn_off("Reverse radar")?;
++    assert_eq!(value_of("Reverse radar").as_deref(), Some("Off"));
++    assert!(std::fs::read_to_string(&file)?.ends_with("0x93=0\n0x94=0\n"));
++    assert_eq!(title(), "Car - not sent: the port cannot transmit");
++    capture("car-setting-error")?;
++    tap(ui, "Escape")?;
++    assert!(c.borrow().route.is_empty());
++    for _ in 0..12 {
++        tap(ui, "Up")?;
++    }
++    Ok(())
++}
++
+ /// `--check`: the Call quality settings files in the output directory.
+ fn call_audio_test_files(output: &Path) -> std::io::Result<()> {
+     let dir = output.join("call-audio-test");
+@@ -3062,6 +3222,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     trace::mark("window size and plain properties");
+     if checking {
+         car_setting_test_files(&output)?;
++        kept_test_files(&output)?;
+         call_audio_test_files(&output)?;
+         dsp_eq_test_files(&output)?;
+         web_setting_test_files(&output)?;
+-- 
+2.50.1 (Apple Git-155)
+

@@ -183,15 +183,38 @@ turn a driver error into 25 blocks marked bad [I design; V code].
 | `var/lib/lockdown` | bind mount | wired CarPlay pair records (`iap2-wired/src/carkit.rs:14-23`) |
 | `root/.local/state/wireplumber` | bind mount | volumes, default devices |
 | `root/.config/LIVI/devices.json` | copied in at start; `p2000-state flash-sync` copies it back every 5 s when it differs | LIVI's known phones (`livi-core/src/services.rs:350-351`, `devices.rs:256-257` writes a `.tmp` and renames it, which a bind-mounted single file cannot survive) |
+| `var/lib/openp2000/ui-settings.conf` | copied in at start, copied back the same way | the seven settings of LIVI's configuration a settings page can change (section 5.1); the UI writes it, `carplay-config.sh` reads it with a whitelist |
 
 Not persisted, by decision: **LIVI's `config.json`** (`~/.config/LIVI`) **and its backup mirror**
 (`~/.local/share/LIVI/config.json`, `livi-core/src/paths.rs:46-57`): both hold `wifiPassword`, the
 access point passphrase from the carry (`rootfs/outer/carplay-config.sh`). They are regenerated at
-every start, so nothing is lost by not storing them; UI settings changed at run time are therefore
-still lost (follow-up: a sanitised settings file merged by `carplay-config.sh`). Nothing from
+every start, so nothing is lost by not storing them. The seven settings of it that a settings page
+can change are kept in a file of their own instead (`var/lib/openp2000/ui-settings.conf`, the table
+above and section 5.1); every other key is what the boot script writes, at every start. Nothing from
 `/carry`, SSH, userdata: `state_path_ok` refuses such names, the nandsim test checks that the fake
 passphrase written into both LIVI files appears nowhere in the raw partition. The state holds
 Bluetooth link keys unencrypted, like any car's head unit.
+
+### 5.1 `ui-settings.conf`: the settings of LIVI's configuration that are kept (2026-12-09)
+
+Full description: `research/settings-simplify-and-persist.md`. In short [V host tests; not on the unit]:
+
+- **What**: `autoConn`, `appearanceMode`, `audioVolume`, `navVolume`, `voiceAssistantVolume`,
+  `callVolume`, `autoSwitchOnReverse`: `key=value` lines, at most 1024 bytes (about 250 in practice),
+  no secret. Only keys a page of the P2000 settings tree changes.
+- **Write** (the UI, outside the root, `OPENP2000_UI_SETTINGS_FILE` from `p2000-autostart`
+  `ui_start`): one write 1.5 s after the last change, only when the text differs, temporary file +
+  `fsync` + rename in `/newroot/var/lib/openp2000` (the RAM overlay). No command is run.
+- **To the flash**: `p2000-state flash-sync` as for the other `NAND_STATE_COPY` files (every 5 s,
+  `cmp` first, `.new` + rename on the `-o sync` UBIFS). A volume turned from one end to the other is
+  one write of one small file; the wear estimate of section 4 covers it many times over.
+- **Read** (`rootfs/outer/carplay-config.sh` `ui_settings`, at every start, after the state files
+  were copied in): whitelist of those seven keys and their values (`true|false`, `auto|day|night`,
+  0 to 1 with at most two decimals); anything else is ignored with a note in
+  `/run/p2000-ui-settings.log` and is never an error. Without the file config.json is byte for
+  byte what it was before this change.
+- **Window**: a change is on the flash at most about 7 s later (1.5 s + one sync period); a power
+  cut inside that window loses that change only, the file on the flash stays the previous whole one.
 
 ## 6. Tests
 

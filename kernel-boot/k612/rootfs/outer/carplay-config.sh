@@ -12,7 +12,11 @@
 # wifiType, wifiChannel, wifiChannelWidth and country, so that LIVI describes the access point
 # that actually runs and never "corrects" its config at start (wifi_options.rs). Only those
 # named lines are read for that; a value that does not parse leaves LIVI's default.
-# Test hooks (offline test on the host): HOSTAPD_CONFS, OUT.
+# The few settings the settings pages keep across a power-off (config.json itself is written
+# anew here at every start and is not in the NAND state) come from a small file the UI writes,
+# $UI_SETTINGS (research/settings-simplify-and-persist.md): its valid lines are added to the
+# generated values, see ui_settings below. Without that file the output is what it always was.
+# Test hooks (offline test on the host): HOSTAPD_CONFS, OUT, UI_SETTINGS, UI_SETTINGS_LOG.
 set -eu
 OUT=${OUT:-/newroot/root/.config/LIVI/config.json}
 CONFS=${HOSTAPD_CONFS:-"/carry/hostapd.conf /tmp/hostapd-essential.conf"}
@@ -41,6 +45,67 @@ four() {
 	num "$2" "$1"; num "$3" "$1"; num "$4" "$1"; num "$5" "$1"
 	a=$2 b=$3 c=$4 d=$5
 }
+# ui_settings: the JSON lines ('  "key": value,') for the valid lines of $UI_SETTINGS, in the
+# fixed order below; nothing without the file. Only these seven keys, none of which this script
+# writes itself, and only these values (the same list as the UI's settings/kept.rs):
+#   autoConn, autoSwitchOnReverse                        true | false
+#   appearanceMode                                        auto | day | night
+#   audioVolume navVolume voiceAssistantVolume callVolume 0 to 1, at most two decimals
+# Any other key, a value outside that, a line without '=', a file that is not a regular file
+# or is longer than 1024 bytes is ignored with a note (stderr and $UI_SETTINGS_LOG) and is
+# never an error: a damaged file costs the kept settings, not CarPlay. The last valid line of
+# a key counts. The body is a subshell: none of its variables reach the caller, and no exit
+# status of it stops the script.
+UI_SETTINGS=${UI_SETTINGS:-/newroot/var/lib/openp2000/ui-settings.conf}
+UI_SETTINGS_LOG=${UI_SETTINGS_LOG:-/run/p2000-ui-settings.log}
+ui_settings() (
+	set +eu
+	note() {
+		echo "carplay-config: ui-settings: $*" >&2
+		{ echo "$*" >> "$UI_SETTINGS_LOG"; } 2> /dev/null
+	}
+	[ -e "$UI_SETTINGS" ] || exit 0
+	{ true > "$UI_SETTINGS_LOG"; } 2> /dev/null	# (true, not ":": a failed redirection of a special builtin ends the shell)
+	{ [ -f "$UI_SETTINGS" ] && [ -r "$UI_SETTINGS" ]; } || { note "$UI_SETTINGS is not a readable file: ignored"; exit 0; }
+	size=$(wc -c < "$UI_SETTINGS" 2> /dev/null | tr -d ' ')
+	case "$size" in '' | *[!0-9]*) note "the size of $UI_SETTINGS is unknown: ignored"; exit 0 ;; esac
+	[ "$size" -le 1024 ] || { note "$UI_SETTINGS has $size bytes (more than 1024): ignored"; exit 0; }
+	autoConn= appearanceMode= audioVolume= navVolume= voiceAssistantVolume= callVolume= autoSwitchOnReverse=
+	while IFS= read -r line || [ -n "$line" ]; do
+		case "$line" in '' | '#'*) continue ;; esac
+		case "$line" in *=*) ;; *) note "a line without = ignored"; continue ;; esac
+		k=${line%%=*} v=${line#*=}
+		case "$k" in
+		autoConn | autoSwitchOnReverse)
+			case "$v" in true | false) ;; *) note "$k: not true or false, ignored"; continue ;; esac ;;
+		appearanceMode)
+			case "$v" in auto | day | night) ;; *) note "$k: not auto, day or night, ignored"; continue ;; esac ;;
+		audioVolume | navVolume | voiceAssistantVolume | callVolume)
+			case "$v" in 0 | 1 | 0.[0-9] | 0.[0-9][0-9] | 1.0 | 1.00) ;; *) note "$k: not 0 to 1 with at most two decimals, ignored"; continue ;; esac ;;
+		*)
+			case "$k" in '' | *[!A-Za-z0-9_.-]*) note "a line with an unreadable key ignored" ;; *) note "unknown key $k ignored" ;; esac
+			continue ;;
+		esac
+		case "$k" in
+		autoConn) autoConn=$v ;;
+		appearanceMode) appearanceMode=$v ;;
+		audioVolume) audioVolume=$v ;;
+		navVolume) navVolume=$v ;;
+		voiceAssistantVolume) voiceAssistantVolume=$v ;;
+		callVolume) callVolume=$v ;;
+		autoSwitchOnReverse) autoSwitchOnReverse=$v ;;
+		esac
+	done < "$UI_SETTINGS"
+	[ -z "$autoConn" ] || printf '  "autoConn": %s,\n' "$autoConn"
+	[ -z "$appearanceMode" ] || printf '  "appearanceMode": "%s",\n' "$appearanceMode"
+	[ -z "$audioVolume" ] || printf '  "audioVolume": %s,\n' "$audioVolume"
+	[ -z "$navVolume" ] || printf '  "navVolume": %s,\n' "$navVolume"
+	[ -z "$voiceAssistantVolume" ] || printf '  "voiceAssistantVolume": %s,\n' "$voiceAssistantVolume"
+	[ -z "$callVolume" ] || printf '  "callVolume": %s,\n' "$callVolume"
+	[ -z "$autoSwitchOnReverse" ] || printf '  "autoSwitchOnReverse": %s,\n' "$autoSwitchOnReverse"
+	note "applied:${autoConn:+ autoConn=$autoConn}${appearanceMode:+ appearanceMode=$appearanceMode}${audioVolume:+ audioVolume=$audioVolume}${navVolume:+ navVolume=$navVolume}${voiceAssistantVolume:+ voiceAssistantVolume=$voiceAssistantVolume}${callVolume:+ callVolume=$callVolume}${autoSwitchOnReverse:+ autoSwitchOnReverse=$autoSwitchOnReverse}"
+	exit 0
+)
 num "$CP_DPI" CP_DPI
 four CP_SAFE "$CP_SAFE"; st=$a sb=$b sl=$c sr=$d
 four CP_VIEW "$CP_VIEW"; vt=$a vb=$b vl=$c vr=$d
@@ -76,6 +141,10 @@ ap_json=
 "
 [ -n "$cc" ] && ap_json="$ap_json  \"country\": \"$cc\",
 "
+# the kept settings (command substitution drops the last newline; an empty result adds nothing)
+ui_json=$(ui_settings) || ui_json=
+[ -z "$ui_json" ] || ui_json="$ui_json
+"
 {
 	cat <<'EOT'
 {
@@ -107,6 +176,9 @@ EOT
   "projectionViewAreaBottom": $vb,
   "projectionViewAreaLeft": $vl,
   "projectionViewAreaRight": $vr,
+EOT
+	printf '%s' "$ui_json"
+	cat <<'EOT'
   "audioInputDevice": "ark_adc",
   "huVolumeLinkSystem": false
 }
