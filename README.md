@@ -41,6 +41,7 @@ certification is implied.
 - [Features and status](#features-and-status)
 - [Compatibility](#compatibility)
 - [Known gaps and risks](#known-gaps-and-risks)
+- [Safety](#safety)
 - [Roadmap](#roadmap)
 - [Testers and contributions](#testers-and-contributions)
 - [Hardware](#hardware)
@@ -295,6 +296,72 @@ How to read this table:
 - A stick that still holds an `update` file flashes again at every cold
   start. Remove the stick after installing.
 
+## Safety
+
+Read this before you install. The step-by-step guide for a unit that does not
+start is [docs/RECOVERY.md](docs/RECOVERY.md).
+
+**What OpenP2000 writes on the unit**
+
+- The kernel partition (mtd5) and the root file system partition (mtd6).
+  The unit's own U-Boot updater writes them from the USB stick.
+- A small state partition at the end of the flash, for settings and the
+  phone pairing. The running system writes it.
+- The boot logo partition (mtd8), only if you run the separate logo stick.
+  That has not been done on a unit.
+
+**What OpenP2000 never writes**
+
+- The boot loaders: Nboot and Stepldr (mtd0) and both copies of U-Boot
+  (mtd1, mtd2).
+- The U-Boot environment (mtd3). U-Boot's own updater saves a few size
+  values there after each update; OpenP2000 does not write it.
+- The user data partition of the original system (mtd7), and the other
+  vendor partitions.
+- The vehicle MCU's firmware. The MCU is a separate processor.
+
+**Why recovery is expected to work.** U-Boot runs before the kernel at every
+power-on, and it contains the vendor's USB updater. As long as the boot
+loaders are intact, that updater can rewrite the kernel and root partitions
+from a stick, whatever is in them. In the owner's experience on the tested
+car, holding the iDrive knob for about 10 seconds restarts the unit, and a
+restart with a fast USB stick in the port flashes it. **This is not a
+guarantee.** It was tested on one unit, the kernel-only recovery was run
+once, the full recovery of the original system has never been run on a unit,
+and a power loss during a flash has not been tested.
+
+**Flashing**
+
+- Flash with a healthy car battery, with the ignition on and the gear not in
+  reverse. Do not crank the engine or switch the car off while the upgrade
+  screen is up.
+- Keep the vendor's update package for your unit, and prepare and test a
+  recovery stick, before the first install.
+- Take the stick out when the unit is up. A stick with an `update` file
+  flashes again at every cold start.
+
+**Driving**
+
+- The reverse view, its guide lines and the parking sensor display are aids.
+  The live camera picture is not confirmed on the tested car. Do not rely on
+  any of them: look for yourself.
+- Do not operate the settings while driving.
+
+**Security**
+
+- SSH is off by default. The owner switches it on at the unit's screen.
+- The web interface is off by default. It speaks plain http, without
+  encryption, and only on the unit's own Wi-Fi.
+- Each unit makes its own Wi-Fi passphrase; the images carry none. (Built,
+  not yet confirmed on the car.)
+- The unit's Wi-Fi is an access point for the phone. Nothing listens for
+  remote access unless the owner turns it on.
+- Updates come from a USB stick today. U-Boot does not check a signature:
+  anyone with access to the USB port and a prepared stick can reflash the
+  unit. That is also what makes recovery possible. A signed over-the-air
+  update format exists, but no signing key is deployed and it has never run
+  on a unit.
+
 ## Roadmap
 
 No dates and no promises. Roughly in order:
@@ -350,8 +417,10 @@ welcome here.
 
 Testing means flashing experimental software onto your own unit. It can
 leave the unit unusable, and nobody here can repair it for you. Read
-[Known gaps and risks](#known-gaps-and-risks) first, and get the vendor's
-update package for your unit before you start.
+[Known gaps and risks](#known-gaps-and-risks) and [Safety](#safety) first,
+and get the vendor's update package for your unit before you start.
+**Prepare and test the recovery stick first**, as
+[docs/RECOVERY.md](docs/RECOVERY.md) describes, before you install anything.
 
 **A useful test report** says:
 
@@ -417,6 +486,7 @@ In short:
    partition are never written.
 4. **Go back.** A recovery stick made from the vendor's update package puts
    the original kernel, or kernel and root, back. You supply that package.
+   See [docs/RECOVERY.md](docs/RECOVERY.md).
 
 The history of the port, with dated results from the unit, is in
 [docs/KERNEL_612.md](docs/KERNEL_612.md). The earlier Linux 4.19 stage is in
@@ -456,6 +526,7 @@ never committed.
 | [docs/README.md](docs/README.md) | Index of the documentation. |
 | [docs/KERNEL_612.md](docs/KERNEL_612.md) | Linux 6.12 and the OpenP2000 system: what runs, dated results from the unit, open points. |
 | [docs/KERNEL_419.md](docs/KERNEL_419.md) | The earlier Linux 4.19 stage. |
+| [docs/RECOVERY.md](docs/RECOVERY.md) | Recovery guide: what to do when the unit does not start, and how to go back to the original system. |
 | [docs/SSH.md](docs/SSH.md) | SSH access: design, operator keys, host key pinning. |
 | [kernel-boot/PROVENANCE.md](kernel-boot/PROVENANCE.md) | Where each driver and patch in the kernel comes from. |
 | [SOURCE.md](SOURCE.md) | The source that corresponds to an image, and what is not pinned yet. |
