@@ -46,8 +46,18 @@ world() {
 	# /bin/p2000-ssh's "ensure" (install/ssh-access-test.sh tests the real one): Dropbear
 	printf '#!/bin/sh\necho "SSH_ENSURE $*" >> "%s/trace"\necho dropbear > "%s/ps/9000"; echo 9000 > "%s/varrun/dropbear.pid"\n' "$R" "$R" "$R" > "$R/bin/p2000-ssh"
 	chmod 755 "$R/bin/p2000-ssh"; mkdir -p "$R/sshrun"
-	CLOCK=4 LIMIT=200 AP_OK=1 DRV_OK=1 USB_OK=1 AUTO_NET=0 HOSTAPD_DIES=0 EV_AT= EV_CMD=
+	CLOCK=4 LIMIT=200 AP_OK=1 DRV_OK=1 USB_OK=1 AUTO_NET=0 HOSTAPD_DIES=0 EV_AT= EV_CMD= TICK_CMD= DF_FREE=232
 }
+# the flash state mounted read-write at $R/state (without this call there is
+# none, and bootlog.sh must write nothing); ST: its history, its records
+state() { mkdir -p "$R/state"; echo "ubi2:p2000-state $R/state ubifs rw,sync,relatime 0 0" > "$R/mounts"; }
+hist() { cat "$R/state/diag/history" 2>/dev/null; }
+hkinds() { hist | cut -d' ' -f2 | tr '\n' ' '; }
+nrec() { ls "$R/state/diag" 2>/dev/null | grep -c '^rec-'; }
+nsess() { ls "$R/state/diag" 2>/dev/null | grep -c '^sess-'; }
+# LIVI's core log in the fake root: session = a CarPlay session started this boot
+core() { mkdir -p "$R/newroot/tmp"; printf '%s\n' "$@" >> "$R/newroot/tmp/livi-core.log"; }
+session() { core "[  20.8] [helper] [helperd] phone connected mac=DC:A6:32:00:00:2E" "[  31.6] [core] active session #1"; }
 # >>> fake (these helpers are copied into the watcher's harness too)
 carry() {
 	C=$R/carry; mkdir -p "$C"; chmod 700 "$C"
@@ -85,6 +95,10 @@ watch() {
 	cat > "$T/w.sh" <<EOF
 R=$R S=$S CLOCK=$CLOCK LIMIT=$LIMIT AP_OK=$AP_OK DRV_OK=$DRV_OK USB_OK=$USB_OK AUTO_NET=$AUTO_NET HOSTAPD_DIES=$HOSTAPD_DIES
 EV_AT="$EV_AT" EV_CMD="$EV_CMD" USB2=$USB2
+TICK_CMD='$TICK_CMD' DF_FREE=$DF_FREE
+BL_STATE=$R/state BL_MOUNTS=$R/mounts BL_RUN=$R/run BL_STICK=$R/mnt BL_PROC=$R/proc BL_ROOT=$R/newroot BL_BTSHOW=btshow
+WW_ROOT=$R/newroot WW_PROC=$R/proc
+btshow() { tr_ BTSHOW; printf '%s\n' "Controller 00:E0:4C:AA:BB:CC (public)" "	Powered: yes" "	Discoverable: no" "	Pairable: yes"; }
 PATH=$R/bin:\$PATH
 DIAG_DIR=$R/diag DIAG_RUN=$R/run DIAG_CARRY=$R/carry DIAG_LOGS=$R/logs DIAG_TMPROOT=$R/tmp DIAG_SYS=$S DIAG_MNT=$R/mnt DIAG_DEV=$R/dev
 WW_SYS=$S WW_CARRY=$R/carry WW_RUN=$R/run WW_VARRUN=$R/varrun WW_LOGS=$R/logs WW_TMP=$R/tmp WW_HOSTAPD_BIN=$R/hostapd-bin
@@ -92,8 +106,11 @@ WW_STICK=$R/mnt WW_DATA=$R/data WW_HOME=$R/home WW_LEASES=$R/leases WW_SSHRUN=$R
 $(sed -n '/^# >>> fake/,/^# <<< fake/p' "$0")
 PASS=$PASS CRED=$CRED HKEY=$HKEY
 . "$K/install/diag.sh"
+. "$K/install/bootlog.sh"
 . "$T/ww.sh"
 tr_() { echo "\$*" >> "\$R/trace"; }
+sync() { tr_ SYNC; }
+df() { echo "Filesystem 1K-blocks Used Available Use% Mounted on"; echo "ubi2:p2000-state 1000 700 \$DF_FREE 75% /r/state"; }
 ww_up() { echo "\$CLOCK"; }
 diag_up() { echo "\$CLOCK"; }
 say() { tr_ "SAY \$*"; }
@@ -123,6 +140,7 @@ tick() {
 	if [ -s "\$p/unbind" ]; then tr_ "USB_UNBIND \$(cat "\$p/unbind")"; : > "\$p/unbind"; rm -rf "\$S/devices/\$USB2/2-1" "\$S/bus/usb/devices/2-1" "\$S/bus/usb/devices/2-1:1.0" "\$S/class/net/wlan0"; fi
 	if [ -s "\$p/bind" ]; then tr_ "USB_BIND \$(cat "\$p/bind")"; : > "\$p/bind"; [ "\$USB_OK" = 1 ] && { dev_add; dev_bind; }; fi
 	if [ -n "\$EV_AT" ] && [ "\$CLOCK" -ge "\$EV_AT" ]; then EV_AT=; eval "\$EV_CMD"; fi
+	[ -z "\$TICK_CMD" ] || eval "\$TICK_CMD"
 	if [ "\$AUTO_NET" = 1 ] && [ -e "\$S/class/net/wlan0" ] && [ ! -f "\$R/run/p2000-net.status" ]; then good; tr_ INIT_NET_UP; fi
 }
 sleep() { case \$1 in *.*) t=1 ;; *) t=\$1 ;; esac; CLOCK=\$((CLOCK + t)); tick; [ "\$CLOCK" -lt "\$LIMIT" ] || exit 0; }
@@ -219,6 +237,109 @@ world; : > "$R/run/p2000-wifi-watch.off"; LIMIT=120; watch
 world; mkdir -p "$R/mnt"; : > "$R/mnt/p2000-wifi-watch.off"; LIMIT=120; watch
 [ "$(acts)" = 0 ] && [ "$(tc USB_)" = 0 ] && ok "wifi: p2000-wifi-watch.off on a stick: no step" || bad "wifi: stick off $(dump)"
 
+# ---- a network start that never finishes (netstuck) -------------------------------------------
+# init's net_up hangs in "ifconfig wlan0 up": one step stops it, net_up then fails by itself
+# (status 1) and the ordinary ladder brings the access point up
+world; carry; dev_add; dev_bind; : > "$R/run/p2000-carry.started"; spawn ifconfig > /dev/null
+TICK_CMD='[ -f "$R/run/p2000-net.status" ] || pidof ifconfig > /dev/null || { echo 1 > "$R/run/p2000-net.status"; tr_ INIT_NET_FAILED; }'; LIMIT=200; watch
+[ "$(acts)" = 2 ] && ev "step 1 for 'netstuck' (init's network start has not finished 60 s after it began (running: ifconfig)" &&
+	ev "step unstick: stopped ifconfig; init's network start carries on by itself" && [ "$(tc INIT_NET_FAILED)" = 1 ] &&
+	ev "step 2 for 'hostapd'" && ev "recovered by step 2" && [ "$(tc HOSTAPD)" = 1 ] && [ "$(tc DRV_)$(tc USB_)" = 00 ] &&
+	a=$(grep ' wifi: action 1/' "$EV" | cut -d' ' -f1) && [ "$a" -ge 64 ] &&
+	ok "wifi: net_up stuck in ifconfig: after 60 s one step stops it (nothing is started), net_up fails by itself, step 2 brings the access point up" || bad "wifi: netstuck ifconfig $(dump)"
+# net_up hangs in hostapd before it went to the background (no pid file): it is stopped; net_up's
+# own fallback then starts the access point, the watcher starts no hostapd
+world; carry; dev_add; dev_bind; : > "$R/run/p2000-carry.started"; spawn hostapd > /dev/null
+TICK_CMD='[ -f "$R/run/p2000-net.status" ] || pidof hostapd > /dev/null || { good; tr_ INIT_NET_UP; }'; LIMIT=200; watch
+[ "$(acts)" = 1 ] && ev "step unstick: stopped hostapd" && ev "recovered by step 1" && [ "$(tc HOSTAPD)" = 0 ] && [ "$(tc INIT_NET_UP)" = 1 ] &&
+	ok "wifi: net_up stuck in a foreground hostapd: stopped once; init's own fallback starts the access point, the watcher starts none" || bad "wifi: netstuck hostapd $(dump)"
+# net_up hangs after the access point is serving (hostapd has a live pid file): nothing is killed,
+# and no second step ever follows (step 2 would start a second hostapd beside init's)
+world; carry; dev_add; dev_bind; : > "$R/run/p2000-carry.started"; echo up > "$S/class/net/wlan0/operstate"
+spawn hostapd > "$R/varrun/hostapd.pid"; spawn udhcpd > /dev/null; spawn p2000-ssh > /dev/null; LIMIT=400; watch
+[ "$(acts)" = 1 ] && ev "step unstick: nothing to stop (running: hostapd udhcpd p2000-ssh)" && [ "$(tc HOSTAPD)$(tc UDHCPD)$(tc DRV_)$(tc USB_)" = 0000 ] &&
+	[ -f "$R/ps/$(cat "$R/varrun/hostapd.pid")" ] && ev "cause 'netstuck'.*(no recovery step applies)" &&
+	ok "wifi: net_up stuck after the access point serves: the serving hostapd is left alone, one step only, never the network step" || bad "wifi: netstuck serving $(dump)"
+# the watcher's own hostapd starts keep hostapd's messages (its output went nowhere before)
+grep -c 'hostapd -B -t -f [^;|&]*\.conf >> "\$WW_LOGS/hostapd-watch.log" 2>&1' "$K/install/wifi-watch.sh" | grep -q '^2$' &&
+	grep -q '^CONFIG_DEBUG_FILE=y$' "$K/../k419/hostapd/hostapd.config" &&
+	ok "wifi: hostapd started by the watcher logs to hostapd-watch.log; hostapd is built with CONFIG_DEBUG_FILE (-f was ignored without it)" || bad "wifi: hostapd logging"
+
+# ---- what survives the boot (bootlog.sh, called by the watcher) --------------------------------
+# a healthy boot: exactly one appended history line, no record, one sync; the next boot is number 2
+world; state; session; dev_add; dev_bind; EV_AT=12 EV_CMD=good; LIMIT=400; watch
+[ "$(hist | wc -l)" -eq 1 ] && ev "a CarPlay session started within 240 s" && [ "$(tc BTSHOW)" = 0 ] && hist | grep -q -E '^1 ok at=12s steps=0 usb=0 cause=ok k=[A-Za-z0-9._-]+$' && [ "$(nrec)" = 0 ] && [ "$(tc SYNC)" = 1 ] &&
+	[ "$(ls -A "$R/state/diag" | tr '\n' ' ')" = "history " ] && [ "$(acts)" = 0 ] &&
+	ok "bootlog: a healthy boot (access point at 12 s, a CarPlay session) writes one history line and nothing else: no record, one sync, for the whole run" || bad "bootlog: healthy $(hist) $(ls -A "$R/state/diag" 2>&1) sync=$(tc SYNC) $(dump)"
+rm -rf "$T/keep"; cp -R "$R/state" "$T/keep"
+world; state; cp -R "$T/keep/diag" "$R/state/"; dev_add; dev_bind; EV_AT=12 EV_CMD=good; LIMIT=100; watch
+[ "$(hkinds)" = "ok ok " ] && hist | tail -n 1 | grep -q '^2 ok at=12s ' && ok "bootlog: the next healthy boot is number 2, one more line" || bad "bootlog: second boot $(hist)"
+# slow but healthy (the network start finishes at 40 s, after the deadline): still only "ok"
+world; state; carry; dev_add; dev_bind; : > "$R/run/p2000-carry.started"; EV_AT=40 EV_CMD=good; LIMIT=150; watch
+[ "$(hkinds)" = "ok " ] && hist | grep -q '^1 ok at=4[0-9]s steps=0 ' && [ "$(nrec)" = 0 ] && ok "bootlog: a slow healthy start (up at 40 s, no step) is one ok line with its time, no record" || bad "bootlog: slow $(hist)"
+# the chip never enumerates and nothing helps: noap at the deadline, failed after the round; one record
+world; state; : > "$R/run/p2000-carry.started"; USB_OK=0; LIMIT=500; watch
+O=$R/state/diag/rec-1.txt
+[ "$(hkinds)" = "noap failed " ] && hist | grep -q '^1 noap at=30s steps=0 usb=0 cause=nousb ' && hist | grep -q '^1 failed at=[0-9]*s steps=1 usb=1 cause=nousb ' &&
+	[ "$(nrec)" = 1 ] && grep -q '^boot 1: failed at ' "$O" && grep -q '^cause: nousb: no USB device on usb1' "$O" && grep -q "step 4 for 'nousb'" "$O" &&
+	grep -q '^no wlan0$' "$O" && grep -q 'usb 2-1: fake kernel line' "$O" && grep -q '^musb-hdrc.1.auto -> ' "$O" && [ "$(wc -c < "$O")" -le 16384 ] &&
+	[ "$(stat -c %a "$R/state/diag" 2>/dev/null || stat -f %Lp "$R/state/diag")" = 700 ] && ! ls -A "$R/state/diag" | grep -q 'new$' &&
+	ok "bootlog: Wi-Fi chip absent for the whole boot: history noap (30 s) and failed, one record (cause, steps, USB and musb state, events, kernel lines), 0700, under 16 KiB" || bad "bootlog: nousb $(hist) $(ls -A "$R/state/diag" 2>&1) $(head -c 600 "$O" 2>&1)"
+# hostapd never brings the access point up (the cap): noap, failed, gaveup; secrets and addresses never in the record
+world; state; carry; dev_add; dev_bind; : > "$R/run/p2000-carry.started"; echo 1 > "$R/run/p2000-net.status"; AP_OK=0
+{ echo "net: start at 6.3 s"; echo "net: stray $PASS"; echo "net: wpa_passphrase=abcdefgh1234"; echo "wlan0 up as 192.168.43.1"; echo "ssid carplay_eeff"; } > "$R/logs/net.log"
+{ echo "2.0: wlan0: AP-STA-CONNECTED aa:bb:cc:dd:ee:ff"; echo "4.0: login $CRED"; } > "$R/logs/hostapd.log"
+mkdir -p "$R/state/wifi"; echo "statepass$PASS" > "$R/state/wifi/passphrase"; echo "net: again statepass$PASS" >> "$R/logs/net.log"
+LIMIT=700; watch
+O=$R/state/diag/rec-1.txt
+[ "$(hkinds)" = "noap failed gaveup " ] && [ "$(nrec)" = 1 ] && grep -q '^boot 1: gaveup at ' "$O" && grep -q 'watcher: ' "$O" &&
+	! grep -r -q -F -e "$PASS" -e "$CRED" -e "$HKEY" -e abcdefgh1234 "$R/state/diag" && ! grep -r -q -E 'aa:bb:cc:dd:ee:ff|192\.168\.43\.1|carplay_eeff' "$R/state/diag" &&
+	grep -q 'carplay_<id>' "$O" && grep -q 'wlan0 up as <ip4>' "$O" && grep -q 'AP-STA-CONNECTED <addr>' "$O" && grep -q 'running: hostapd=' "$O" &&
+	[ "$(tc SYNC)" -le 20 ] && [ ! -e "$R/diag/bl.watch" ] && [ ! -e "$R/diag/.secrets" ] &&
+	ok "bootlog: no planted secret (passphrase from the carry and the flash state, credential, a key=value line; no carry file), no MAC/IP/network-name suffix in the flash state; three history lines, one record rewritten in place" ||
+	bad "bootlog: cap/secrets $(hist) leak=$(grep -r -l -F -e "$PASS" -e "$CRED" -e "$HKEY" "$R/state/diag" 2>/dev/null | tr '\n' ' ') $(grep -c . "$O" 2>&1) sync=$(tc SYNC)"
+# rtw88 not bound, step 3 recovers: noap then recovered; the record says how
+world; state; dev_add; : > "$R/run/p2000-carry.started"; AUTO_NET=1; LIMIT=150; watch
+[ "$(hkinds)" = "noap recovered " ] && hist | grep -q '^1 recovered at=[0-9]*s steps=1 usb=0 cause=ok ' && grep -q '^boot 1: recovered at ' "$R/state/diag/rec-1.txt" &&
+	grep -q 'recovered by step 3' "$R/state/diag/rec-1.txt" && ok "bootlog: a boot the watcher repaired (step 3): noap, then recovered, with the record of how" || bad "bootlog: recovered $(hist)"
+# up, then hostapd dies at 60 s and step 1 brings it back: ok, down, recovered
+world; state; good; EV_AT=60 EV_CMD='rm -f "$R/ps/$(cat "$R/varrun/hostapd.pid")"'; LIMIT=200; watch
+[ "$(hkinds)" = "ok down recovered " ] && hist | grep -q '^1 down at=[0-9]*s steps=0 usb=0 cause=hostapd ' && [ "$(nrec)" = 1 ] &&
+	ok "bootlog: access point lost later and restarted: ok, down (cause hostapd), recovered; one record" || bad "bootlog: down $(hist)"
+# no flash state (not mounted, or mounted read-only), the off switch, or too little free space: nothing is written
+world; mkdir -p "$R/state"; : > "$R/run/p2000-carry.started"; USB_OK=0; LIMIT=200; watch; a=$(ls -A "$R/state")
+world; mkdir -p "$R/state"; echo "ubi2:p2000-state $R/state ubifs ro,relatime 0 0" > "$R/mounts"; : > "$R/run/p2000-carry.started"; USB_OK=0; LIMIT=200; watch; b=$(ls -A "$R/state")
+world; state; : > "$R/run/p2000-bootlog.off"; : > "$R/run/p2000-carry.started"; USB_OK=0; LIMIT=200; watch; c=$(ls -A "$R/state")
+world; state; DF_FREE=40; : > "$R/run/p2000-carry.started"; USB_OK=0; LIMIT=100; watch; d=$(nrec)$(hkinds)
+[ -z "$a$b$c" ] && [ "$d" = "0noap failed " ] && [ "$(acts)" = 1 ] &&
+	ok "bootlog: nothing written without a read-write flash state or with p2000-bootlog.off; under 96 KiB free only the history lines, no record; the watcher works as before" || bad "bootlog: guards a=$a b=$b c=$c d=$d"
+# the access point is up but no CarPlay session within 240 s: recorded once, in its own slot, no step
+world; state; dev_add; dev_bind; EV_AT=12 EV_CMD='good; spawn bluetoothd > /dev/null'; LIMIT=500; watch
+O=$R/state/diag/sess-1.txt
+[ "$(hkinds)" = "ok nosession " ] && hist | grep -q '^1 nosession at=24[0-9]s steps=0 usb=0 cause=nophone ' && [ "$(nrec)" = 0 ] && [ "$(nsess)" = 1 ] && [ "$(acts)" = 0 ] &&
+	grep -q '^boot 1: nosession at ' "$O" && grep -q '^cause: nophone: no phone connected over Bluetooth and none joined' "$O" && grep -q '^Powered: yes$' "$O" &&
+	grep -q "^core log has 'phone connected': 0$" "$O" && grep -q '^stations with an address on wlan0 (ARP): 0' "$O" && ! grep -q '00:E0:4C' "$O" && [ "$(tc BTSHOW)" = 1 ] &&
+	[ "$(tc HOSTAPD)$(tc DRV_)$(tc USB_)" = 000 ] &&
+	ok "bootlog: access point up, no phone over Bluetooth, no station, no session by 240 s: ok + nosession (nophone), one sess record with the Bluetooth state, no step" || bad "bootlog: nophone $(hist) $(ls -A "$R/state/diag" 2>&1) $(dump)"
+# a phone connected over Bluetooth but never joined the access point; LIVI's log tail is masked
+world; state; dev_add; dev_bind; EV_AT=12 EV_CMD=good; LIMIT=300
+core "[  20.8] [helper] [helperd] phone connected mac=DC:A6:32:00:00:2E" "[  21.0] [core] wifiPassword=$CFGPASS" "[  21.1] [core] waiting for the phone on 192.168.43.1"; watch
+O=$R/state/diag/sess-1.txt
+hist | grep -q '^1 nosession at=24[0-9]s .* cause=btnosta ' && grep -q 'phone connected mac=<addr>' "$O" && grep -q 'waiting for the phone on <ip4>' "$O" &&
+	! grep -r -q -F -e "$CFGPASS" -e DC:A6:32 "$R/state/diag" && grep -q "^core log has 'phone connected': 1$" "$O" &&
+	ok "bootlog: phone on Bluetooth but no station: nosession (btnosta); LIVI's log tail in the record with addresses masked and its secret lines dropped" || bad "bootlog: btnosta $(hist) $(grep -n 'phone\|core' "$O" 2>&1 | head -5)"
+# a station joined (a complete ARP entry on wlan0) but no session; a later nosession boot replaces the slot, rec-* stay
+world; state; mkdir -p "$R/state/diag"; echo "boot 3 record" > "$R/state/diag/rec-3.txt"; echo "boot 4 sess" > "$R/state/diag/sess-4.txt"
+echo "4 nosession at=240s steps=0 usb=0 cause=nophone k=x" > "$R/state/diag/history"
+mkdir -p "$R/proc/net"; printf '%s\n' "IP address       HW type     Flags       HW address            Mask     Device" "192.168.43.20    0x1         0x2         aa:bb:cc:dd:ee:ff     *        wlan0" > "$R/proc/net/arp"
+dev_add; dev_bind; EV_AT=12 EV_CMD=good; LIMIT=300; watch
+hist | tail -n 1 | grep -q '^5 nosession at=24[0-9]s .* cause=stanosession ' && [ "$(ls "$R/state/diag" | tr '\n' ' ')" = "history rec-3.txt sess-5.txt " ] &&
+	grep -q '^stations with an address on wlan0 (ARP): 1' "$R/state/diag/sess-5.txt" && ! grep -q 'aa:bb:cc' "$R/state/diag/sess-5.txt" &&
+	ok "bootlog: a station joined but no session: nosession (stanosession); the one sess slot is replaced, the failed boots' records stay" || bad "bootlog: stanosession $(hist) $(ls "$R/state/diag" | tr '\n' ' ')"
+# a healthy boot's watcher is the same with and without the record: no step, no tool
+world; state; dev_add; dev_bind; EV_AT=12 EV_CMD=good; LIMIT=150; watch
+[ "$(acts)" = 0 ] && [ "$(tc HOSTAPD)$(tc DRV_)$(tc USB_)$(tc IFCONFIG)$(tc UDHCPD)" = 00000 ] && ok "bootlog: on a healthy boot the watcher runs no tool and takes no step (ifconfig is not even read)" || bad "bootlog: healthy tools $(dump)"
+
 # the watcher starts hostapd, udhcpd and Dropbear exactly as init's net_up does
 patch -s -o "$T/init-install" "$K/initramfs/init" "$K/install/init.patch" > /dev/null &&
 	patch -s -o "$T/init" "$T/init-install" "$K/install/init-nand.patch" > /dev/null || bad "wifi: init patches do not apply"
@@ -250,10 +371,14 @@ mkdir -p "$R/newroot/run" "$R/newroot/root/.config/LIVI/cp"
 CPPRIV=c0ffee11c0ffee22c0ffee33c0ffee44c0ffee55c0ffee66c0ffee77c0ffee88 CPPEER=feedbeef01feedbeef02feedbeef03feedbeef04feedbeef05feedbeef06feed
 printf '{"priv":"%s","pub":"ab","pi":"5b0e6a2c-fake"}' "$CPPRIV" > "$R/newroot/root/.config/LIVI/cp/identity.json"
 printf '{"phone-1":"%s"}' "$CPPEER" > "$R/newroot/root/.config/LIVI/cp/pairings.json"
+mkdir -p "$R/state/diag"; echo "7 noap at=30s steps=0 usb=0 cause=nousb k=6.12.118-install-nand" > "$R/state/diag/history"
+echo "boot 7: noap at 30 s; earlier record line" > "$R/state/diag/rec-7.txt"
 cat > "$T/d.sh" <<EOF
 R=$R S=$S
 DIAG_DIR=$R/diag DIAG_RUN=$R/run DIAG_CARRY=$R/carry DIAG_LOGS=$R/logs DIAG_TMPROOT=$R/tmp DIAG_SYS=$S DIAG_ROOT=$R/newroot DIAG_MNT=$R/mnt DIAG_MAX=2000 DIAG_SNAPS=3
+BL_STATE=$R/state BL_MOUNTS=$R/mounts BL_RUN=$R/run BL_STICK=$R/mnt
 . "$K/install/diag.sh"
+. "$K/install/bootlog.sh"
 diag_up() { echo 77.5; }
 dmesg() { printf '%s\n' "[ 1.35] musb-ark e0400000.usb: host mode (controller reset, VBUS power-cycled)" "[ 8.19] p2000-612: wlan0 up as 192.168.43.1 after 8.16 s" \
 	"[ 12.2] p2000-612: access point started (same network name and passphrase as the stock system)" "[ 12.3] p2000-612: stray $PASS" "[ 12.4] p2000-coldboot: sys +1ec: 0 -> 1" "[ 13.0] wlan0: STA 11:22:33:44:55:66 IEEE 802.11: authenticated"; }
@@ -273,12 +398,14 @@ leaks() { for kv in "passphrase=$PASS" "credential=$CRED" "hostkey=$HKEY" "confi
 	bad "diag: leaked: $(leaks)"
 [ ! -e "$O/hostapd.conf" ] && [ ! -e "$O/config.json" ] && [ ! -e "$O/hostkey" ] && [ ! -e "$O/owner.credential" ] && ! ls "$O" | grep -q carry &&
 	[ ! -e "$R/diag/.secrets" ] && [ ! -e "$R/diag/out" ] && ok "diag: no carry file, credential or config.json copied; the secrets list and staging gone from RAM" || bad "diag: files $(ls -a "$O" "$R/diag" | tr '\n' ' ')"
-for f in README.txt summary.txt events.log kmsg-now.txt coldboot.txt net.log hostapd.log dropbear.log autostart.log livi-core.log ui.log done.txt; do
+for f in README.txt summary.txt events.log kmsg-now.txt coldboot.txt net.log hostapd.log dropbear.log autostart.log livi-core.log ui.log bootlog.txt done.txt; do
 	[ -s "$O/$f" ] || { bad "diag: $f missing or empty"; continue; }
 done
 grep -q "^12.40 carplay core start$" "$O/boot-times.txt" && grep -q "^9.80 services bluetoothd ready$" "$O/summary.txt" &&
 	! ls "$O" | grep -q -i 'identity\|pairing' &&
 	ok "diag: the timing record (/run/p2000-boot-times) in boot-times.txt and the summary; no CarPlay identity or pairing file" || bad "diag: boot times $(ls "$O" | tr '\n' ' ')"
+grep -q '^7 noap at=30s ' "$O/bootlog.txt" && grep -q '^== rec-7.txt$' "$O/bootlog.txt" && grep -q 'earlier record line' "$O/bootlog.txt" &&
+	ok "diag: the stick dump carries the flash state's boot history and kept records (bootlog.txt)" || bad "diag: bootlog.txt $(cat "$O/bootlog.txt" 2>&1 | head -5)"
 grep -q "^saved at 77.5 s, " "$O/done.txt" && grep -q "^SAVED " "$T/dout" && [ "$(ls "$O"/kmsg-0*.txt | wc -l)" -eq 3 ] &&
 	ok "diag: summary, record, kernel logs (3 snapshots kept, DIAG_SNAPS), service and LIVI logs written, done.txt last" || bad "diag: layout $(ls "$O" | tr '\n' ' ') $(cat "$T/dout")"
 ! grep -r -q -E 'aa:bb:cc:dd:ee:ff|11:22:33:44:55:66|00:E0:4C|192\.168\.43\.(1|23)|fe80::1c2b' "$O" && grep -q '<addr>' "$O/hostapd.log" && grep -q '<ip4>' "$O/dropbear.log" &&

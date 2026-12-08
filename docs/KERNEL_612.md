@@ -1059,6 +1059,13 @@ The way back is `make-stick.sh --allow-rootfs recovery-root` (never run on the u
   chip on usb1 from reset" risk is the main suspect; unconfirmed). In progress: a RAM
   diagnostic record saved to any stick plugged in later, and a bounded Wi-Fi recovery loop.
 - Also seen: init went quiet only at 135 s (cause under investigation).
+- **2026-12-09, r2 (`bb4da9c8…`), with the watcher installed:** one cold start again showed the
+  home screen but, from the phone's side, no Wi-Fi and no CarPlay for some minutes; the next
+  start was fine. No record (RAM only). Ranked causes, the watcher's gaps (a network start that
+  hangs had no step; hostapd's `-f` log was never written: no `CONFIG_DEBUG_FILE`) and the
+  change built for a later image, not installed and not run on the unit: a boot history and the
+  records of failed or session-less boots kept in the flash state (`install/bootlog.sh`,
+  `p2000-bootlog`): `kernel-boot/k612/research/wifi-no-start-20261209.md`.
 - **CPU, stick-free boot, CarPlay connected** (per-thread sampler over the control socket,
   2 s windows, one read of all `/proc/*/task/*/stat` per window; outputs in
   `logs/session-20261206/cpu-stickfree/`):

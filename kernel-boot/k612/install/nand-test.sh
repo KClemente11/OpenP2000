@@ -116,7 +116,7 @@ STUB
 	        -e "s#/newroot/#$R/newroot/#g" -e "s#/carry.tmp/carry#@CTC@#g" -e "s#/carry#$R/carry#g" -e "s#@CTC@#$R/carry.tmp/carry#g" \
 	        -e 's#\[ -b "\$d" \]#[ -e "$d" ]#' \
 	        -e "s#^\. /lib/p2000/nand-root.sh#. $T/nand-root.sh#" -e "s#^\. /lib/p2000/flash-carry.sh#. $T/flash-carry.sh#" \
-	        -e "s#^\. /lib/p2000/diag.sh#. $K/install/diag.sh; diag_blk() { [ -e \"\\\$1\" ]; }#" -e "s#^\. /lib/p2000/wifi-watch.sh#. $T/wifi-watch.sh#" \
+	        -e "s#^\. /lib/p2000/diag.sh#. $K/install/diag.sh; diag_blk() { [ -e \"\\\$1\" ]; }#" -e "s#^\. /lib/p2000/wifi-watch.sh#. $T/wifi-watch.sh#" -e "s#^\. /lib/p2000/bootlog.sh#. $K/install/bootlog.sh#" \
 	        -e "s#/run/p2000-carry.started#$R/run/carry.started#g" -e 's#< /proc/kmsg#< /dev/null#' > "$T/test.sh"
 	sh "$T/test.sh" > "$T/out" 2>&1
 	# the network start runs in the background: wait for its status (at most ~3 s)

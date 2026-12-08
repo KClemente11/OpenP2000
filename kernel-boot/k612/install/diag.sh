@@ -26,7 +26,9 @@
 # hostapd.conf with the passphrase, Dropbear), /data/p2000-ssh, /run/p2000-ssh
 # and the flash state's ssh/ (password hash, host key), LIVI's
 # config.json, its CarPlay identity and pairings (root/.config/LIVI/cp/),
-# the flash state (/r/state), /tmp/hostapd-essential.conf. Every text that is written goes
+# the flash state (/r/state; only its diag/ directory, the boot history and
+# the records of failed boots that bootlog.sh keeps there, already masked, go
+# into the dump as bootlog.txt), /tmp/hostapd-essential.conf. Every text that is written goes
 # through diag_mask: IPv4/IPv6/MAC addresses masked (openp2000-carplay's rules),
 # lines that look like they carry a secret dropped (openp2000-carplay's rule for
 # the LIVI logs; for the system logs the key=value form of it), and any line
@@ -171,6 +173,10 @@ diag_save() {
 	diag_tail "$DIAG_TMPROOT/openp2000-ui/log" 200 | diag_put ui.log livi
 	{ diag_tail "$DIAG_ROOT/tmp/livi-core.log.1" 200; diag_tail "$DIAG_ROOT/tmp/livi-core.log" 600; } | diag_put livi-core.log livi
 	diag_tail "$DIAG_ROOT/tmp/openp2000-keys.log" 200 | diag_put openp2000-keys.log livi
+	# the boot history and the records of earlier failed boots (bootlog.sh;
+	# masked when they were written, and once more here)
+	diag_tail "$DIAG_LOGS/hostapd-watch.log" 100 | diag_put hostapd-watch.log
+	if type bl_show > /dev/null 2>&1; then bl_show 2>/dev/null | diag_put bootlog.txt; fi
 	diag_secrets_drop
 	echo "P2000 diagnostic record (RAM, masked: no addresses, no secrets). research/wifi-recovery-and-diag.md" > "$dg_o/README.txt"
 	mkdir -p "$dg_d" || { rm -rf "$dg_o"; return 1; }

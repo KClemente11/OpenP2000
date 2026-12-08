@@ -1,0 +1,64 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# p2000-bootlog (NAND-ROOT install kernel, /bin/p2000-bootlog): shows the boot
+# records kept in the flash state (/lib/p2000/bootlog.sh: one history line per
+# boot, the record of the last boots whose access point failed). READ ONLY:
+# it writes nothing to the flash state. Over SSH:
+#
+#   p2000-bootlog          the history and which records are kept
+#   p2000-bootlog last     the newest record
+#   p2000-bootlog rec N    the record(s) of boot N (rec-N: the access point
+#                          failed; sess-N: it was up but no CarPlay session)
+#   p2000-bootlog all      the history and every record
+#   p2000-bootlog now      the record as it would be written now, to the
+#                          terminal only (composed in RAM, nothing is saved)
+#
+# Everything shown was masked when it was written (no addresses, no secrets).
+# research/wifi-no-start-20261209.md.
+set -u
+. "${P2000_DIAG_LIB:-/lib/p2000/diag.sh}"
+. "${P2000_BOOTLOG_LIB:-/lib/p2000/bootlog.sh}"
+
+recs() { { bl_recs rec; bl_recs sess; } | sort -n -u; }
+one() {
+	case $1 in '' | *[!0-9]*) echo "p2000-bootlog: not a boot number: $1" >&2; exit 2 ;; esac
+	found=
+	for f in "$BL_DIR/rec-$1.txt" "$BL_DIR/sess-$1.txt"; do
+		[ -f "$f" ] && [ ! -L "$f" ] || continue
+		found=1; echo "== ${f##*/}"; cat "$f"
+	done
+	[ -n "$found" ] || { echo "p2000-bootlog: no record of boot $1 (kept: $(recs | tr '\n' ' '))" >&2; exit 1; }
+}
+
+case ${1:-show} in
+show)
+	if bl_mounted; then echo "flash state: mounted read-write at $BL_STATE ($(bl_free_kb) KiB free)"
+	else echo "flash state: not mounted read-write at $BL_STATE (nothing is recorded without it)"; fi
+	bl_off && echo "recording is off (p2000-bootlog.off)"
+	echo "this boot: number $(cat "$BL_RUN/p2000-bootlog.n" 2>/dev/null || echo 'not assigned yet (nothing written this boot)'); watcher: $(cat "$BL_RUN/p2000-wifi.status" 2>/dev/null || echo 'no status')"
+	if [ -f "$BL_DIR/history" ] && [ ! -L "$BL_DIR/history" ]; then
+		echo "== history (boot kind at steps usb cause kernel; newest last)"
+		cat "$BL_DIR/history"
+	else
+		echo "no history yet"
+	fi
+	echo "== records kept (p2000-bootlog rec N): access point failed: $(bl_recs rec | tr '\n' ' '); up but no CarPlay session: $(bl_recs sess | tr '\n' ' ')" ;;
+last)
+	n=$(recs | tail -n 1)
+	[ -n "$n" ] || { echo "p2000-bootlog: no record kept" >&2; exit 1; }
+	one "$n" ;;
+rec)
+	one "${2:-}" ;;
+all)
+	bl_show ;;
+now)
+	st=$(cat "$BL_RUN/p2000-wifi.status" 2>/dev/null || echo 'no status')
+	BL_N=$(cat "$BL_RUN/p2000-bootlog.n" 2>/dev/null || echo '?')
+	BL_TAG=ssh
+	export BL_N BL_TAG
+	u=$(diag_up)
+	bl_compose now "${u%%.*}" 0 0 now "asked for over SSH; watcher: $st" ;;
+*)
+	echo "usage: p2000-bootlog [show|last|rec N|all|now]" >&2; exit 2 ;;
+esac

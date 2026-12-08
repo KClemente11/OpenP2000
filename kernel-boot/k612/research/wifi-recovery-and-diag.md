@@ -3,6 +3,11 @@
 Date: 2026-12-06. Offline work only: nothing was sent to, read from or written on the unit.
 Labels: **[V]** verified (file:line, a build or an offline test), **[I]** inference, **[U]** unknown.
 
+> **Follow-up 2026-12-09.** The failure came back on a build that carries this watcher. What the
+> watcher did not cover (a network start that hangs, a phone that never connects although the
+> access point is up, hostapd's log that was never written) and the record that now survives a
+> boot are in `wifi-no-start-20261209.md`.
+
 ## 1. The problem
 
 The stick-free install (our kernel in mtd5, our trimmed root in mtd6) came up once with the UI

@@ -378,7 +378,8 @@ if nand:
              ("lib/p2000/nand-root.sh", "install/nand-root.sh"), ("lib/p2000/flash-carry.sh", "install/flash-carry.sh"),
              ("lib/p2000/diag.sh", "install/diag.sh"), ("lib/p2000/wifi-watch.sh", "install/wifi-watch.sh"),
              ("bin/p2000-state", "install/p2000-state"), ("lib/p2000/addon-root.sh", "install/addon-root.sh"),
-             ("bin/p2000-ssh", "install/p2000-ssh"))
+             ("bin/p2000-ssh", "install/p2000-ssh"), ("lib/p2000/bootlog.sh", "install/bootlog.sh"),
+             ("bin/p2000-bootlog", "install/p2000-bootlog"))
 else:
     say(r.returncode == 0 and files.get("init") == rd(pinit), "initramfs /init is initramfs/init + install/init.patch")
     extra = (("bin/p2000-autostart", "install/p2000-autostart"),)
@@ -549,7 +550,8 @@ printf '%s\n' "$t" | grep '^ok: \|^FAIL: '
 if [ "$VARIANT" = nand ]; then
   sh -n "$K612/install/nand-root.sh" && sh -n "$K612/install/addon-root.sh" && sh -n "$K612/install/flash-carry.sh" && sh -n "$K612/install/p2000-autostart-nand" &&
     sh -n "$K612/install/p2000-state" && sh -n "$K612/install/diag.sh" && sh -n "$K612/install/wifi-watch.sh" && sh -n "$K612/install/p2000-ssh" &&
-    ok "nand: nand-root.sh, flash-carry.sh, diag.sh, wifi-watch.sh, the NAND autostart, p2000-state and p2000-ssh parse" || bad "nand: syntax error"
+    sh -n "$K612/install/bootlog.sh" && sh -n "$K612/install/p2000-bootlog" &&
+    ok "nand: nand-root.sh, flash-carry.sh, diag.sh, bootlog.sh, wifi-watch.sh, the NAND autostart, p2000-state, p2000-bootlog and p2000-ssh parse" || bad "nand: syntax error"
   t=$(sh "$K612/install/nand-test.sh" "$K612" 2>&1); rc=$?
   printf '%s\n' "$t" | grep '^ok: \|^FAIL: '
   [ "$rc" = 0 ] && printf '%s\n' "$t" | grep -q "^ok: nand: NAND root first" && printf '%s\n' "$t" | grep -q "^ok: nand: flash carry: cold start" &&
@@ -560,6 +562,11 @@ if [ "$VARIANT" = nand ]; then
   [ "$rc" = 0 ] && printf '%s\n' "$t" | grep -q "^ok: wifi: good boot" && printf '%s\n' "$t" | grep -q "^ok: wifi: cap" &&
     printf '%s\n' "$t" | grep -q "^ok: diag: no planted secret" && ok "nand: Wi-Fi watcher and diagnostic record offline checks pass" ||
     bad "nand: Wi-Fi watcher and diagnostic record offline checks: $rc failed"
+  t=$(sh "$K612/install/bootlog-test.sh" "$K612" 2>&1); rc=$?
+  printf '%s\n' "$t" | grep '^ok: \|^FAIL: '
+  [ "$rc" = 0 ] && printf '%s\n' "$t" | grep -q "^ok: bootlog: a healthy boot" && printf '%s\n' "$t" | grep -q "^ok: bootlog: no planted secret" &&
+    ok "nand: boot history and failed-boot records (bootlog.sh, p2000-bootlog) offline checks pass" ||
+    bad "nand: boot history and record offline checks: $rc failed"
   t=$(sh "$K612/install/ssh-access-test.sh" "$K612" 2>&1); rc=$?
   printf '%s\n' "$t" | grep '^ok: \|^FAIL: '
   [ "$rc" = 0 ] && printf '%s\n' "$t" | grep -q "^ok: ssh: a new unit: SSH off by default" && printf '%s\n' "$t" | grep -q "^ok: ssh: no password, hash or private key" &&

@@ -279,15 +279,19 @@ grep -q '^file /bin/p2000-autostart /k612/install/p2000-autostart ' "$O/initramf
 # stick root as fallback; the cold-start carry from the flash); /bin/p2000-autostart
 # is install/p2000-autostart-nand with the install autostart as its library;
 # nand-root.sh, flash-carry.sh, diag.sh (the RAM diagnostic record and its
-# hot-plug dump), wifi-watch.sh (the access point's watcher) and p2000-state.
+# hot-plug dump), bootlog.sh (the boot history and failed boots' records in the
+# flash state), wifi-watch.sh (the access point's watcher) and p2000-state.
 if [ "$VARIANT" = nand ]; then
   patch -s -o "$O/p2000-initramfs/init-nand" "$O/p2000-initramfs/init-install" /k612/install/init-nand.patch > /dev/null ||
     die "install/init-nand.patch does not apply to the install init"
   sed -i -e "s#^file /init $O/p2000-initramfs/init-install 0755 0 0\$#file /init $O/p2000-initramfs/init-nand 0755 0 0#" \
       -e 's#^file /bin/p2000-autostart /k612/install/p2000-autostart #file /bin/p2000-autostart /k612/install/p2000-autostart-nand #' \
-      -e 's#^file /lib/p2000/stick-hygiene.sh .*$#&\nfile /lib/p2000/p2000-autostart-install.sh /k612/install/p2000-autostart 0644 0 0\nfile /lib/p2000/nand-root.sh /k612/install/nand-root.sh 0644 0 0\nfile /lib/p2000/flash-carry.sh /k612/install/flash-carry.sh 0644 0 0\nfile /lib/p2000/diag.sh /k612/install/diag.sh 0644 0 0\nfile /lib/p2000/wifi-watch.sh /k612/install/wifi-watch.sh 0644 0 0#' \
+      -e 's#^file /lib/p2000/stick-hygiene.sh .*$#&\nfile /lib/p2000/p2000-autostart-install.sh /k612/install/p2000-autostart 0644 0 0\nfile /lib/p2000/nand-root.sh /k612/install/nand-root.sh 0644 0 0\nfile /lib/p2000/flash-carry.sh /k612/install/flash-carry.sh 0644 0 0\nfile /lib/p2000/diag.sh /k612/install/diag.sh 0644 0 0\nfile /lib/p2000/wifi-watch.sh /k612/install/wifi-watch.sh 0644 0 0\nfile /lib/p2000/bootlog.sh /k612/install/bootlog.sh 0644 0 0#' \
       "$O/initramfs-install-base.list"
   echo "file /bin/p2000-state /k612/install/p2000-state 0755 0 0" >> "$O/initramfs-install-base.list"
+  # The boot history and the records of failed boots in the flash state (bootlog.sh,
+  # sourced by init above) and their read-only viewer (research/wifi-no-start-20261209.md).
+  echo "file /bin/p2000-bootlog /k612/install/p2000-bootlog 0755 0 0" >> "$O/initramfs-install-base.list"
   # The flash state's tool (nand/p2000-statefs.c, research/persistent-state.md): static,
   # with the kernel's own nolibc (about 11 KB; glibc static would be 380 KB). And the
   # host test of the driver's write guard, extracted from the driver source (verify reads it).
@@ -355,6 +359,8 @@ if [ "$VARIANT" = nand ]; then
     grep -q '^file /lib/p2000/flash-carry.sh /k612/install/flash-carry.sh 0644 0 0$' "$O/initramfs-install-base.list" &&
     grep -q '^file /lib/p2000/diag.sh /k612/install/diag.sh 0644 0 0$' "$O/initramfs-install-base.list" &&
     grep -q '^file /lib/p2000/wifi-watch.sh /k612/install/wifi-watch.sh 0644 0 0$' "$O/initramfs-install-base.list" &&
+    grep -q '^file /lib/p2000/bootlog.sh /k612/install/bootlog.sh 0644 0 0$' "$O/initramfs-install-base.list" &&
+    grep -q '^file /bin/p2000-bootlog /k612/install/p2000-bootlog 0755 0 0$' "$O/initramfs-install-base.list" &&
     grep -q '^file /bin/p2000-ssh /k612/install/p2000-ssh 0755 0 0$' "$O/initramfs-install-base.list" &&
     grep -q "^file /bin/p2000-sshkey $O/p2000-initramfs/p2000-sshkey 0755 0 0\$" "$O/initramfs-install-base.list" ||
     die "rewriting the initramfs list for the NAND variant failed"
