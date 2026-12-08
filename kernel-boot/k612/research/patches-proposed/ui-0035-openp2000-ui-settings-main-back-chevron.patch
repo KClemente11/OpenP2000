@@ -1,0 +1,346 @@
+From 30a7cf86304a80294ad7e0f4d0f679d3543cfba6 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <yonigozman@mac.lan>
+Date: Wed, 9 Dec 2026 09:19:11 +1100
+Subject: [PATCH] openp2000-ui: back chevron on the main Settings page
+
+The main Settings page was the only settings page without the header's back
+chevron; the only way out of it was the car's Back key. Now every settings
+page has it, the same header part as before (SettingsHeader, can-back):
+
+- the simulator example (what runs on the unit): can-back is always set. The
+  chevron is the first focus stop, where a page opens, as on the child pages;
+  a push on it leads one page up and from the main page to Home, the way the
+  Back key goes. SettingsState.back was not wired here, so a touch on the
+  chevron did nothing on any page: it now does the same as the push.
+- the livi-ui app: can-back always set as well; on the main page the
+  chevron (knob target or touch) opens Home, as its Back key does. The focus
+  there still starts on the first row, as on its child pages.
+
+--check: the settings checks count Back as stop 0 on the main page too, and
+settings_back_checks covers the chevron on the main page (focus, push, touch,
+Back key, each ending on the unchanged Home frame) and on a child page.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../livi-ui/examples/openp2000_simulator.md   |   7 +-
+ .../livi-ui/examples/openp2000_simulator.rs   | 116 +++++++++++++++---
+ native/crates/livi-ui/src/keys_ui.rs          |   4 +-
+ native/crates/livi-ui/src/settings_ui.rs      |   7 ++
+ .../crates/livi-ui/src/settings_ui/render.rs  |   3 +-
+ 5 files changed, 119 insertions(+), 18 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
+index 44f99de5..0e3056f4 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.md
++++ b/native/crates/livi-ui/examples/openp2000_simulator.md
+@@ -48,6 +48,10 @@ with the focus on CarPlay. With touch, a tile opens its page and the
+ emblem returns Home from any other page (it does nothing on Home). The top
+ bar shows the source or product name, the Bluetooth glyph and the clock.
+ 
++Every settings page has the back chevron in its header, as its first focus
++stop (a page opens with the focus on it): pushed or touched, it leads one page
++up, and from the main Settings page to Home, the same way as the Back key.
++
+ ## Settings on the P2000
+ 
+ On the P2000 (`p2000-mcu-ready` installed, or `OPENP2000_PROFILE=p2000`) the
+@@ -69,7 +73,8 @@ Diagnostic mode atomically exports `frame.png`, packed RGB24 `frame.rgb`,
+ BGRA32 `frame.bgra`, little-endian RGB565 `frame.rgb565`, and `state.json`.
+ Named snapshots add PNG and JSON pairs. `--check` captures native focus
+ across the three home tiles (stopping at the ends), Back on Home doing
+-nothing, each tile's page by knob and by touch, nested settings,
++nothing, each tile's page by knob and by touch, nested settings, the main
++Settings page's back chevron (push, touch and the Back key lead Home),
+ disconnected projection/media, held-select behavior and repeated Home/Back
+ transitions into `dpad-checks.json`. It also verifies returning Home restores
+ the same rendered image.
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 6389ef58..3a8fb6da 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -752,7 +752,9 @@ impl Controller {
+             ssh_access::forget();
+         }
+         let s = ui.global::<SettingsState>();
+-        s.set_can_back(!self.route.is_empty());
++        // Every settings page has the back chevron as its first focus stop:
++        // on a child page it goes one page up, on the main page to Home.
++        s.set_can_back(true);
+         s.set_show_apply(false);
+         s.set_dialog_open(false);
+         s.set_capture_open(false);
+@@ -1634,9 +1636,9 @@ fn toggle_checks(
+ ) -> Result<(), Box<dyn std::error::Error>> {
+     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+     let appearance = index_of("Appearance").ok_or("no Appearance row")?;
+-    // The root page has no Back stop: focus stop i is row i.
++    // Back is focus stop 0 on every page: row i is focus stop i + 1.
+     assert_eq!(ui.global::<Focus>().get_main_index(), 0);
+-    for _ in 0..appearance {
++    for _ in 0..=appearance {
+         tap(ui, "Down")?;
+     }
+     tap(ui, "Enter")?;
+@@ -1675,6 +1677,79 @@ fn toggle_checks(
+     Ok(())
+ }
+ 
++/// The back chevron of the main settings page, as on its child pages: the
++/// first focus stop, where the page opens; a push on it, a touch on it and
++/// the Back key all lead to Home. A child page's chevron, pushed or touched,
++/// leads one page up. From and back to the settings root.
++fn settings_back_checks(
++    ui: &AppWindow,
++    c: &Rc<RefCell<Controller>>,
++    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
++    home: &Value,
++) -> Result<(), Box<dyn std::error::Error>> {
++    let s = ui.global::<SettingsState>();
++    let f = ui.global::<Focus>();
++    let open = |ui: &AppWindow| -> Result<(), String> {
++        tap(ui, "Home")?;
++        tap(ui, "Right")?;
++        tap(ui, "Right")?;
++        tap(ui, "Enter")
++    };
++    let at_root = || {
++        assert_eq!(ui.get_page(), Page::Settings);
++        assert!(c.borrow().route.is_empty());
++        assert!(s.get_can_back(), "the main page has the chevron");
++        assert_eq!(s.get_focus_base(), 1, "and it is a focus stop");
++        assert_eq!(
++            (f.get_zone(), f.get_main_index()),
++            (FocusZone::Main, 0),
++            "on Back, as every page starts"
++        );
++    };
++    let at_home = |name: &str, capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>| -> Result<(), Box<dyn std::error::Error>> {
++        assert_eq!((ui.get_page(), f.get_main_index()), (Page::Home, 0));
++        assert_eq!(capture(name)?["frame_fingerprint"], home["frame_fingerprint"]);
++        Ok(())
++    };
++    // The knob: the chevron is where the page opens, the rows follow it,
++    // and turning back stops on it. A push on it: Home.
++    open(ui)?;
++    at_root();
++    let on_back = capture("settings-back-focused")?;
++    tap(ui, "Down")?;
++    assert_eq!(f.get_main_index(), 1, "the first row");
++    let on_row = capture("settings-back-row")?;
++    assert_ne!(on_back["frame_fingerprint"], on_row["frame_fingerprint"], "the chevron shows its focus");
++    tap(ui, "Up")?;
++    tap(ui, "Up")?;
++    assert_eq!(f.get_main_index(), 0);
++    tap(ui, "Enter")?;
++    at_home("settings-back-push", capture)?;
++    // A touch on it: Home, wherever the focus is.
++    open(ui)?;
++    tap(ui, "Down")?;
++    tap(ui, "Down")?;
++    s.invoke_back();
++    at_home("settings-back-touch", capture)?;
++    // The Back key: Home, as before.
++    open(ui)?;
++    tap(ui, "Down")?;
++    tap(ui, "Escape")?;
++    at_home("settings-back-key", capture)?;
++    // A child page: its chevron, pushed or touched, leads one page up.
++    open(ui)?;
++    down_enter(ui, 1)?;
++    assert!(!c.borrow().route.is_empty());
++    assert_eq!(f.get_main_index(), 0);
++    tap(ui, "Enter")?;
++    at_root();
++    down_enter(ui, 1)?;
++    tap(ui, "Down")?;
++    s.invoke_back();
++    at_root();
++    Ok(())
++}
++
+ /// Down `n` times then Enter.
+ fn down_enter(ui: &AppWindow, n: usize) -> Result<(), String> {
+     for _ in 0..n {
+@@ -1687,7 +1762,7 @@ fn down_enter(ui: &AppWindow, n: usize) -> Result<(), String> {
+ /// P2000's with the Developer page, from the model; then, on the screen, the
+ /// tree this system has (`Profile::detect`), each section drawn
+ /// (`settings-*.png`), and the Developer page with its flag. From and back
+-/// to the settings root, focus on its first row.
++/// to the settings root, focus on its first stop (Back).
+ fn profile_checks(
+     ui: &AppWindow,
+     c: &Rc<RefCell<Controller>>,
+@@ -1735,7 +1810,7 @@ fn profile_checks(
+         ("Appearance", "settings-appearance"),
+         ("System", "settings-system"),
+     ] {
+-        down_enter(ui, index_of(label).ok_or(label)?)?;
++        down_enter(ui, 1 + index_of(label).ok_or(label)?)?;
+         assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);
+         capture(name)?;
+         tap(ui, "Escape")?;
+@@ -1748,7 +1823,7 @@ fn profile_checks(
+     let live = c.borrow_mut().settings.take();
+     c.borrow_mut().settings = std::cell::OnceCell::from(developer);
+     c.borrow_mut().settings_screen(ui);
+-    down_enter(ui, index_of("Developer").ok_or("no Developer row")?)?;
++    down_enter(ui, 1 + index_of("Developer").ok_or("no Developer row")?)?;
+     assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Developer");
+     capture("settings-developer")?;
+     tap(ui, "Escape")?;
+@@ -1785,9 +1860,9 @@ fn reverse_auto_checks(
+         tap(ui, "Right")?;
+         tap(ui, "Enter")?;
+         let stack = c.borrow().settings().find(keys).ok_or("no automatic reverse row")?;
+-        for (depth, &at) in stack.iter().enumerate() {
+-            // Below the root, Back is focus stop 0.
+-            down_enter(ui, at + usize::from(depth > 0))?;
++        for &at in &stack {
++            // Back is focus stop 0.
++            down_enter(ui, at + 1)?;
+         }
+         assert_eq!(ui.global::<SettingsState>().get_title().as_str(), if keys.len() == 2 { "Car" } else { "Reverse Camera" });
+         tap(ui, "Home")?;
+@@ -1976,7 +2051,7 @@ fn about_checks(
+     capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+ ) -> Result<(), Box<dyn std::error::Error>> {
+     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+-    down_enter(ui, index_of("System").ok_or("System")?)?;
++    down_enter(ui, 1 + index_of("System").ok_or("System")?)?;
+     down_enter(ui, 1 + index_of("About").ok_or("About")?)?;
+     assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "About");
+     let value = |label: &str| {
+@@ -2063,7 +2138,7 @@ fn web_setting_checks(
+     let value_of = |label: &str| c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.value.clone());
+     let title = || ui.global::<SettingsState>().get_title().to_string();
+     // root -> System -> Web interface
+-    down_enter(ui, index_of("System").ok_or("System")?)?;
++    down_enter(ui, 1 + index_of("System").ok_or("System")?)?;
+     down_enter(ui, 1 + index_of("Web interface").ok_or("no Web interface row (the server is there)")?)?;
+     assert_eq!(title(), "Web interface");
+     let labels: Vec<String> = c.borrow().rows.iter().filter(|r| r.kind != ModelRowKind::Info).map(|r| r.label.clone()).collect();
+@@ -2171,7 +2246,7 @@ fn car_setting_checks(
+     // root -> Car -> Car Setting
+     let car = index_of("Car").ok_or("no Car row")?;
+     assert_eq!(ui.global::<Focus>().get_main_index(), 0);
+-    down(ui, car)?;
++    down(ui, car + 1)?; // Back is focus stop 0
+     tap(ui, "Enter")?;
+     assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Car");
+     let page = index_of("Car Setting").ok_or("no Car Setting row (the tool is there)")?;
+@@ -2309,7 +2384,7 @@ fn call_audio_checks(
+     // root -> Audio -> Call quality (after the Equalizer, last in Audio)
+     assert_eq!(ui.global::<Focus>().get_main_index(), 0);
+     assert!(index_of("Call quality").is_none(), "not a section of its own");
+-    down_enter(ui, index_of("Audio").ok_or("no Audio row")?)?;
++    down_enter(ui, 1 + index_of("Audio").ok_or("no Audio row")?)?;
+     assert_eq!(title(), "Audio");
+     let audio: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
+     assert_eq!(audio.last().map(String::as_str), Some("Call quality"), "{audio:?}");
+@@ -2436,7 +2511,7 @@ fn dsp_eq_checks(
+     };
+     let band_stop = |b: usize| dsp_eq::stop_index(dsp_eq::Stop::Band(b)) as i32;
+     // root -> Audio -> Equalizer
+-    down_enter(ui, index_of("Audio").ok_or("no Audio row")?)?;
++    down_enter(ui, 1 + index_of("Audio").ok_or("no Audio row")?)?;
+     assert_eq!(title(), "Audio");
+     down_enter(ui, 1 + index_of("Equalizer").ok_or("no Equalizer row (the tool is there)")?)?;
+     assert_eq!(title(), "Equalizer");
+@@ -2596,7 +2671,7 @@ fn ssh_access_checks(
+         c.borrow_mut().redraw_settings(ui);
+     };
+     // root -> System -> SSH access
+-    down_enter(ui, index_of("System").ok_or("System")?)?;
++    down_enter(ui, 1 + index_of("System").ok_or("System")?)?;
+     down_enter(ui, 1 + index_of("SSH access").ok_or("no SSH access row (the helper is there)")?)?;
+     assert_eq!(title(), "SSH access");
+     // the first draw: read in the background
+@@ -2719,6 +2794,7 @@ fn check(
+     }
+     web_setting_checks(ui, c, &mut capture)?;
+     ssh_access_checks(ui, c, &mut capture)?;
++    tap(ui, "Down")?; // Back is focus stop 0; the first row
+     tap(ui, "Enter")?;
+     assert!(
+         !c.borrow().route.is_empty(),
+@@ -2727,6 +2803,7 @@ fn check(
+     capture("settings-nested")?;
+     tap(ui, "Escape")?;
+     assert!(c.borrow().route.is_empty());
++    settings_back_checks(ui, c, &mut capture, &first)?;
+     tap(ui, "Home")?;
+     assert_eq!((ui.get_page(), index()), (Page::Home, 0));
+     tap(ui, "Enter")?;
+@@ -3087,6 +3164,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             c.borrow_mut().activate(&ui);
+         }
+     });
++    // Touching the header's back chevron: the same way as the Back key
++    // (one page up; from the main settings page to Home).
++    let weak = ui.as_weak();
++    let c = controller.clone();
++    ui.global::<SettingsState>().on_back(move || {
++        if let Some(ui) = weak.upgrade() {
++            c.borrow_mut().back(&ui);
++        }
++    });
+     // Touching a checkbox (SettingsRow's Switch) toggles it like a push.
+     let weak = ui.as_weak();
+     let c = controller.clone();
+diff --git a/native/crates/livi-ui/src/keys_ui.rs b/native/crates/livi-ui/src/keys_ui.rs
+index 98bb634a..e1b41a7c 100644
+--- a/native/crates/livi-ui/src/keys_ui.rs
++++ b/native/crates/livi-ui/src/keys_ui.rs
+@@ -218,7 +218,7 @@ fn home_requested(
+                     && matches!(outcome, Outcome::Ignore))))
+ }
+ 
+-fn open_home(ui: &AppWindow) {
++pub fn open_home(ui: &AppWindow) {
+     ui.set_page(Page::Home);
+     ui.invoke_page_chosen(Page::Home);
+     TRAIL.with_borrow_mut(Vec::clear);
+@@ -272,6 +272,8 @@ fn activate(ui: &AppWindow, target: Target) {
+                 ui.invoke_home_open(tile);
+             }
+         }
++        // On the main settings page the back chevron leads to Home.
++        Target::Back if crate::settings_ui::depth() == 0 => open_home(ui),
+         Target::Back => {
+             s.invoke_back();
+             settle_after_settings_move(ui, false, from);
+diff --git a/native/crates/livi-ui/src/settings_ui.rs b/native/crates/livi-ui/src/settings_ui.rs
+index c93fd315..58de6402 100644
+--- a/native/crates/livi-ui/src/settings_ui.rs
++++ b/native/crates/livi-ui/src/settings_ui.rs
+@@ -231,6 +231,13 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
+     s.on_back({
+         let (weak, client) = (weak.clone(), client.clone());
+         move || {
++            // The main settings page: its back chevron leads to Home.
++            if depth() == 0 {
++                if let Some(ui) = weak.upgrade() {
++                    crate::keys_ui::open_home(&ui);
++                }
++                return;
++            }
+             act(&weak, &client, |c, _| match c.browser.as_mut() {
+                 Some(b) => {
+                     if !b.up() {
+diff --git a/native/crates/livi-ui/src/settings_ui/render.rs b/native/crates/livi-ui/src/settings_ui/render.rs
+index c6053648..7057617e 100644
+--- a/native/crates/livi-ui/src/settings_ui/render.rs
++++ b/native/crates/livi-ui/src/settings_ui/render.rs
+@@ -174,7 +174,8 @@ pub(super) fn render_screen(c: &mut Controller, s: &SettingsState, state: &Value
+         },
+         None => screen,
+     };
+-    s.set_can_back(!c.stack.is_empty() || c.browser.is_some());
++    // Every settings page has the back chevron; on the main page it leads to Home.
++    s.set_can_back(true);
+     let open = sessions_open(state);
+     if !open || c.baseline.is_none() {
+         c.baseline = Some(state["config"].clone());
+-- 
+2.50.1 (Apple Git-155)
+
