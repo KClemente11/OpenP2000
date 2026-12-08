@@ -25,8 +25,11 @@ Confirmed on the car:
 Built, booted on the car, not yet confirmed working there:
 
 - SSH access page (on/off, password made on the unit).
-- Web interface switch. The web interface could not be reached from the
-  phone on the car; under investigation.
+- Web interface switch. In the first test on the car the server did not
+  start (`nice` is not in the unit's BusyBox). Fixed in the source: the
+  start needs only that BusyBox and is tested under it, a failed start is
+  shown on the Settings page with its reason, and the page gives the
+  addresses with `http://` (there is no https). Not yet confirmed on the car.
 - Call quality settings page.
 - Per-unit Wi-Fi access point passphrase.
 

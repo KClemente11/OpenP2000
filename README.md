@@ -147,8 +147,9 @@ section has the details.
 - **SSH for owners,** off by default, switched on and off on the unit's
   screen, with a password made on the unit. Built, not yet confirmed on the
   car.
-- **A web interface** on the unit's own Wi-Fi. Built, but it could not be
-  reached from the phone in the first test.
+- **A web interface** on the unit's own Wi-Fi, at `http://openp2000.local`
+  (plain http, not https). Built; in the first test on the car the server
+  did not start. The cause is fixed in the source, not yet on the car.
 - **A per-unit Wi-Fi passphrase.** The images carry none. Built, not yet
   confirmed on the car.
 
@@ -193,7 +194,7 @@ The status labels:
 | Recovery of the original kernel from a USB stick | Confirmed on the car | Run once on the unit. |
 | Graphic equalizer | Confirmed on the car | 16 bands, sent to the original MCU, which drives the unit's audio DSP. Depends on the DSP option being fitted. |
 | SSH access page | Built, not yet confirmed on the car | Off by default. Switch on or off and generate a password on the unit's screen. See [docs/SSH.md](docs/SSH.md). |
-| Web interface | Built, not yet confirmed on the car | A switch in Settings starts a small web server on the unit's own Wi-Fi, with a pairing code. **It could not be reached from the phone in the first test on the car; this is under investigation.** |
+| Web interface | Built, not yet confirmed on the car | A switch in Settings starts a small web server on the unit's own Wi-Fi, with a pairing code. **In the first test on the car the server did not start** (its start script called `nice`, which the unit's BusyBox does not have); fixed in the source with a test that runs the start under that BusyBox, not yet confirmed on the car. The address is `http://openp2000.local` or `http://192.168.43.1`: plain http only, `https://` does not connect. |
 | Call quality settings page | Built, not yet confirmed on the car | Chooses the echo cancellation profile. |
 | Per-unit Wi-Fi passphrase | Built, not yet confirmed on the car | Each unit makes its own access point passphrase at first start. The images carry none. |
 | Boot logo shown by U-Boot | Offline/simulator only | The tool and the picture exist. The logo partition (mtd8) has not been flashed; the unit still shows the original logo first. |
@@ -254,7 +255,10 @@ How to read this table:
 - **Start-up is slower than the original firmware.** The first CarPlay
   picture came 29.7 s after a cold start in one measurement, against about
   21 s for the original firmware on the same scale.
-- The web interface could not be reached from the phone on the car.
+- The web interface did not start on the car in the first test (fixed in
+  the source, not yet confirmed there). It speaks plain http only: type
+  `http://openp2000.local` or `http://192.168.43.1`; `https://` does not
+  connect.
 - The Wi-Fi access point has sometimes failed to come up after a cold start.
 - The access point runs at 20 MHz; the wider 80 MHz channel is not set up
   in OpenP2000 yet.
@@ -299,8 +303,7 @@ No dates and no promises. Roughly in order:
 
 - Confirm the "r2" pages on the car: SSH access page, web interface, call
   quality page, per-unit Wi-Fi passphrase.
-- Find out why the web interface cannot be reached from the phone, and fix
-  it.
+- Confirm the web interface's fixed start on the car, from the phone.
 - Faster start-up, towards the original firmware's time to the first
   CarPlay picture.
 - Make the Wi-Fi access point come up reliably after every cold start.

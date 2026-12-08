@@ -1,0 +1,343 @@
+From a5aee437fee2da79dac04f35892b31aac5648d98 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <yonigozman@mac.lan>
+Date: Wed, 9 Dec 2026 08:59:30 +1100
+Subject: [PATCH] openp2000-ui: Web interface page shows a failed start and
+ http addresses
+
+A start of the web page that failed showed nothing: the page read only the
+pairing code, and a start at boot is not run from here at all. Now:
+
+- a Status row: Off, Starting..., On, or Failed: <reason>; the title says
+  'could not start'. The reason is the control script's own (its last stderr
+  line, else its exit status), and the one-line file it leaves beside the
+  pairing code (error), so a failed start at boot shows as well.
+- the addresses with their scheme, on two rows: http://openp2000.local
+  (not https) and http://192.168.43.1. The server speaks plain http only.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../livi-ui-model/src/settings/web_setting.rs | 159 +++++++++++++++---
+ .../livi-ui/examples/openp2000_simulator.rs   |  23 ++-
+ 2 files changed, 147 insertions(+), 35 deletions(-)
+
+diff --git a/native/crates/livi-ui-model/src/settings/web_setting.rs b/native/crates/livi-ui-model/src/settings/web_setting.rs
+index 366ed971..e0ce4fa9 100644
+--- a/native/crates/livi-ui-model/src/settings/web_setting.rs
++++ b/native/crates/livi-ui-model/src/settings/web_setting.rs
+@@ -13,10 +13,16 @@
+ // default paths are the root's, seen from here. A change writes the file
+ // (temporary file, then rename) and then starts or stops the server at once
+ // with `sh <openp2000-services> start web` / `stop web` on a helper thread, so
+-// the UI thread never waits. When it is on, the page shows the address and the
+-// pairing code the server drew at its start (`/run/openp2000-webui/pair-code`).
+-// The code is the only thing the page reads from the server; it gives access
+-// to the unit's web page for the Wi-Fi's guests, exactly as long as it is shown.
++// the UI thread never waits. When it is on, the page shows the two addresses
++// (with the scheme: the server speaks plain http only, nothing listens for
++// https) and the pairing code the server drew at its start
++// (`/run/openp2000-webui/pair-code`). The code gives access to the unit's web
++// page for the Wi-Fi's guests, exactly as long as it is shown.
++//
++// A start that fails is shown, with its reason, in the Status row: the script
++// exits non-zero and says why on stderr, and leaves the reason in `error`
++// beside the pairing code, so a failed start at boot (nobody ran the script
++// from here) shows as well.
+ //
+ // The page exists only where the server and its control script do
+ // (`available()`); on the desktop and in the simulator it is not part of the
+@@ -43,6 +49,10 @@ pub const VAR_FILE: &str = "/newroot/var/lib/openp2000/webui.conf";
+ pub const CTL: &str = "/newroot/usr/local/sbin/openp2000-services";
+ pub const BIN: &str = "/newroot/usr/lib/openp2000/openp2000-webui";
+ pub const PAIR_FILE: &str = "/run/openp2000-webui/pair-code";
++/// Beside the pairing code: why the last start failed (one line, written by the script).
++const ERROR_NAME: &str = "error";
++/// The longest reason the Status row shows ("Failed: " and this fit the row at 1280x480).
++const REASON_CHARS: usize = 30;
+ /// The config object the page's rows read and write (never sent to core).
+ pub const CONFIG_KEY: &str = "webUi";
+ pub const ROUTE: &str = "webInterface";
+@@ -119,6 +129,33 @@ pub fn pairing_code() -> Option<String> {
+     (code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())).then(|| code.to_string())
+ }
+ 
++fn shorten(text: &str) -> String {
++    let text = text.trim();
++    if text.chars().count() <= REASON_CHARS {
++        return text.to_string();
++    }
++    let cut: String = text.chars().take(REASON_CHARS - 3).collect();
++    format!("{}...", cut.trim_end())
++}
++
++/// Why the last start failed, from the file the control script leaves; none after a good start.
++pub fn start_error() -> Option<String> {
++    let text = std::fs::read_to_string(pair_file().with_file_name(ERROR_NAME)).ok()?;
++    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
++    Some(shorten(line))
++}
++
++/// The reason in the script's last stderr line
++/// (`openp2000-services: web: could not start: REASON (log FILE)`).
++fn stderr_reason(err: &str) -> Option<String> {
++    let line = err.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
++    let line = line.strip_prefix("openp2000-services: ").unwrap_or(line);
++    let line = line.strip_prefix("web: ").unwrap_or(line);
++    let line = line.strip_prefix("could not start: ").unwrap_or(line);
++    let line = line.rfind(" (log ").map_or(line, |at| &line[..at]);
++    (!line.trim().is_empty()).then(|| shorten(line))
++}
++
+ /// The page, for the System section; `None` where the server is not installed.
+ pub fn node() -> Option<Node> {
+     // (not in this crate's own tests: they point the paths at test files, which would add the
+@@ -132,7 +169,9 @@ pub fn page() -> Node {
+         Label::plain("Web interface"),
+         vec![
+             Node::toggle(Label::plain("Web interface"), "webUi.enabled").icon("connections"),
++            info_row("Status", "webUi.status", "webUi.statusText"),
+             info_row("Address", "webUi.address", "webUi.addressText"),
++            info_row("Or by number", "webUi.number", "webUi.numberText"),
+             info_row("Pairing code", "webUi.code", "webUi.codeText"),
+         ],
+     )
+@@ -192,31 +231,54 @@ pub fn title_note() -> Option<String> {
+         Status::Idle => None,
+         Status::Applying => Some("working...".into()),
+         Status::Applied => None,
+-        Status::Failed(why) => Some(format!("failed: {why}")),
++        // the reason is in the Status row
++        Status::Failed(_) => Some("could not start".into()),
+     }
+ }
+ 
+-/// The two text rows for the saved choice and what the server shows right now.
+-pub fn texts(on: bool, code: Option<&str>) -> (String, String) {
++/// What the read-only rows say.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Texts {
++    pub status: String,
++    /// `http://openp2000.local`, with the reminder that it is not https
++    pub address: String,
++    /// `http://192.168.43.1`
++    pub number: String,
++    pub code: String,
++}
++
++/// The rows for the saved choice, what the server shows right now (its pairing code) and
++/// why its last start failed, if it did.
++pub fn texts(on: bool, code: Option<&str>, error: Option<&str>) -> Texts {
++    let dash = || "-".to_string();
+     if !on {
+-        return ("-".into(), "-".into());
++        // a failed stop is the one thing to say while off
++        let status = match status() {
++            Status::Applying => "Stopping...".into(),
++            Status::Failed(why) => format!("Failed: {why}"),
++            _ => "Off".into(),
++        };
++        return Texts { status, address: dash(), number: dash(), code: dash() };
+     }
+-    let address = format!("http://{HOST}  ({ADDRESS})");
+-    let code = match (code, status()) {
+-        (Some(c), _) => c.to_string(),
+-        (None, Status::Applying) => "starting...".into(),
+-        (None, Status::Failed(_)) => "not running".into(),
++    let address = format!("http://{HOST}  (not https)");
++    let number = format!("http://{ADDRESS}");
++    let (status, code) = match (code, error, status()) {
++        // a pairing code is there exactly while the server runs
++        (Some(c), _, _) => ("On".to_string(), c.to_string()),
++        (None, _, Status::Applying) => ("Starting...".into(), dash()),
++        (None, Some(why), _) => (format!("Failed: {why}"), dash()),
++        (None, None, Status::Failed(why)) => (format!("Failed: {why}"), dash()),
+         // saved as on, the server comes up a little after the CarPlay start at boot
+-        (None, _) => "starting after boot...".into(),
++        (None, None, _) => ("Starting after boot...".into(), dash()),
+     };
+-    (address, code)
++    Texts { status, address, number, code }
+ }
+ 
+ /// `state` with the current values under `config.webUi`.
+ pub fn with_values(state: &Value) -> Value {
+     let mut out = state.clone();
+     let on = load();
+-    let (address, code) = texts(on, pairing_code().as_deref());
++    let t = texts(on, pairing_code().as_deref(), start_error().as_deref());
+     if !out.is_object() {
+         out = json!({});
+     }
+@@ -225,10 +287,14 @@ pub fn with_values(state: &Value) -> Value {
+     }
+     out["config"][CONFIG_KEY] = json!({
+         "enabled": on,
++        "status": 0,
++        "statusText": t.status,
+         "address": 0,
+-        "addressText": address,
++        "addressText": t.address,
++        "number": 0,
++        "numberText": t.number,
+         "code": 0,
+-        "codeText": code,
++        "codeText": t.code,
+     });
+     out
+ }
+@@ -276,7 +342,8 @@ fn run_ctl(on: bool) -> Result<(), String> {
+     if !err.is_empty() {
+         println!("[ui] web interface: {}", err.replace('\n', " | "));
+     }
+-    Err(exit_reason(status.code()))
++    // the script's own reason (its last stderr line), else its exit status
++    Err(stderr_reason(err).unwrap_or_else(|| exit_reason(status.code())))
+ }
+ 
+ /// Starts or stops the server on a helper thread; `done` is called from that
+@@ -371,7 +438,7 @@ mod tests {
+     fn the_page_has_a_switch_and_two_read_only_rows() {
+         let page = page();
+         let labels: Vec<_> = page.children().iter().map(|c| c.label.text).collect();
+-        assert_eq!(labels, ["Web interface", "Address", "Pairing code"]);
++        assert_eq!(labels, ["Web interface", "Status", "Address", "Or by number", "Pairing code"]);
+         assert!(matches!(page.children()[0].kind, Kind::Toggle));
+         for row in &page.children()[1..] {
+             assert_eq!(row.disabled, Some(Condition::Always));
+@@ -388,11 +455,25 @@ mod tests {
+ 
+     #[test]
+     fn the_texts_follow_the_switch_and_the_server() {
+-        let (a, c) = texts(false, Some("123456"));
+-        assert_eq!((a.as_str(), c.as_str()), ("-", "-"), "never a code while off");
+-        let (a, c) = texts(true, Some("123456"));
+-        assert_eq!(a, "http://openp2000.local  (192.168.43.1)");
+-        assert_eq!(c, "123456");
++        let t = texts(false, Some("123456"), None);
++        assert_eq!((t.address.as_str(), t.number.as_str(), t.code.as_str()), ("-", "-", "-"), "never a code while off");
++        let t = texts(true, Some("123456"), None);
++        assert_eq!(t.address, "http://openp2000.local  (not https)", "the scheme is part of the address");
++        assert_eq!(t.number, "http://192.168.43.1");
++        assert_eq!(t.code, "123456");
++        // a code means it runs, whatever an old error file says
++        assert_eq!(texts(true, Some("123456"), Some("old")).status, "On");
++    }
++
++    #[test]
++    fn the_reason_of_a_failed_start_is_the_scripts_own() {
++        // what the unit printed on 2026-12-09 (the initramfs BusyBox has no nice)
++        let err = "openp2000-services: web: could not start: exec: line 202: nice: not found (log /run/openp2000-webui.log)\n";
++        assert_eq!(stderr_reason(err).as_deref(), Some("exec: line 202: nice: not f..."));
++        assert_eq!(stderr_reason("first\nopenp2000-services: must run as root\n\n").as_deref(), Some("must run as root"));
++        assert_eq!(stderr_reason(" \n"), None);
++        let long = stderr_reason(&"x".repeat(200)).unwrap();
++        assert!(long.chars().count() <= REASON_CHARS && long.ends_with("..."), "{long}");
+     }
+ 
+     /// Env, files and a fake control script: one test only (the process environment is shared).
+@@ -454,7 +535,9 @@ mod tests {
+         else {
+             panic!("a list");
+         };
+-        assert_eq!(rows.len(), 3);
++        assert_eq!(rows.len(), 5);
++        assert_eq!(start_error(), None);
++        assert_eq!(texts(true, pairing_code().as_deref(), start_error().as_deref()).status, "On");
+ 
+         // the switch now reads the saved value (on), so the next press turns it off
+         let toggled = s.toggle(&stack, 0, &state).unwrap();
+@@ -466,12 +549,32 @@ mod tests {
+         let calls = std::fs::read_to_string(dir.join("openp2000-services.calls")).unwrap();
+         assert_eq!(calls.lines().collect::<Vec<_>>(), ["start web", "stop web"]);
+ 
+-        // a failing script is reported; the choice stays saved
+-        std::fs::write(&ctl, "echo boom >&2; exit 3\n").unwrap();
++        // a failing script is reported with its exit status; the choice stays saved
++        std::fs::write(&ctl, "exit 3\n").unwrap();
+         take(vec![Change::Config(json!({"webUi": {"enabled": true}}))], || {});
+         assert!(wait_idle(Duration::from_secs(10)));
+         assert_eq!(status(), Status::Failed("openp2000-services exit 3".into()));
+         assert!(load());
++        assert_eq!(
++            texts(true, pairing_code().as_deref(), start_error().as_deref()).status,
++            "Failed: openp2000-services exit 3"
++        );
++        assert_eq!(title_note().as_deref(), Some("could not start"));
++
++        // the script's own reason wins (stderr), and the file it leaves is shown without a change
++        // made here too: a failed start at boot
++        std::fs::write(
++            &ctl,
++            "mkdir -p \"$0.run\"; echo 'nice: not found' > \"$0.run/error\"\necho \"openp2000-services: web: could not start: nice: not found (log /x)\" >&2; exit 1\n",
++        )
++        .unwrap();
++        take(vec![Change::Config(json!({"webUi": {"enabled": true}}))], || {});
++        assert!(wait_idle(Duration::from_secs(10)));
++        assert_eq!(status(), Status::Failed("nice: not found".into()));
++        set_status(Status::Idle);
++        assert_eq!(start_error().as_deref(), Some("nice: not found"));
++        let t = texts(true, pairing_code().as_deref(), start_error().as_deref());
++        assert_eq!((t.status.as_str(), t.code.as_str()), ("Failed: nice: not found", "-"));
+ 
+         // anything but a boolean is ignored, nothing written
+         let before = std::fs::read(&var).unwrap();
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index f27ca751..6389ef58 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -2045,7 +2045,8 @@ fn web_setting_test_files(output: &Path) -> std::io::Result<()> {
+ }
+ 
+ /// Settings > System > Web interface: off by default with "-" for address and code, the switch
+-/// writes the file and starts the server (the code and the address then show), and off again.
++/// writes the file and starts the server (the code and the addresses then show), off again, and
++/// a start that fails (the reason shows in the Status row).
+ fn web_setting_checks(
+     ui: &AppWindow,
+     c: &Rc<RefCell<Controller>>,
+@@ -2066,7 +2067,8 @@ fn web_setting_checks(
+     down_enter(ui, 1 + index_of("Web interface").ok_or("no Web interface row (the server is there)")?)?;
+     assert_eq!(title(), "Web interface");
+     let labels: Vec<String> = c.borrow().rows.iter().filter(|r| r.kind != ModelRowKind::Info).map(|r| r.label.clone()).collect();
+-    assert_eq!(labels, ["Web interface", "Address", "Pairing code"]);
++    assert_eq!(labels, ["Web interface", "Status", "Address", "Or by number", "Pairing code"]);
++    assert_eq!(value_of("Status").as_deref(), Some("Off"));
+     assert_eq!(value_of("Address").as_deref(), Some("-"), "off by default: nothing to show");
+     assert_eq!(value_of("Pairing code").as_deref(), Some("-"));
+     assert!(!file.exists() && calls().is_empty(), "nothing written or started before a change");
+@@ -2078,7 +2080,9 @@ fn web_setting_checks(
+     assert_eq!(std::fs::read_to_string(&file)?, web_setting::render(true));
+     assert!(!file.with_extension("conf.tmp").exists(), "temporary file renamed away");
+     assert_eq!(calls(), "start web\n");
+-    assert_eq!(value_of("Address").as_deref(), Some("http://openp2000.local  (192.168.43.1)"));
++    assert_eq!(value_of("Status").as_deref(), Some("On"));
++    assert_eq!(value_of("Address").as_deref(), Some("http://openp2000.local  (not https)"));
++    assert_eq!(value_of("Or by number").as_deref(), Some("http://192.168.43.1"));
+     assert_eq!(value_of("Pairing code").as_deref(), Some("482913"));
+     assert_eq!(title(), "Web interface", "no status text after a good start");
+     capture("web-interface-on")?;
+@@ -2088,13 +2092,18 @@ fn web_setting_checks(
+     assert_eq!(std::fs::read_to_string(&file)?, web_setting::render(false));
+     assert_eq!(calls(), "start web\nstop web\n");
+     assert_eq!(value_of("Pairing code").as_deref(), Some("-"), "the code goes with the server");
+-    // a failing script is shown
+-    std::fs::write(dir.join("openp2000-services"), "echo boom >&2; exit 3\n")?;
++    assert_eq!(value_of("Status").as_deref(), Some("Off"));
++    // a start that fails is shown with the script's reason (here the unit's of 2026-12-09)
++    std::fs::write(
++        dir.join("openp2000-services"),
++        "mkdir -p \"$0.run\"; echo 'nice: not found' > \"$0.run/error\"\necho \"openp2000-services: web: could not start: nice: not found (log /run/openp2000-webui.log)\" >&2; exit 1\n",
++    )?;
+     tap(ui, "Enter")?;
+     assert!(web_setting::wait_idle(Duration::from_secs(10)));
+     c.borrow_mut().redraw_settings(ui);
+-    assert_eq!(title(), "Web interface - failed: openp2000-services exit 3");
+-    assert_eq!(value_of("Pairing code").as_deref(), Some("not running"));
++    assert_eq!(title(), "Web interface - could not start");
++    assert_eq!(value_of("Status").as_deref(), Some("Failed: nice: not found"));
++    assert_eq!(value_of("Pairing code").as_deref(), Some("-"));
+     capture("web-interface-error")?;
+     // leave: Back twice to the root
+     tap(ui, "Escape")?;
+-- 
+2.50.1 (Apple Git-155)
+
