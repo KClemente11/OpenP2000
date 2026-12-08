@@ -1,0 +1,4 @@
+{
+  global: spa_handle_factory_enum;
+  local: *;
+};

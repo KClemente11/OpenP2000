@@ -1,0 +1,1223 @@
+From eb04ff3bb49f758a7bf96df3d883990e672534d9 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 10:08:09 +1100
+Subject: [PATCH] openmmi-ui: reverse view with steering guidelines and parking
+ sensors
+
+The MCU listener writes {"signal":"reverse","on":bool},
+{"signal":"steering","side":0|1,"step":0..20} and
+{"signal":"radar","d":[8 bytes]} to the FIFO the keys come from, as it
+does the headlight signal. The framebuffer UI (--core) now takes them:
+reverse on shows a view over everything, the phone's page included, and
+off hides it.
+
+The view (ui/reverse.slint): a camera area with two guidelines (red to
+1 m, yellow to 2 m, green to 3.5 m, an inward tick at each mark) that
+bend with the steering step, and a top view of the car with four rear
+and four front sensor zones of three bars each. The guidelines are
+three Slint Paths whose commands come from examples/openmmi/reverse.rs:
+a bicycle model of the car turning about its rear axle, projected
+through a pitched pinhole camera. The camera area is opaque black, or
+transparent with --reverse-see-through for a camera picture on the video
+layer under the UI later (it is then a hole like the phone's page).
+
+CPU: the view does not exist while reverse is off, and steering or radar
+lines then draw nothing (they are applied when it comes on); on, a frame
+is drawn only when the path or a zone level changes. What lies under the
+view is not drawn while it is shown. UI key presses are dropped while it
+is shown.
+
+Unproven inputs are one flag each: --steering-left-side 0|1 (default 0
+is left), and for the radar bytes --radar-front-first (default: 4 rear
+then 4 front, each outer-left, inner-left, inner-right, outer-right),
+--radar-larger-closer (default: smaller nonzero = closer, 0 = nothing)
+and --radar-max N (default 12). The mapping is RadarMap in reverse.rs.
+
+The simulator takes the same lines on stdin in --interactive mode.
+--check gains reverse_checks: off draws nothing; on covers the page;
+steering changes the path and the frame; a repeat draws nothing; radar
+lights the zones; off again restores the page's exact frame
+(reverse-*.png).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../livi-ui/examples/openmmi/reverse.rs       | 517 ++++++++++++++++++
+ .../livi-ui/examples/openmmi_simulator.md     |  42 ++
+ .../livi-ui/examples/openmmi_simulator.rs     | 229 ++++++--
+ native/crates/livi-ui/ui/app.slint            |  23 +-
+ native/crates/livi-ui/ui/reverse.slint        | 159 ++++++
+ 5 files changed, 929 insertions(+), 41 deletions(-)
+ create mode 100644 native/crates/livi-ui/examples/openmmi/reverse.rs
+ create mode 100644 native/crates/livi-ui/ui/reverse.slint
+
+diff --git a/native/crates/livi-ui/examples/openmmi/reverse.rs b/native/crates/livi-ui/examples/openmmi/reverse.rs
+new file mode 100644
+index 00000000..416ec5a2
+--- /dev/null
++++ b/native/crates/livi-ui/examples/openmmi/reverse.rs
+@@ -0,0 +1,517 @@
++// SPDX-FileCopyrightText: 2026 OpenMMI contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! The reverse view: what the car's reverse, steering and parking-sensor
++//! signals make the framebuffer UI show.
++//!
++//! The MCU listener writes these lines to the FIFO the keys come from, in the
++//! style of the headlight signal (`night.rs`):
++//!
++//! ```text
++//! {"signal":"reverse","on":true}
++//! {"signal":"steering","side":0,"step":12}   side 0|1, step 0..=20 (full lock)
++//! {"signal":"radar","d":[0,0,0,0,6,6,0,0]}  the 8 raw bytes of MCU frame 16/10
++//! ```
++//!
++//! Nothing here draws. [`Reverse`] keeps what was heard and hands out only
++//! what changed since the UI was last told ([`Reverse::changes`]): nothing at
++//! all while reverse is off, so a steering or sensor line that arrives then
++//! costs no frame. The guidelines are computed here as SVG path commands for
++//! three Slint `Path`s (red, yellow, green), the sensor zones as levels 0..=3.
++//!
++//! Unproven inputs are configuration ([`Config`]), each with one place that
++//! states the assumption: the steering side ([`Config::left_side`]) and the
++//! radar bytes ([`RadarMap`]).
++
++use std::fmt::Write;
++
++use serde_json::Value;
++
++/// Full lock in the listener's steering step.
++pub const STEER_STEPS: u8 = 20;
++/// Sensor zone levels: 0 nothing, 1 far (green), 2 middle (yellow), 3 near (red).
++pub const LEVELS: u8 = 3;
++/// The guidelines' coordinate box (Slint `Path` viewbox) for the camera area.
++pub const VIEW_W: f64 = 800.0;
++pub const VIEW_H: f64 = 480.0;
++
++/// One listener line about reversing.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Signal {
++    Reverse(bool),
++    /// `side` as the MCU reports it (which one is left is [`Config::left_side`]).
++    Steering { side: u8, step: u8 },
++    Radar([u8; 8]),
++}
++
++/// The reversing signal in a listener line, if it is one.
++pub fn signal(line: &Value) -> Option<Signal> {
++    match line["signal"].as_str()? {
++        "reverse" => line["on"].as_bool().map(Signal::Reverse),
++        "steering" => {
++            let side = line["side"].as_u64().filter(|s| *s <= 1)? as u8;
++            let step = line["step"].as_u64()?.min(u64::from(STEER_STEPS)) as u8;
++            Some(Signal::Steering { side, step })
++        }
++        "radar" => {
++            let d = line["d"].as_array().filter(|d| d.len() == 8)?;
++            let mut raw = [0u8; 8];
++            for (out, v) in raw.iter_mut().zip(d) {
++                *out = u8::try_from(v.as_u64()?).ok()?;
++            }
++            Some(Signal::Radar(raw))
++        }
++        _ => None,
++    }
++}
++
++/// How the 8 radar bytes (MCU frame 16/10) map to zones and distances.
++///
++/// NOT PROVEN. Seen on the unit: only all zeros and `[0,0,0,0,6,6,0,0]`.
++/// Assumed: 4 rear then 4 front zones, each in the order outer-left,
++/// inner-left, inner-right, outer-right; 0 = nothing detected; a nonzero
++/// value is a distance step, smaller = closer, at most `max`. Each of these
++/// is one field to flip after a test at a wall.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct RadarMap {
++    /// The first four bytes are the front zones (default: rear first).
++    pub front_first: bool,
++    /// A smaller nonzero value is a closer obstacle (default: true).
++    pub smaller_is_closer: bool,
++    /// The largest distance step; larger values count as this (default 12).
++    pub max: u8,
++}
++
++impl Default for RadarMap {
++    fn default() -> Self {
++        Self {
++            front_first: false,
++            smaller_is_closer: true,
++            max: 12,
++        }
++    }
++}
++
++impl RadarMap {
++    /// The level (0..=[`LEVELS`]) a raw zone byte is shown at.
++    pub fn level(&self, raw: u8) -> u8 {
++        if raw == 0 {
++            return 0;
++        }
++        let max = self.max.max(1);
++        let v = raw.min(max);
++        // 0 = as far as can be told, max-1 = as close as can be told.
++        let closeness = if self.smaller_is_closer { max - v } else { v - 1 };
++        1 + (u32::from(closeness) * u32::from(LEVELS) / u32::from(max)).min(u32::from(LEVELS - 1))
++            as u8
++    }
++
++    /// (rear, front) levels, each outer-left, inner-left, inner-right, outer-right.
++    pub fn zones(&self, raw: &[u8; 8]) -> Zones {
++        let level = |range: std::ops::Range<usize>| {
++            let mut out = [0u8; 4];
++            for (o, r) in out.iter_mut().zip(&raw[range]) {
++                *o = self.level(*r);
++            }
++            out
++        };
++        let (first, second) = (level(0..4), level(4..8));
++        if self.front_first {
++            Zones { rear: second, front: first }
++        } else {
++            Zones { rear: first, front: second }
++        }
++    }
++}
++
++/// Sensor levels per zone (outer-left, inner-left, inner-right, outer-right).
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct Zones {
++    pub rear: [u8; 4],
++    pub front: [u8; 4],
++}
++
++/// Choices that are not proven or are for later.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Config {
++    /// The MCU's steering `side` that means the wheel is turned left
++    /// (default 0; NOT PROVEN, flip after one test).
++    pub left_side: u8,
++    /// The radar bytes' meaning.
++    pub radar: RadarMap,
++    /// The camera area is left transparent, for an analogue camera shown on
++    /// the video layer under the UI; otherwise it is opaque black (default,
++    /// until that layer exists).
++    pub see_through: bool,
++}
++
++impl Default for Config {
++    fn default() -> Self {
++        Self {
++            left_side: 0,
++            radar: RadarMap::default(),
++            see_through: false,
++        }
++    }
++}
++
++/// The three guideline paths, as Slint `Path` commands in a
++/// [`VIEW_W`] x [`VIEW_H`] box.
++#[derive(Clone, Debug, Default, PartialEq)]
++pub struct Guides {
++    pub red: String,
++    pub yellow: String,
++    pub green: String,
++}
++
++/// What the UI is to be told now; `None`: unchanged.
++#[derive(Clone, Debug, Default, PartialEq)]
++pub struct Changes {
++    pub shown: Option<bool>,
++    pub guides: Option<Guides>,
++    pub zones: Option<Zones>,
++}
++
++impl Changes {
++    pub fn is_empty(&self) -> bool {
++        self.shown.is_none() && self.guides.is_none() && self.zones.is_none()
++    }
++}
++
++/// What was heard, and what the UI was last told.
++#[derive(Debug, Default)]
++pub struct Reverse {
++    pub cfg: Config,
++    on: bool,
++    /// Signed steering step, positive = wheel turned left.
++    steer: i32,
++    raw: [u8; 8],
++    told_shown: bool,
++    told_steer: Option<i32>,
++    told_zones: Option<Zones>,
++}
++
++impl Reverse {
++    pub fn new(cfg: Config) -> Self {
++        Self {
++            cfg,
++            ..Self::default()
++        }
++    }
++
++    pub fn heard(&mut self, signal: Signal) {
++        match signal {
++            Signal::Reverse(on) => self.on = on,
++            Signal::Steering { side, step } => {
++                let step = i32::from(step.min(STEER_STEPS));
++                self.steer = if side == self.cfg.left_side { step } else { -step };
++            }
++            Signal::Radar(raw) => self.raw = raw,
++        }
++    }
++
++    /// Reverse is on (the view is to be shown).
++    pub fn on(&self) -> bool {
++        self.on
++    }
++
++    /// Signed steering step, positive = left.
++    #[cfg(test)]
++    pub fn steer(&self) -> i32 {
++        self.steer
++    }
++
++    /// What changed for the UI since the last call. While reverse is off
++    /// only the hiding is passed on; the newest steering and sensors are
++    /// passed on when it comes on.
++    pub fn changes(&mut self) -> Changes {
++        let mut out = Changes::default();
++        if self.on != self.told_shown {
++            out.shown = Some(self.on);
++            self.told_shown = self.on;
++        }
++        if !self.on {
++            return out;
++        }
++        if self.told_steer != Some(self.steer) {
++            out.guides = Some(guides(self.steer));
++            self.told_steer = Some(self.steer);
++        }
++        let zones = self.cfg.radar.zones(&self.raw);
++        if self.told_zones != Some(zones) {
++            out.zones = Some(zones);
++            self.told_zones = Some(zones);
++        }
++        out
++    }
++}
++
++/// The car and camera the guidelines are drawn for. Plausible numbers for a
++/// BMW 3 Series with a bumper camera; tune against the stock images
++/// (`reversingtrack` partition) or a picture of the real camera.
++mod car {
++    /// Rear axle to camera (the camera is behind the axle), metres.
++    pub const OVERHANG: f64 = 1.0;
++    pub const WHEELBASE: f64 = 2.81;
++    /// Half the width the lines mark (car width 1.8 m).
++    pub const HALF_TRACK: f64 = 0.9;
++    /// Front wheel angle at full lock, radians (about an 11 m turning circle).
++    pub const MAX_WHEEL: f64 = 0.51;
++    pub const CAMERA_HEIGHT: f64 = 1.0;
++    /// Camera pitch below the horizon, radians.
++    pub const PITCH: f64 = 30.0 * std::f64::consts::PI / 180.0;
++    /// Horizontal field of view of the drawn area, radians.
++    pub const FOV: f64 = 120.0 * std::f64::consts::PI / 180.0;
++    /// Where the lines start and their red/yellow/green ends, metres behind
++    /// the camera.
++    pub const START: f64 = 0.25;
++    pub const MARKS: [f64; 3] = [1.0, 2.0, 3.5];
++    /// Length of the inward tick at each mark, metres.
++    pub const TICK: f64 = 0.25;
++}
++
++/// Path curvature (1/m, positive = towards the left) for a signed step.
++pub fn curvature(steer: i32) -> f64 {
++    let wheel = f64::from(steer.clamp(-20, 20)) / f64::from(STEER_STEPS) * car::MAX_WHEEL;
++    wheel.tan() / car::WHEELBASE
++}
++
++/// Ground point (lateral x, positive right; z, metres behind the camera)
++/// that the point `offset` metres right of the centre of the rear bumper
++/// reaches after the car has reversed `s` metres with curvature `k`.
++///
++/// The car turns about a centre on the rear axle line (`OVERHANG` ahead of
++/// the camera), so a bumper corner swings out as well as back.
++fn ground(k: f64, offset: f64, s: f64) -> (f64, f64) {
++    if k.abs() < 1e-6 {
++        return (offset, s);
++    }
++    // From the turn centre (-1/k, -OVERHANG) to the point.
++    let (rx, rz) = (1.0 / k + offset, car::OVERHANG);
++    let phi = s * k;
++    let (sin, cos) = phi.sin_cos();
++    (-1.0 / k + rx * cos - rz * sin, -car::OVERHANG + rx * sin + rz * cos)
++}
++
++/// The view-box position of a ground point (mirror view: the car's left on
++/// the left, as the stock camera picture).
++fn project((x, z): (f64, f64)) -> (f64, f64) {
++    let f = (VIEW_W / 2.0) / (car::FOV / 2.0).tan();
++    let (sin, cos) = car::PITCH.sin_cos();
++    let depth = (car::CAMERA_HEIGHT * sin + z * cos).max(0.05);
++    let up = -car::CAMERA_HEIGHT * cos + z * sin;
++    (VIEW_W / 2.0 + f * x / depth, VIEW_H / 2.0 - f * up / depth)
++}
++
++fn polyline(out: &mut String, points: impl IntoIterator<Item = (f64, f64)>) {
++    for (i, (x, y)) in points.into_iter().enumerate() {
++        let cmd = if i == 0 { 'M' } else { 'L' };
++        if !out.is_empty() {
++            out.push(' ');
++        }
++        let _ = write!(out, "{cmd} {x:.1} {y:.1}");
++    }
++}
++
++/// The guidelines for a signed steering step: each side's line from the
++/// bumper to the last mark, cut at the marks into red, yellow and green, with
++/// an inward tick at the end of each piece.
++pub fn guides(steer: i32) -> Guides {
++    let k = curvature(steer);
++    let mut pieces = [String::new(), String::new(), String::new()];
++    let mut from = car::START;
++    for (piece, &to) in pieces.iter_mut().zip(&car::MARKS) {
++        let steps = ((to - from) / 0.15).ceil().max(1.0) as usize;
++        for side in [-1.0, 1.0] {
++            let offset = side * car::HALF_TRACK;
++            let line = (0..=steps).map(|i| {
++                let s = from + (to - from) * i as f64 / steps as f64;
++                project(ground(k, offset, s))
++            });
++            polyline(piece, line);
++            let inward = offset - side * car::TICK;
++            polyline(
++                piece,
++                [
++                    project(ground(k, offset, to)),
++                    project(ground(k, inward, to)),
++                ],
++            );
++        }
++        from = to;
++    }
++    let [red, yellow, green] = pieces;
++    Guides { red, yellow, green }
++}
++
++/// The end point of the outer line pair at the last mark, for tests: (left x,
++/// right x, y).
++#[cfg(test)]
++fn far_ends(steer: i32) -> (f64, f64, f64) {
++    let k = curvature(steer);
++    let last = car::MARKS[2];
++    let (lx, y) = project(ground(k, -car::HALF_TRACK, last));
++    let (rx, _) = project(ground(k, car::HALF_TRACK, last));
++    (lx, rx, y)
++}
++
++#[cfg(test)]
++mod tests {
++    use serde_json::json;
++
++    use super::*;
++
++    #[test]
++    fn signals_are_told_apart_from_keys_and_other_signals() {
++        assert_eq!(
++            signal(&json!({"signal":"reverse","on":true})),
++            Some(Signal::Reverse(true))
++        );
++        assert_eq!(
++            signal(&json!({"signal":"steering","side":1,"step":7})),
++            Some(Signal::Steering { side: 1, step: 7 })
++        );
++        // Beyond full lock counts as full lock; an unknown side is ignored.
++        assert_eq!(
++            signal(&json!({"signal":"steering","side":0,"step":99})),
++            Some(Signal::Steering { side: 0, step: 20 })
++        );
++        assert_eq!(signal(&json!({"signal":"steering","side":2,"step":3})), None);
++        assert_eq!(
++            signal(&json!({"signal":"radar","d":[0,0,0,0,6,6,0,0]})),
++            Some(Signal::Radar([0, 0, 0, 0, 6, 6, 0, 0]))
++        );
++        assert_eq!(signal(&json!({"signal":"radar","d":[0,0,0]})), None);
++        assert_eq!(signal(&json!({"signal":"radar","d":[0,0,0,0,0,0,0,300]})), None);
++        assert_eq!(signal(&json!({"signal":"headlight","on":true})), None);
++        assert_eq!(signal(&json!({"key":"Left","pressed":true})), None);
++    }
++
++    #[test]
++    fn radar_levels_follow_the_documented_assumption() {
++        let m = RadarMap::default();
++        assert_eq!(m.level(0), 0);
++        assert_eq!(m.level(1), LEVELS, "smallest step is nearest");
++        assert_eq!(m.level(12), 1);
++        assert_eq!(m.level(200), 1, "beyond max counts as max");
++        assert_eq!(m.level(6), 2);
++        let z = m.zones(&[0, 0, 0, 0, 6, 6, 0, 0]);
++        assert_eq!(z.rear, [0, 0, 0, 0]);
++        // The one nonzero frame seen: two zones of the second group.
++        assert_eq!(z.front, [2, 2, 0, 0]);
++        // Each assumption flips in one place.
++        let swapped = RadarMap { front_first: true, ..m };
++        let z = swapped.zones(&[0, 0, 0, 0, 6, 6, 0, 0]);
++        assert_eq!((z.rear, z.front), ([2, 2, 0, 0], [0, 0, 0, 0]));
++        let larger = RadarMap { smaller_is_closer: false, ..m };
++        assert_eq!(larger.level(1), 1);
++        assert_eq!(larger.level(12), LEVELS);
++        for raw in 1..=255 {
++            assert!((1..=LEVELS).contains(&m.level(raw)));
++            assert!((1..=LEVELS).contains(&larger.level(raw)));
++        }
++    }
++
++    #[test]
++    fn the_steering_side_is_a_flag() {
++        let mut r = Reverse::default();
++        r.heard(Signal::Steering { side: 0, step: 5 });
++        assert_eq!(r.steer(), 5);
++        r.heard(Signal::Steering { side: 1, step: 5 });
++        assert_eq!(r.steer(), -5);
++        let mut flipped = Reverse::new(Config {
++            left_side: 1,
++            ..Config::default()
++        });
++        flipped.heard(Signal::Steering { side: 1, step: 5 });
++        assert_eq!(flipped.steer(), 5);
++    }
++
++    #[test]
++    fn straight_lines_are_symmetric_and_narrow_with_distance() {
++        let (l, r, y) = far_ends(0);
++        assert!((l + r - VIEW_W).abs() < 0.01, "{l} {r}");
++        let near = project(ground(0.0, -car::HALF_TRACK, car::START));
++        assert!(near.0 < l && near.1 > y, "lines converge upwards");
++        // The start is on screen near the bottom.
++        assert!(near.1 > VIEW_H * 0.8 && near.1 <= VIEW_H + 1.0, "{near:?}");
++        assert!(near.0 > 0.0);
++    }
++
++    #[test]
++    fn steering_bends_the_lines_towards_its_side() {
++        let (l0, r0, _) = far_ends(0);
++        let (ll, rl, _) = far_ends(20);
++        let (lr, rr, _) = far_ends(-20);
++        assert!(ll < l0 - 20.0 && rl < r0 - 20.0, "left lock bends left");
++        assert!(lr > l0 + 20.0 && rr > r0 + 20.0, "right lock bends right");
++        assert!(far_ends(10).0 > ll && far_ends(10).0 < l0, "half lock lies between");
++        assert_ne!(guides(0), guides(1));
++        assert_eq!(guides(7), guides(7));
++        // Mirror images.
++        let (a, b, _) = far_ends(13);
++        let (c, d, _) = far_ends(-13);
++        assert!((a + d - VIEW_W).abs() < 0.01 && (b + c - VIEW_W).abs() < 0.01);
++    }
++
++    #[test]
++    fn guides_stay_in_the_camera_area_at_any_step() {
++        for steer in -20..=20 {
++            let g = guides(steer);
++            for path in [&g.red, &g.yellow, &g.green] {
++                // Two lines and two ticks per piece.
++                assert_eq!(path.matches('M').count(), 4, "{path}");
++                let numbers: Vec<f64> = path
++                    .split(' ')
++                    .filter_map(|t| t.parse().ok())
++                    .collect();
++                for xy in numbers.chunks(2) {
++                    assert!((-1.0..=VIEW_W + 1.0).contains(&xy[0]), "{steer}: {path}");
++                    // The outer corner's start may lie just below the
++                    // screen at full lock (clipped there).
++                    assert!((-1.0..=VIEW_H * 1.1).contains(&xy[1]), "{steer}: {path}");
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn only_changes_are_passed_on_and_nothing_while_off() {
++        let mut r = Reverse::default();
++        assert!(r.changes().is_empty());
++        // Off: steering and sensors are kept, the UI is not touched.
++        r.heard(Signal::Steering { side: 0, step: 4 });
++        r.heard(Signal::Radar([1, 0, 0, 0, 0, 0, 0, 0]));
++        assert!(r.changes().is_empty());
++        r.heard(Signal::Reverse(true));
++        let on = r.changes();
++        assert_eq!(on.shown, Some(true));
++        assert_eq!(on.guides, Some(guides(4)));
++        assert_eq!(on.zones.unwrap().rear, [LEVELS, 0, 0, 0]);
++        // The same again: nothing.
++        r.heard(Signal::Reverse(true));
++        r.heard(Signal::Steering { side: 0, step: 4 });
++        r.heard(Signal::Radar([1, 0, 0, 0, 0, 0, 0, 0]));
++        assert!(r.changes().is_empty());
++        r.heard(Signal::Steering { side: 0, step: 5 });
++        let c = r.changes();
++        assert!(c.guides.is_some() && c.zones.is_none() && c.shown.is_none());
++        r.heard(Signal::Reverse(false));
++        assert_eq!(
++            r.changes(),
++            Changes {
++                shown: Some(false),
++                ..Changes::default()
++            }
++        );
++        r.heard(Signal::Steering { side: 0, step: 9 });
++        assert!(r.changes().is_empty());
++        // On again: only what differs from what the UI still holds.
++        r.heard(Signal::Reverse(true));
++        let again = r.changes();
++        assert_eq!(again.shown, Some(true));
++        assert_eq!(again.guides, Some(guides(9)));
++        assert_eq!(again.zones, None);
++    }
++}
+diff --git a/native/crates/livi-ui/examples/openmmi_simulator.md b/native/crates/livi-ui/examples/openmmi_simulator.md
+index d412dbed..d4c638b6 100644
+--- a/native/crates/livi-ui/examples/openmmi_simulator.md
++++ b/native/crates/livi-ui/examples/openmmi_simulator.md
+@@ -131,6 +131,48 @@ restarts and runs as a stand-alone UI while there is no core.
+   `openmmi-keys --headlight-night` did. `--no-headlight-night` turns it off.
+ - A key's release goes to the side its press went to, also when the page
+   changed in between.
++- The listener's reversing lines show the reverse view over everything,
++  the phone's page included (`openmmi/reverse.rs`, `ui/reverse.slint`); see
++  below. While it is shown, key presses for the UI are dropped.
++
++## Reverse view
++
++```json
++{"signal":"reverse","on":true}
++{"signal":"steering","side":0,"step":12}
++{"signal":"radar","d":[0,0,0,0,6,6,0,0]}
++```
++
++`reverse` shows or hides the view. `steering` (side 0|1, step 0..20 = full
++lock, scaled by the MCU) bends the two guidelines (red to 1 m, yellow to 2 m,
++green to 3.5 m behind the camera, computed from a simple car and camera model
++as Slint `Path` commands). `radar` is the raw 8 bytes of MCU frame 16/10; each
++byte lights one of 8 parking-sensor zones round a top view of the car.
++The same lines work in `--interactive` mode (simulator injection) and in
++`--core` mode (from the listener's FIFO).
++
++The view costs nothing while reverse is off: it does not exist, and steering
++or radar lines then draw nothing; they are applied when it comes on. On, a
++frame is drawn only when the guidelines or a zone level actually change.
++
++Unproven, one flag each (defaults in brackets):
++
++- `--steering-left-side 0|1`: the MCU side that means the wheel is turned
++  left [0].
++- `--radar-front-first`: the first four radar bytes are the front zones
++  [rear first]. Each group is outer-left, inner-left, inner-right,
++  outer-right.
++- `--radar-larger-closer`: a larger nonzero byte is closer [smaller is
++  closer]; 0 is always "nothing".
++- `--radar-max N`: the largest distance step [12]; levels near/middle/far
++  split 1..N in thirds.
++- `--reverse-see-through`: the camera area is transparent (a hole to the
++  video layer, for an analogue camera shown there later) [opaque black].
++
++`--check` covers it: off, the lines draw nothing; on, the view covers the
++page, the steering step changes the path and the frame, a repeat draws
++nothing, radar bytes light the zones; off again, the page is drawn exactly
++as before (`reverse-*.png`).
+ 
+ Test aids: `--raw-framebuffer FILE` writes a plain BGRA file exactly as the
+ device would be written; `--full-repaint` draws every frame as a whole, the
+diff --git a/native/crates/livi-ui/examples/openmmi_simulator.rs b/native/crates/livi-ui/examples/openmmi_simulator.rs
+index 5645c17d..ce3df772 100644
+--- a/native/crates/livi-ui/examples/openmmi_simulator.rs
++++ b/native/crates/livi-ui/examples/openmmi_simulator.rs
+@@ -39,6 +39,9 @@ mod core_state;
+ mod night;
+ #[path = "../../openmmi-keys/src/night.rs"]
+ mod night_wire;
++// The listener's reverse, steering and radar signals as the reverse view.
++#[path = "openmmi/reverse.rs"]
++mod reverse;
+ 
+ mod embedded_icons {
+     include!(concat!(env!("OUT_DIR"), "/icons.rs"));
+@@ -1107,6 +1110,37 @@ fn key_text(name: &str) -> Result<slint::SharedString, String> {
+     })
+ }
+ 
++/// Tells the reverse view what changed (`reverse::Reverse::changes`).
++/// Returns whether anything did, i.e. whether a frame is to be drawn.
++fn apply_reverse(ui: &AppWindow, reverse: &mut reverse::Reverse) -> bool {
++    let changes = reverse.changes();
++    let state = ui.global::<ReverseState>();
++    if let Some(guides) = &changes.guides {
++        state.set_red(guides.red.as_str().into());
++        state.set_yellow(guides.yellow.as_str().into());
++        state.set_green(guides.green.as_str().into());
++    }
++    if let Some(zones) = changes.zones {
++        let model = |levels: [u8; 4]| {
++            ModelRc::new(VecModel::from(levels.map(i32::from).to_vec()))
++        };
++        state.set_rear(model(zones.rear));
++        state.set_front(model(zones.front));
++    }
++    if let Some(shown) = changes.shown {
++        state.set_shown(shown);
++    }
++    !changes.is_empty()
++}
++
++/// The reverse view's fixed settings, once at start-up.
++fn setup_reverse(ui: &AppWindow, cfg: &reverse::Config) {
++    let state = ui.global::<ReverseState>();
++    state.set_see_through(cfg.see_through);
++    state.set_view_width(reverse::VIEW_W as f32);
++    state.set_view_height(reverse::VIEW_H as f32);
++}
++
+ fn dispatch(ui: &AppWindow, name: &str, down: bool) -> Result<(), String> {
+     let text = key_text(name)?;
+     ui.window().dispatch_event(if down {
+@@ -1137,6 +1171,7 @@ fn state(ui: &AppWindow, c: &Controller, width: u32, height: u32) -> Value {
+         "settings_rows":if ui.get_page()==Page::Settings{c.rows.iter().map(|r|json!({"label":r.label,"value":r.value,"kind":format!("{:?}",r.kind),"enabled":r.enabled,"checked":r.checked})).collect()}else{Vec::new()},
+         "projection":if ui.get_simulator_replay_active(){"simulator_replay"}else{"not_connected"},
+         "replay_label":ui.get_simulator_replay_label().as_str(),
++        "reverse":ui.global::<ReverseState>().get_shown(),
+         "renderer":"Slint software","hardware_decode_qualified":false})
+ }
+ 
+@@ -1386,6 +1421,71 @@ fn toggle_checks(
+     Ok(())
+ }
+ 
++/// From the home page: listener lines for reverse, steering and radar. While
++/// reverse is off they change nothing; on, the view covers the page, the
++/// guidelines follow the steering step, the sensor levels light the zones;
++/// off again, the page is drawn exactly as before.
++fn reverse_checks(
++    ui: &AppWindow,
++    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
++    home: &Value,
++) -> Result<(), Box<dyn std::error::Error>> {
++    let mut rev = reverse::Reverse::new(reverse::Config::default());
++    let mut hear = |line: Value| -> bool {
++        let signal = reverse::signal(&line).expect("a reversing signal");
++        rev.heard(signal);
++        apply_reverse(ui, &mut rev)
++    };
++    let state = || ui.global::<ReverseState>();
++    let levels = |m: ModelRc<i32>| m.iter().collect::<Vec<_>>();
++    assert!(!hear(json!({"signal":"steering","side":0,"step":10})), "off: nothing to draw");
++    assert!(!hear(json!({"signal":"radar","d":[0,0,0,0,6,6,0,0]})));
++    assert!(!hear(json!({"signal":"steering","side":0,"step":0})));
++    assert!(!state().get_shown());
++
++    assert!(hear(json!({"signal":"reverse","on":true})));
++    assert!(state().get_shown());
++    let straight = capture("reverse-straight")?;
++    assert_eq!(straight["reverse"], true);
++    assert_ne!(straight["frame_fingerprint"], home["frame_fingerprint"], "the view covers the page");
++    // The radar heard while off is shown at once.
++    assert_eq!(levels(state().get_front()), [2, 2, 0, 0]);
++    let red_straight = state().get_red();
++
++    assert!(hear(json!({"signal":"steering","side":0,"step":10})));
++    assert_ne!(state().get_red(), red_straight, "the step changes the path");
++    let left = capture("reverse-left-10")?;
++    assert_ne!(left["frame_fingerprint"], straight["frame_fingerprint"]);
++    assert!(hear(json!({"signal":"steering","side":1,"step":20})));
++    let right = capture("reverse-right-20")?;
++    assert_ne!(right["frame_fingerprint"], left["frame_fingerprint"]);
++    assert!(!hear(json!({"signal":"steering","side":1,"step":20})), "a repeat draws nothing");
++    assert!(hear(json!({"signal":"steering","side":0,"step":0})));
++    assert_eq!(state().get_red(), red_straight);
++    let again = capture("reverse-straight-again")?;
++    assert_eq!(again["frame_fingerprint"], straight["frame_fingerprint"]);
++
++    assert!(hear(json!({"signal":"radar","d":[0,0,0,0,0,0,0,0]})));
++    assert_eq!(levels(state().get_front()), [0, 0, 0, 0]);
++    let clear = capture("reverse-radar-clear")?;
++    assert_ne!(clear["frame_fingerprint"], straight["frame_fingerprint"], "zones go dark");
++    assert!(hear(json!({"signal":"radar","d":[1,3,12,0,0,0,0,0]})));
++    assert_eq!(levels(state().get_rear()), [3, 3, 1, 0]);
++    let rear = capture("reverse-radar-rear")?;
++    assert_ne!(rear["frame_fingerprint"], clear["frame_fingerprint"], "rear zones light");
++    assert!(hear(json!({"signal":"steering","side":1,"step":12})));
++    assert!(hear(json!({"signal":"radar","d":[2,0,0,9,0,6,6,0]})));
++    capture("reverse-right-12-radar")?;
++
++    assert!(hear(json!({"signal":"reverse","on":false})));
++    assert!(!state().get_shown());
++    let off = capture("reverse-off")?;
++    assert_eq!(off["reverse"], false);
++    assert_eq!(off["frame_fingerprint"], home["frame_fingerprint"], "the page is back as it was");
++    assert!(!hear(json!({"signal":"steering","side":0,"step":3})), "off: nothing to draw");
++    Ok(())
++}
++
+ fn check(
+     ui: &AppWindow,
+     window: &MinimalSoftwareWindow,
+@@ -1487,6 +1587,7 @@ fn check(
+         0,
+         "all key press/release pairs balanced"
+     );
++    reverse_checks(ui, &mut capture, &last)?;
+     let report = json!({"result":"pass","width":width,"height":height,"input":"real Slint WindowEvent KeyPressed/KeyReleased through FocusScope and native keys::decide","checks":checks,"pressed_events":c.borrow().pressed,"released_events":c.borrow().released,"hardware_decode_qualified":false});
+     atomic(
+         &out.join("dpad-checks.json"),
+@@ -1515,6 +1616,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let mut full_repaint = false;
+     let mut headlight_night = true;
+     let mut telemetry = night_wire::TELEMETRY.to_string();
++    let mut reverse_cfg = reverse::Config::default();
+     trace::init(
+         std::env::var_os("OPENMMI_STARTUP_TRACE").is_some()
+             || std::env::args().any(|a| a == "--startup-trace"),
+@@ -1552,6 +1654,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             "--no-headlight-night" => headlight_night = false,
+             // Core's telemetry port for that.
+             "--telemetry" => telemetry = args.next().ok_or("--telemetry needs host:port")?,
++            // Reverse view (`openmmi/reverse.rs`); the defaults are the
++            // unproven assumptions, each flipped by one of these.
++            // The MCU steering side that means left (default 0).
++            "--steering-left-side" => {
++                reverse_cfg.left_side = match args.next().as_deref() {
++                    Some("0") => 0,
++                    Some("1") => 1,
++                    _ => return Err("--steering-left-side needs 0 or 1".into()),
++                }
++            }
++            // The first four radar bytes are the front zones (default rear).
++            "--radar-front-first" => reverse_cfg.radar.front_first = true,
++            // A larger radar value is closer (default smaller).
++            "--radar-larger-closer" => reverse_cfg.radar.smaller_is_closer = false,
++            // The largest radar distance step (default 12).
++            "--radar-max" => {
++                let max: u8 = args.next().ok_or("--radar-max needs a value")?.parse()?;
++                reverse_cfg.radar.max = max.max(1);
++            }
++            // Leave the camera area transparent (a camera on the video layer
++            // under the UI); default opaque black.
++            "--reverse-see-through" => reverse_cfg.see_through = true,
+             // `--core`: write near-black pixels as they are; by default they
+             // are kept off the UI layer's black colour key (`KEY_FLOOR`).
+             "--keep-black" => keep_black = true,
+@@ -1574,7 +1698,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             "--startup-trace" => {}
+             "--help" => {
+                 println!(
+-                    "openmmi_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT]] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}"
++                    "openmmi_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT]] [--steering-left-side 0|1] [--radar-front-first] [--radar-larger-closer] [--radar-max N] [--reverse-see-through] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}"
+                 );
+                 return Ok(());
+             }
+@@ -1648,6 +1772,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     ui.set_can_seek(false);
+     ui.set_stream_width(width as i32);
+     ui.set_stream_height(height as i32);
++    setup_reverse(&ui, &reverse_cfg);
++    let mut reversing = reverse::Reverse::new(reverse_cfg);
+     trace::mark("window size and plain properties");
+     let controller = Rc::new(RefCell::new(Controller::new()));
+     trace::mark("Controller::new (settings schema)");
+@@ -1731,7 +1857,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+         } else {
+             night::Night::default()
+         };
+-        let with = CoreRun { link, hold, night };
++        let with = CoreRun {
++            link,
++            hold,
++            night,
++            reverse: reversing,
++        };
+         return run_with_core(&ui, &window, &controller, &output, size, with);
+     }
+     if interactive {
+@@ -1778,6 +1909,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+                 if let Some(key) = command["key"].as_str() {
+                     dispatch(&ui, key, command["pressed"].as_bool().unwrap_or(true))?;
+                 }
++                // The listener's reversing lines, as `--core` takes them.
++                if let Some(signal) = reverse::signal(&command) {
++                    reversing.heard(signal);
++                    apply_reverse(&ui, &mut reversing);
++                }
+                 snapshot(
+                     &ui,
+                     &window,
+@@ -1846,6 +1982,7 @@ struct CoreRun {
+     link: core_link::Channel,
+     hold: core_link::Hold,
+     night: night::Night,
++    reverse: reverse::Reverse,
+ }
+ 
+ /// The `--core` loop: key lines from stdin and core's state changes, one at
+@@ -1863,6 +2000,7 @@ fn run_with_core(
+         link: (tx, rx),
+         mut hold,
+         mut night,
++        reverse: mut reversing,
+     } = with;
+     use core_link::{Msg, Route};
+     use livi_core_proto::input::Input;
+@@ -1956,44 +2094,56 @@ fn run_with_core(
+                     night.heard(on);
+                     continue;
+                 }
+-                // Other lines (other car signals) are not keys.
+-                let Some(name) = event["key"].as_str() else {
+-                    continue;
+-                };
+-                let pressed = event["pressed"].as_bool().unwrap_or(true);
+-                let projection =
+-                    ui.get_page() == Page::Projection && ui.get_phone() == PhoneState::Streaming;
+-                let route = match &client {
+-                    Some(c) => {
+-                        let state = c.state();
+-                        keys.route(name, pressed, projection, &state["config"], std::time::Instant::now())
++                // Reversing: a frame only when the view changes (never while
++                // reverse is off).
++                if let Some(signal) = reverse::signal(&event) {
++                    reversing.heard(signal);
++                    if !apply_reverse(ui, &mut reversing) {
++                        continue;
+                     }
+-                    None => keys.route(name, pressed, projection, &Value::Null, std::time::Instant::now()),
+-                };
+-                match route {
+-                    Route::Ui(key) => {
+-                        if let Err(e) = dispatch(ui, key, pressed) {
+-                            eprintln!("openmmi-ui: {e}");
++                } else {
++                    // Other lines (other car signals) are not keys.
++                    let Some(name) = event["key"].as_str() else {
++                        continue;
++                    };
++                    let pressed = event["pressed"].as_bool().unwrap_or(true);
++                    let projection =
++                        ui.get_page() == Page::Projection && ui.get_phone() == PhoneState::Streaming;
++                    let route = match &client {
++                        Some(c) => {
++                            let state = c.state();
++                            keys.route(name, pressed, projection, &state["config"], std::time::Instant::now())
+                         }
+-                    }
+-                    Route::Leave => controller.borrow_mut().home(ui),
+-                    Route::Core { code, down } => {
+-                        if let Some(c) = &client {
+-                            c.input(Input::Key { code, down });
++                        None => keys.route(name, pressed, projection, &Value::Null, std::time::Instant::now()),
++                    };
++                    match route {
++                        // The reverse view covers the UI: no presses to the
++                        // page under it (releases still pass, to stay paired).
++                        Route::Ui(_) if pressed && reversing.on() => continue,
++                        Route::Ui(key) => {
++                            if let Err(e) = dispatch(ui, key, pressed) {
++                                eprintln!("openmmi-ui: {e}");
++                            }
+                         }
+-                        continue;
+-                    }
+-                    Route::CoreTap(code) => {
+-                        if let Some(c) = &client {
+-                            c.input(Input::Key {
+-                                code: code.clone(),
+-                                down: true,
+-                            });
+-                            c.input(Input::Key { code, down: false });
++                        Route::Leave => controller.borrow_mut().home(ui),
++                        Route::Core { code, down } => {
++                            if let Some(c) = &client {
++                                c.input(Input::Key { code, down });
++                            }
++                            continue;
+                         }
+-                        continue;
++                        Route::CoreTap(code) => {
++                            if let Some(c) = &client {
++                                c.input(Input::Key {
++                                    code: code.clone(),
++                                    down: true,
++                                });
++                                c.input(Input::Key { code, down: false });
++                            }
++                            continue;
++                        }
++                        Route::Drop => continue,
+                     }
+-                    Route::Drop => continue,
+                 }
+             }
+         }
+@@ -2012,8 +2162,13 @@ fn run_with_core(
+             c.show(CoreScreen::Main, front);
+             shown = Some(front);
+         }
+-        // Holes only on the page that shows the phone (never for a request).
+-        show_video_through(on_projection);
++        // Holes only on the page that shows the phone (never for a request),
++        // or, while reversing, only where a see-through camera area is.
++        show_video_through(if reversing.on() {
++            reversing.cfg.see_through
++        } else {
++            on_projection
++        });
+         snapshot(ui, window, &controller.borrow(), output, width, height, None)?;
+     }
+     Ok(())
+diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
+index e5825c15..63dcb5dc 100644
+--- a/native/crates/livi-ui/ui/app.slint
++++ b/native/crates/livi-ui/ui/app.slint
+@@ -16,8 +16,9 @@ import { Dashboard, DashState, GaugeData, CapData, TrailData, LabelData } from "
+ import { LevelOverlay, PhoneOverlay, OverlayState } from "overlays.slint";
+ import { MaskData } from "mask.slint";
+ import { HomePage, MapViewport } from "home.slint";
++import { ReverseView, ReverseState } from "reverse.slint";
+ 
+-export { Art, MapViewport, Theme, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, MediaText, Press, DabState, StationData, DashState, GaugeData, CapData, TrailData, LabelData, OverlayState, MaskData }
++export { Art, MapViewport, Theme, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, MediaText, Press, DabState, StationData, DashState, GaugeData, CapData, TrailData, LabelData, OverlayState, MaskData, ReverseState }
+ 
+ export component AppWindow inherits Window {
+     in property <string> product-name: "OpenMMI";
+@@ -100,6 +101,9 @@ export component AppWindow inherits Window {
+     property <bool> nav-asleep;
+     property <bool> drawer-open;
+     property <bool> drawer-visible: !root.nav-hidden && (root.drawer-open || Focus.zone == FocusZone.nav);
++    // While reversing the reverse view covers the window: what lies under it
++    // is not drawn (no cost, and no picture under a see-through camera area).
++    property <bool> reversing: ReverseState.shown;
+ 
+     public function wake-nav() {
+         root.nav-asleep = false;
+@@ -143,14 +147,14 @@ export component AppWindow inherits Window {
+         root.wake-nav();
+     }
+ 
+-    if root.page == Page.telemetry: Dashboard {
++    if root.page == Page.telemetry && !root.reversing: Dashboard {
+         y: root.chrome-height;
+         width: root.width;
+         height: root.height - root.chrome-height;
+     }
+ 
+     property <length> chrome-height: root.nav-hidden ? 0px : 62px * Ui.nbt-scale;
+-    if !root.nav-hidden: Rectangle {
++    if !root.nav-hidden && !root.reversing: Rectangle {
+         y: 0px;
+         height: root.chrome-height;
+         background: Theme.dark ? @linear-gradient(180deg, #18181d, #08080d 58%, #030306) : @linear-gradient(180deg, #eeeeee, #d4d4d8);
+@@ -215,6 +219,7 @@ export component AppWindow inherits Window {
+         height: root.height - root.chrome-height;
+         Rectangle {
+             horizontal-stretch: 1;
++            visible: !root.reversing;
+             home := HomePage {
+                 visible: root.page == Page.home;
+                 interactive: root.page == Page.home && !root.drawer-visible;
+@@ -317,7 +322,7 @@ export component AppWindow inherits Window {
+     }
+ 
+     // The native menu appears on demand; normal ID6 screens have no permanent rail.
+-    if root.drawer-visible: Nav {
++    if root.drawer-visible && !root.reversing: Nav {
+         x: root.right-hand ? root.width - self.width : 0px;
+         y: root.chrome-height;
+         height: root.height - root.chrome-height;
+@@ -336,14 +341,24 @@ export component AppWindow inherits Window {
+ 
+     LevelOverlay {
+         window-width: root.width;
++        visible: !root.reversing;
+         x: (root.width - self.width) / 2;
+         y: 16px;
+     }
+     PhoneOverlay {
+         window-width: root.width;
++        visible: !root.reversing;
+         x: root.width - self.width - 16px;
+         y: 16px;
+     }
++
++    // Over everything, CarPlay's page included.
++    if root.reversing: ReverseView {
++        x: 0px;
++        y: 0px;
++        width: root.width;
++        height: root.height;
++    }
+ }
+ 
+ export component SecondaryWindow inherits Window {
+diff --git a/native/crates/livi-ui/ui/reverse.slint b/native/crates/livi-ui/ui/reverse.slint
+new file mode 100644
+index 00000000..4a3a7762
+--- /dev/null
++++ b/native/crates/livi-ui/ui/reverse.slint
+@@ -0,0 +1,159 @@
++// SPDX-FileCopyrightText: 2026 OpenMMI contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++// The reverse view: camera area with parking guidelines on the left, the car
++// from above with its parking-sensor zones on the right. Shown over
++// everything while reverse is engaged. No animations and no timers: it is
++// redrawn only when one of these properties changes, and it does not exist
++// while hidden. The guidelines' path commands and the zone levels are
++// computed by the platform (OpenMMI: examples/openmmi/reverse.rs).
++
++export global ReverseState {
++    in property <bool> shown;
++    // The camera area is left transparent for a camera picture on a video
++    // layer under the UI; otherwise it is opaque black.
++    in property <bool> see-through;
++    // Guideline pieces as path commands in a view-width x view-height box.
++    in property <string> red;
++    in property <string> yellow;
++    in property <string> green;
++    in property <float> view-width: 800;
++    in property <float> view-height: 480;
++    // Zone levels 0 (nothing) .. 3 (near), outer-left, inner-left,
++    // inner-right, outer-right.
++    in property <[int]> rear: [0, 0, 0, 0];
++    in property <[int]> front: [0, 0, 0, 0];
++}
++
++component Guide inherits Path {
++    viewbox-width: ReverseState.view-width;
++    viewbox-height: ReverseState.view-height;
++    stroke-width: 5px;
++}
++
++// One sensor zone: three bars from near (row 0) to far (row 2); the bar for
++// the zone's level is lit in its colour, the others are faint.
++component Zone {
++    in property <int> index;
++    in property <int> level;
++    in property <bool> front;
++    in property <length> u;
++    // The car's edge the bars stand off from.
++    in property <length> edge;
++    // Inner zones stand further off: the bars form an arc round the car.
++    property <length> bow: (root.index == 1 || root.index == 2) ? 10 * root.u : 0px;
++
++    for row in 3: Rectangle {
++        property <length> off: 12 * root.u + root.bow + row * 20 * root.u;
++        x: 0px;
++        width: root.width;
++        height: 14 * root.u;
++        y: root.front ? root.edge - self.off - self.height : root.edge + self.off;
++        border-radius: 3 * root.u;
++        background: root.level != 3 - row ? #ffffff1a
++            : row == 0 ? #e8332b : row == 1 ? #f5c400 : #3ccf4e;
++    }
++}
++
++export component ReverseView inherits Rectangle {
++    // Scale from the P2000's 480-pixel height.
++    property <length> u: root.height / 480;
++    property <length> panel-width: 432 * root.u;
++    property <length> car-width: 120 * root.u;
++    property <length> car-height: 220 * root.u;
++    property <length> zone-width: 54 * root.u;
++    property <length> zone-gap: 6 * root.u;
++
++    // The view takes every touch: nothing under it reacts while reversing.
++    TouchArea { }
++
++    camera := Rectangle {
++        x: 0px;
++        y: 0px;
++        width: root.width - root.panel-width;
++        height: root.height;
++        background: ReverseState.see-through ? transparent : #000000;
++        // A line's start may swing out of the area at full lock.
++        clip: true;
++        Guide {
++            width: parent.width;
++            height: parent.height;
++            commands: ReverseState.green;
++            stroke: #3ccf4e;
++        }
++        Guide {
++            width: parent.width;
++            height: parent.height;
++            commands: ReverseState.yellow;
++            stroke: #f5c400;
++        }
++        Guide {
++            width: parent.width;
++            height: parent.height;
++            commands: ReverseState.red;
++            stroke: #e8332b;
++        }
++    }
++
++    panel := Rectangle {
++        x: root.width - root.panel-width;
++        y: 0px;
++        width: root.panel-width;
++        height: root.height;
++        background: #0b0b10;
++        property <length> car-x: (self.width - root.car-width) / 2;
++        property <length> car-y: (self.height - root.car-height) / 2;
++        property <length> zones-x: (self.width - 4 * root.zone-width - 3 * root.zone-gap) / 2;
++
++        Rectangle {
++            x: parent.car-x;
++            y: parent.car-y;
++            width: root.car-width;
++            height: root.car-height;
++            border-radius: 24 * root.u;
++            background: #2c2c34;
++            border-width: 2 * root.u;
++            border-color: #6b6b76;
++            // Windscreen and rear window.
++            Rectangle {
++                x: 14 * root.u;
++                y: 48 * root.u;
++                width: parent.width - 28 * root.u;
++                height: 34 * root.u;
++                border-radius: 8 * root.u;
++                background: #15151b;
++            }
++            Rectangle {
++                x: 18 * root.u;
++                y: parent.height - 66 * root.u;
++                width: parent.width - 36 * root.u;
++                height: 26 * root.u;
++                border-radius: 8 * root.u;
++                background: #15151b;
++            }
++        }
++        for level[i] in ReverseState.front: Zone {
++            x: parent.zones-x + i * (root.zone-width + root.zone-gap);
++            y: 0px;
++            width: root.zone-width;
++            height: parent.height;
++            index: i;
++            level: level;
++            front: true;
++            u: root.u;
++            edge: parent.car-y;
++        }
++        for level[i] in ReverseState.rear: Zone {
++            x: parent.zones-x + i * (root.zone-width + root.zone-gap);
++            y: 0px;
++            width: root.zone-width;
++            height: parent.height;
++            index: i;
++            level: level;
++            front: false;
++            u: root.u;
++            edge: parent.car-y + root.car-height;
++        }
++    }
++}
+-- 
+2.50.1 (Apple Git-155)
+

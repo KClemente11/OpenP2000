@@ -1,0 +1,177 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# P2000 kboot diagnostic init (Linux 4.19 initramfs).
+#
+# - Shows progress on the screen (the kernel console is on the vendor framebuffer).
+# - If kboot passed the unit's carry archive (initrd, unpacked to /carry), it
+#   credits the fresh seed, then brings up the unit's own access point
+#   (same hostapd.conf, address and DHCP setup) and its own SSH identity
+#   (same Dropbear binary, host key, owner credential and authorized keys),
+#   so the existing host pin and login keep working.
+# - Logs what the vehicle MCU sends on uart2 (receive only; nothing is sent)
+#   and the reverse-gear input GPIO 5, to /var/log/mcu.log.
+# - Copies diagnostics to the first FAT USB stick it finds, under p2000-diag/runN/.
+#
+# It never touches NAND (the kernel has no NAND or MMC driver) and never
+# reboots: a power cycle returns the unit to the stock system.
+/bin/busybox mkdir -p /proc /sys /dev /mnt /tmp
+/bin/busybox --install -s /bin
+export PATH=/bin HOME=/root
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts && mount -t devpts -o mode=0620,ptmxmode=0666 devpts /dev/pts
+mkdir -p /sys/kernel/debug && mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+mkdir -p /var/run /var/lib/misc /var/log
+# The stock decoder library (libmfc.so) opens these fixed paths.
+mkdir -p /tmp/dev && ln -sf /dev/hx170dec /tmp/dev/hx170 && ln -sf /dev/memalloc /tmp/dev/memalloc
+ifconfig lo 127.0.0.1 up
+
+say() { echo "p2000-diag: $*" > /dev/kmsg; }
+uptime_s() { cut -d' ' -f1 /proc/uptime; }
+
+# The console is on fb0 (one half of the vendor buffer); fb1 is the other half.
+# Copy fb0 to fb1 so the text is visible whichever half the display scans out.
+# (/dev/mem cannot be used: ARM refuses read/write outside RAM.)
+# Only needed while the console is on simplefb; with the ARK LCD driver as fb0
+# the console is on the page the controller scans out.
+mirror() { [ "$fb0name" = simple ] && [ -c /dev/fb1 ] && dd if=/dev/fb0 of=/dev/fb1 bs=5120 count=480 2>/dev/null; }
+
+collect() {
+	{
+		echo "== uptime"; cat /proc/uptime
+		echo "== cmdline"; cat /proc/cmdline
+		echo "== version"; cat /proc/version
+		echo "== interrupts"; cat /proc/interrupts
+		echo "== serial ports (tx must stay 0 on the MCU port)"; cat /proc/tty/driver/* 2>/dev/null
+		echo "== MCU log (last 80 lines)"; tail -n 80 /var/log/mcu.log 2>/dev/null
+		echo "== processes"; ps
+		echo "== network"; ifconfig -a; cat /proc/net/dev; cat /proc/net/wireless 2>/dev/null
+		echo "== sockets"; netstat -ln 2>/dev/null
+		echo "== dhcp leases"; dumpleases 2>/dev/null
+		echo "== LCD controller registers"; o=0; while [ $o -lt 768 ]; do printf "%03x %s\n" $o $(devmem $((0xE0500000 + o)) 32); o=$((o + 4)); done
+		echo "== framebuffers"; for f in /sys/class/graphics/fb*; do echo "${f##*/}: $(cat $f/name) $(cat $f/virtual_size) $(cat $f/bits_per_pixel)"; done
+		echo "== Wi-Fi channel plan"; for f in /proc/net/rtl*/wlan0/chan_plan; do [ -f "$f" ] && cat "$f"; done; cat /sys/module/rtl8811cu/parameters/rtw_country_code 2>/dev/null
+		echo "== hostapd log"; tail -n 60 /var/log/hostapd.log 2>/dev/null
+		echo "== dropbear log"; tail -n 60 /var/log/dropbear.log 2>/dev/null
+		echo "== net bring-up log"; cat /var/log/net.log 2>/dev/null
+		echo "== cpuinfo"; cat /proc/cpuinfo
+		echo "== meminfo"; cat /proc/meminfo
+		echo "== iomem"; cat /proc/iomem
+		echo "== platform devices"; ls -l /sys/bus/platform/devices/
+		echo "== platform drivers"; for d in /sys/bus/platform/drivers/*; do echo "$d:"; ls "$d"; done
+		echo "== usb devices"; cat /sys/kernel/debug/usb/devices
+		echo "== block"; cat /proc/partitions
+		echo "== clocks"; cat /sys/kernel/debug/clk/clk_summary
+		echo "== gpio"; cat /sys/kernel/debug/gpio
+		echo "== dmesg"; dmesg
+	} > "$1" 2>&1
+}
+
+# Network and SSH from the carry archive. Runs in the background; its own
+# log is /var/log/net.log (no secrets are written there).
+net_up() {
+	c=/carry
+	exec >> /var/log/net.log 2>&1
+	echo "net: start at $(uptime_s) s"
+	if [ -f $c/seed ]; then
+		if $c/p2000-seed $c/seed; then say "random seed credited"; else say "seed credit FAILED"; fi
+		rm -f $c/seed
+	fi
+	echo "net: entropy_avail $(cat /proc/sys/kernel/random/entropy_avail)"
+	i=0
+	while [ ! -e /sys/class/net/wlan0 ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
+	if [ ! -e /sys/class/net/wlan0 ]; then
+		say "no wlan0 after 60 s; Wi-Fi driver did not attach (see dmesg on the stick)"
+		return 1
+	fi
+	read -r addr mask < $c/wlan0.addr
+	ifconfig wlan0 "$addr" netmask "$mask" up || { say "ifconfig wlan0 failed"; return 1; }
+	say "wlan0 up as $addr after $(uptime_s) s"
+	mkdir -p /var/run/hostapd
+	if ! hostapd -B -t -f /var/log/hostapd.log -P /var/run/hostapd.pid $c/hostapd.conf; then
+		# Fall back to the settings a WPA2 access point needs, in case the
+		# unit's file uses an item this hostapd build does not know.
+		say "hostapd rejected the unit's configuration; retrying with the essential settings"
+		(umask 077; grep -E '^(interface|driver|ctrl_interface|ssid|hw_mode|channel|ieee80211n|ht_capab|wmm_enabled|auth_algs|wpa|wpa_passphrase|wpa_key_mgmt|wpa_pairwise|rsn_pairwise|ignore_broadcast_ssid|dtim_period|preamble)=' \
+			$c/hostapd.conf > /tmp/hostapd-essential.conf)
+		hostapd -B -t -f /var/log/hostapd.log -P /var/run/hostapd.pid /tmp/hostapd-essential.conf ||
+			{ say "hostapd failed to start (see hostapd log on the stick)"; return 1; }
+	fi
+	say "access point started (same network name and passphrase as the stock system)"
+	# The unit's udhcpd.conf keeps leases in /data (RAM here: no NAND driver).
+	mkdir -p /data && touch /var/lib/misc/udhcpd.leases /data/udhcpd.leases
+	udhcpd $c/udhcpd.conf || say "udhcpd failed to start"
+	mkdir -p /root/.ssh && chmod 700 /root /root/.ssh
+	cp $c/authorized_keys /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys
+	# The owner Dropbear build reads its password hash from exactly this path
+	# and requires root:root, directory 0700, file 0600 with one link.
+	if [ -f $c/owner.credential ]; then
+		mkdir -m 700 /data/p2000-ssh
+		cp $c/owner.credential /data/p2000-ssh/owner.credential
+		chmod 600 /data/p2000-ssh/owner.credential
+		say "owner SSH credential in place"
+	fi
+	# Same options as the stock unit (-j -k -T 3): no port forwarding, at most
+	# three auth attempts, the unit's own host key. Login is the owner build's.
+	$c/dropbear -E -j -k -T 3 -r $c/hostkey -p "$addr:22" -P /var/run/dropbear.pid 2>> /var/log/dropbear.log ||
+		{ say "dropbear failed to start (see dropbear log on the stick)"; return 1; }
+	say "SSH ready on $addr:22 at $(uptime_s) s (same host key as the stock system)"
+}
+
+# The MCU UART (uart2, 0xE8000000). 4.19 numbers ports first come, first
+# served, so find its tty by address rather than assuming ttyS2.
+mcu_listen() {
+	for t in /sys/class/tty/ttyS*; do
+		case "$(readlink -f "$t/device")" in
+		*e8000000*) say "MCU UART is /dev/${t##*/}; listening (receive only)"
+			exec p2000-mculisten "/dev/${t##*/}" >> /var/log/mcu.log 2>&1 ;;
+		esac
+	done
+	say "MCU UART (e8000000) not found; no MCU log this boot"
+}
+mcu_listen &
+
+read -r fb0name < /sys/class/graphics/fb0/name 2>/dev/null || fb0name=
+for f in /sys/class/graphics/fb*; do say "${f##*/}: $(cat $f/name 2>/dev/null) $(cat $f/virtual_size 2>/dev/null)"; done
+say "init started at $(uptime_s) s"
+if [ -d /carry ]; then
+	say "carry archive present: bringing up Wi-Fi and SSH"
+	net_up &
+else
+	say "no carry archive: no Wi-Fi or SSH this boot"
+fi
+cat /proc/interrupts > /tmp/irq0
+dir=
+n=0
+while :; do
+	n=$((n + 1))
+	mirror
+	if [ -z "$dir" ]; then
+		for d in /dev/sd[a-z][1-9] /dev/sd[a-z]; do
+			[ -b "$d" ] || continue
+			# sync: a crash after this point still leaves what was written.
+			if mount -t vfat -o sync "$d" /mnt 2>/dev/null; then
+				i=1
+				while [ -e "/mnt/p2000-diag/run$i" ]; do i=$((i + 1)); done
+				dir=/mnt/p2000-diag/run$i
+				mkdir -p "$dir"
+				cp /tmp/irq0 "$dir/interrupts-at-init.txt"
+				dmesg > "$dir/kmsg.log"
+				cat /proc/kmsg >> "$dir/kmsg.log" 2>/dev/null &
+				say "logging to $d as p2000-diag/run$i"
+				break
+			fi
+		done
+	fi
+	if [ -n "$dir" ] && [ "$n" -le 150 ]; then
+		collect "$dir/snap-$(printf %03d "$n").txt"
+		cp /var/log/mcu.log "$dir/mcu.log" 2>/dev/null
+		sync
+		[ $((n % 5)) -eq 0 ] && say "snapshot $n saved at $(uptime_s) s"
+	elif [ -z "$dir" ] && [ $((n % 15)) -eq 0 ]; then
+		say "no FAT USB stick ($(uptime_s) s)"
+	fi
+	sleep 2
+done

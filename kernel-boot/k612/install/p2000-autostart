@@ -1,0 +1,239 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# p2000-autostart (INSTALL kernel) - the shared autostart
+# (kernel-boot/k612/initramfs/p2000-autostart, in this initramfs as
+# /lib/p2000/p2000-autostart.sh and loaded as a library) with what a kernel
+# written to NAND by U-Boot needs in addition. Started by init exactly as the
+# shared one (/bin/p2000-autostart, same switches: p2000.autostart=0,
+# p2000-autostart.off). Three steps run right after "start", before the shared
+# steps (research/install-kernel-size.md):
+#
+#   update     stick hygiene (/lib/p2000/stick-hygiene.sh). The install init
+#              already applies it at every stick mount, autostart or not; this
+#              step reports init's result (/run/p2000-update.status), or applies
+#              the rule itself if init has not.
+#   modules    the module groups, the Bluetooth firmware, hostapd and the MCU
+#              ready tool are not in this kernel (size, 0x3E0000 at most): they
+#              come from p2000-modules.sqsh in the stick's top directory (built
+#              with this kernel), mounted read-only at /run/p2000-modules. It is
+#              refused unless its id and every group's SHA256SUMS equal the ones
+#              in this initramfs. The firmware loader's search path is set to
+#              its firmware/ directory.
+#   mcu-ready  the MCU ready command (13/59, one frame, p2000-mcu-ready --send)
+#              ONLY if the file p2000-mcu-ready.enable is in the stick's top
+#              directory OR the root in use has /etc/openp2000/mcu-ready.enable
+#              (a NAND root built with MCU_READY=1: no stick needed); a stick
+#              file p2000-mcu-ready.off overrides both and keeps the link
+#              silent. The status line names the source (or why it is off).
+#              Unlike the shared autostart's header says, something
+#              is then sent to the MCU. The tool itself refuses (exit 3) when
+#              the MCU port has no transmit gate (the default zImage-install:
+#              receive-only); on the mcutx kernels it opens the port's gate
+#              for its 9 bytes only and exits 4 if the gate's count after the
+#              send is wrong (reported, never retried).
+#              research/mcu-ready-and-restart.md sections 4 and 8.
+#              The gate (enable/off files, tool present) is decided here, at
+#              once; the send itself (same tool, same bytes: ready frame, then
+#              the car settings) runs in the background, so that the LCD, the
+#              UI and Bluetooth do not wait for it (research/carplay-startup.md).
+#              Its status line ("mcu-ready sent ..." or "failed ...") is written
+#              when it has finished, at the latest before "done".
+#
+# The shared steps then load each group from load-order.txt in this initramfs,
+# with the .ko files read from /run/p2000-modules (insmod_ko below). Nothing is
+# deleted from the stick; the shared end-of-run cleanup finds no .ko here.
+#
+# The boot splash (research/boot-branding.md): while the kernel's OpenP2000
+# picture is on the screen (/sys/module/coldboot/parameters/splash reads
+# "splash": no p2000-diag.on, nothing failed), the shared "lcd" step starts the
+# LCD driver without showing the text console on the LCD's layer: kernel
+# messages off the console, the console's screen cleared and its cursor off
+# before the start (fbcon moves to the new framebuffer and redraws that
+# screen: blank, over the picture the probe keeps in the first page), fbcon
+# unbound right after, then the picture painted again into that page until the
+# UI's first frame; the shared "prep" then finds nothing to clear. With the console showing, or
+# CP_UI=0, the step is as before. "ui failed" or "lcd failed" bring the
+# console back (fbcon rebound or the kernel's flip).
+# P2000_INSTALL_LIB=1 only defines the functions (install/autostart-test.sh).
+set -u
+P2000_AUTOSTART_LIB=1
+. "${P2000_AUTOSTART_BASE:-/lib/p2000/p2000-autostart.sh}"
+. "${P2000_HYGIENE_LIB:-/lib/p2000/stick-hygiene.sh}"
+
+STICK=/mnt
+KMOD_IMG=$STICK/p2000-modules.sqsh
+KMOD_DIR=/run/p2000-modules
+KERNEL_ID=/etc/p2000-kernel-id
+UPDATE_STATUS=/run/p2000-update.status
+MCU_ENABLE=$STICK/p2000-mcu-ready.enable
+# the root's switch (rootfs-nand/build.sh MCU_READY=1), relative to $ROOT; the stick's veto
+MCU_ROOT_FLAG=etc/openp2000/mcu-ready.enable
+MCU_LOG=/var/log/mcu.log
+MCU_RC=/run/p2000-mcu-ready.rc
+FW_PATH=/sys/module/firmware_class/parameters/path
+SPLASH=/sys/module/coldboot/parameters/splash
+# carplay-outer.sh prep clears fb0 only once per boot: this file says it was done
+FB_MARK=/tmp/kboot/.fb-cleared
+
+# ---- primitives (install/autostart-test.sh replaces these) --------------------
+kmod_mounted() { grep -q " $KMOD_DIR squashfs " /proc/mounts; }
+kmod_mount() { mkdir -p "$KMOD_DIR" && mount -t squashfs -o loop,ro "$KMOD_IMG" "$KMOD_DIR"; }
+kmod_umount() { umount "$KMOD_DIR"; }
+fw_path_set() { printf '%s' "$1" > "$FW_PATH"; }
+kmod_insmod() { insmod "$1"; }
+# The car settings are the root's (this runs outside it): the copy kept in the
+# NAND state (the UI's Car Setting page writes it), else the image default;
+# without either only the ready frame goes out (research/reverse-camera.md).
+mcu_ready_send() {
+	set -- "$ROOT/var/lib/openp2000/car-settings.conf" "$ROOT/etc/openp2000/car-settings.conf"
+	if [ -f "$1" ]; then "$KMOD_DIR/bin/p2000-mcu-ready" --send --settings-file "$1"
+	elif [ -f "$2" ]; then "$KMOD_DIR/bin/p2000-mcu-ready" --send --settings-file "$2"
+	else "$KMOD_DIR/bin/p2000-mcu-ready" --send; fi
+}
+# The shared load_group passes $MODS/<group>/<module>; the file is on the stick.
+insmod_ko() { kmod_insmod "$KMOD_DIR/${1#"$MODS"/}"; }
+lcd_driver_start() { echo 1 > /sys/module/ark1668_lcdfb/parameters/start; }
+splash_state() { cat "$SPLASH" 2>/dev/null; }
+splash_write() { { echo "$1" > "$SPLASH"; } 2>/dev/null; }
+# kernel messages off the console; its screen cleared, cursor off
+console_quiet() { { dmesg -n 1; printf '\033[H\033[2J\033[3J\033[?25l' > /dev/tty0; } 2>/dev/null; }
+# fbcon off every framebuffer (the loop carplay-outer.sh prep runs)
+console_bind() {
+	for v in /sys/class/vtconsole/vtcon*; do
+		[ -e "$v/name" ] || continue
+		case "$(cat "$v/name")" in *"frame buffer"*) { echo "$1" > "$v/bind"; } 2>/dev/null ;; esac
+	done
+}
+console_say() { { printf '\033[?25h\n%s\n' "$*" > /dev/tty0; } 2>/dev/null; }
+# kernel messages back on the console, and its last lines (the screen was cleared)
+console_log_tail() { { dmesg -n 8; dmesg | tail -n 40 > /dev/tty0; } 2>/dev/null; }
+
+# ---- the LCD start under the boot splash ------------------------------------------------
+splash_kept=
+splash_lcd_start() {
+	if [ "$(splash_state)" != splash ] || [ "${CP_UI:-1}" != 1 ]; then
+		lcd_driver_start
+		return
+	fi
+	console_quiet
+	lcd_driver_start || return 1
+	if ! fb_is_lcd; then
+		say "splash: fb0 is not the LCD driver after the start; the console is left as it is"
+		return 0
+	fi
+	console_bind 0
+	mkdir -p "${FB_MARK%/*}" && : > "$FB_MARK"
+	if splash_write redraw; then
+		splash_kept=1
+		say "splash: kept on the LCD's first page until the UI's first frame"
+	else
+		say "splash: redraw refused (kernel state $(splash_state)); black until the UI's first frame"
+	fi
+}
+lcd_start() { splash_lcd_start; }
+# A step that leaves the screen without a picture brings the console back.
+splash_failed() {
+	case "$1 $2" in
+	"lcd failed"*)
+		if splash_write console; then
+			console_say "OpenP2000: the LCD driver did not start ($2); the kernel's last lines:"
+			console_log_tail
+			say "splash: console shown (lcd failed)"
+		fi ;;
+	"ui failed"* | "ui off"*)
+		if [ -n "$splash_kept" ]; then
+			splash_kept=
+			console_bind 1
+			console_say "OpenP2000: the UI is not running ($2); start-up status: /run/p2000-autostart.status"
+			say "splash: console back on the LCD ($1 $2)"
+		fi ;;
+	esac
+}
+
+# ---- update hygiene (the rule is in stick-hygiene.sh) ---------------------------
+update_step() {
+	if [ -s "$UPDATE_STATUS" ]; then
+		mark update "$(cat "$UPDATE_STATUS") (by init at the stick mount)"
+	else
+		mark update "$(stick_hygiene)"
+	fi
+}
+
+# ---- modules from the stick --------------------------------------------------------
+kmod_attach() {
+	if kmod_mounted; then :
+	elif [ ! -f "$KMOD_IMG" ]; then mark modules "failed (no ${KMOD_IMG##*/} on the stick)"; return 1
+	elif ! kmod_mount; then mark modules "failed (cannot mount ${KMOD_IMG##*/})"; return 1
+	fi
+	bad=
+	cmp -s "$KMOD_DIR/p2000-kernel-id" "$KERNEL_ID" || bad=" id"
+	for g in $EARLY_GROUPS $AUDIO_GROUP $LATE_GROUPS; do
+		cmp -s "$KMOD_DIR/$g/SHA256SUMS" "$MODS/$g/SHA256SUMS" || bad="$bad $g"
+	done
+	if [ -n "$bad" ]; then
+		kmod_umount
+		mark modules "failed (${KMOD_IMG##*/} was built for another kernel:$bad)"; return 1
+	fi
+	fw_path_set "$KMOD_DIR/firmware" || mark firmware "failed (cannot set the firmware path)"
+	mark modules "from ${KMOD_IMG##*/} ($(cat "$KERNEL_ID"))"
+}
+
+# ---- MCU ready command (opt-in) ------------------------------------------------------
+# The listener (init) logs the MCU's 13/32 reply in the same file.
+mcu_ready_step() {
+	off=${MCU_OFF:-$STICK/p2000-mcu-ready.off}
+	if [ -e "$off" ]; then
+		mark mcu-ready "off (${off##*/} on the stick)"; return 0
+	elif [ -f "$MCU_ENABLE" ]; then
+		by="${MCU_ENABLE##*/} on the stick"
+	elif [ -f "$ROOT/$MCU_ROOT_FLAG" ]; then
+		by="/$MCU_ROOT_FLAG in the root"
+	else
+		mark mcu-ready "off (no ${MCU_ENABLE##*/} on the stick, no /$MCU_ROOT_FLAG in the root)"; return 0
+	fi
+	if [ ! -x "$KMOD_DIR/bin/p2000-mcu-ready" ]; then
+		mark mcu-ready "failed (no p2000-mcu-ready: modules image not attached; enabled by $by)"; return 1
+	fi
+	{ echo "$(now) autostart mcu-ready sending in the background (enabled by $by)" >> "${TIMES:-$ROOT/run/p2000-boot-times}"; } 2>/dev/null
+	rm -f "$MCU_RC"
+	( mcu_ready_send >> "$MCU_LOG" 2>&1; echo $? > "$MCU_RC" ) &
+	mcu_pid=$! mcu_by=$by
+	return 0
+}
+# mcu_ready_collect: waits for the background send (if any) and marks its result.
+mcu_pid= mcu_by=
+mcu_ready_collect() {
+	[ -n "$mcu_pid" ] || return 0
+	wait "$mcu_pid"; mcu_pid=
+	rc=$(cat "$MCU_RC" 2>/dev/null); rm -f "$MCU_RC"
+	by=$mcu_by
+	case $rc in
+	0) mark mcu-ready "sent (enabled by $by)" ;;
+	3) mark mcu-ready "failed (port cannot transmit: receive-only or no transmit gate in the device tree; enabled by $by)" ;;
+	5) mark mcu-ready "failed (ready frame sent, car-settings.conf invalid: no settings sent; see /var/log/mcu.log; enabled by $by)" ;;
+	4) mark mcu-ready "failed (gate reports a wrong byte count; see /var/log/mcu.log; enabled by $by)" ;;
+	*) mark mcu-ready "failed (exit ${rc:-unknown}; enabled by $by)" ;;
+	esac
+}
+# the shared main's hook right before "done"
+before_done() { mcu_ready_collect; }
+
+# The shared main() runs these right after its "start" line (status file
+# fresh, lock taken); the shared mark() with that one hook added.
+mark() {
+	echo "$(now) $1 $2" >> "$STATUS"
+	{ echo "$(now) autostart $1 $2" >> "${TIMES:-$ROOT/run/p2000-boot-times}"; } 2>/dev/null
+	say "$1: $2"
+	case $2 in failed*) failed=$((failed + 1)) ;; esac
+	splash_failed "$1" "$2"
+	if [ "$1" = start ] && [ -z "${install_steps_done:-}" ]; then
+		install_steps_done=1
+		update_step
+		kmod_attach
+		mcu_ready_step
+	fi
+	return 0
+}
+
+[ "${P2000_INSTALL_LIB:-0}" = 1 ] || main "$@"

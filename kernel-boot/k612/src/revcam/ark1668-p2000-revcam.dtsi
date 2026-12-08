@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-2.0
+// Copyright (C) 2026 Yoni Gozman
+/*
+ * P2000 reverse camera: device-tree nodes for the install trees
+ * (research/reverse-camera.md, section 5). NOT included anywhere yet: for
+ * the first on-unit tests ark-revcam.ko creates the same devices itself
+ * (board=1). To adopt, add at the end of ark1668-p2000-install.dts (and the
+ * spike tree if wanted):
+ *
+ *	#include "src/revcam/ark1668-p2000-revcam.dtsi"
+ *
+ * and load i2c-algo-bit.ko, i2c-gpio.ko and ark-revcam.ko mode=2 from the
+ * autostart before the UI. Nothing here acts without those modules: there
+ * is no built-in driver for "i2c-gpio" (CONFIG_I2C_GPIO=m) or for
+ * "p2000,ark1668-revcam".
+ *
+ * Values are stock's [V] unless marked: i2c-gpio.1 platform data at vendor
+ * Image 0x805f64c8 (sda 3, scl 2, 5 us, 10 jiffies = 100 ms, scl output
+ * only), RN6752 board info at 0x805e1e60 entry 4 (0x2c on bus 1), decoder
+ * reset GPIO 0 (rn6752_init 0x8030ee6c), reverse GPIO 5
+ * (docs/vendor-system/MCU.md),
+ * ITU-656 and deinterlacer blocks and VIC lines from Limcet's ark1668.dtsi
+ * (matching stock 3.4's request_irq(12) and (31) in ark_itu656_probe).
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+
+/ {
+	aliases {
+		/* /dev/i2c-1 as on the stock system */
+		i2c1 = &i2c_gpio1;
+	};
+
+	i2c_gpio1: i2c-gpio-1 {
+		compatible = "i2c-gpio";
+		sda-gpios = <&gpio0 3 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&gpio0 2 GPIO_ACTIVE_HIGH>;
+		i2c-gpio,delay-us = <5>;
+		i2c-gpio,timeout-ms = <100>;
+		i2c-gpio,scl-output-only;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		/*
+		 * No child node for the RN6752 (0x2c): ark-revcam talks to it
+		 * through a dummy client, so no other driver can bind it.
+		 */
+	};
+
+	reverse-camera@e0800000 {
+		compatible = "p2000,ark1668-revcam";
+		/*
+		 * itu656 and deinterlace are this device's own blocks. sys, gpio0
+		 * and lcdc are mapped without being claimed (other drivers own
+		 * them): sys for the ITU pads (0x1E8 [7:4] = 5, 0x1EC [24:16]),
+		 * clock gates and reset; gpio0 and lcdc only read for the report.
+		 */
+		reg = <0xe0800000 0x1000>, <0xe0d00000 0x100>, <0xe4900000 0x200>,
+		      <0xe4600000 0x20>, <0xe0500000 0x100>;
+		reg-names = "itu656", "deinterlace", "sys", "gpio0", "lcdc";
+		interrupt-parent = <&vicl>;
+		interrupts = <12>, <31>;
+		interrupt-names = "itu656", "deinterlace";
+		reverse-gpios = <&gpio0 5 GPIO_ACTIVE_LOW>;
+		decoder-reset-gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;
+		p2000,decoder-i2c-bus = <&i2c_gpio1>;
+	};
+};

@@ -1,0 +1,21 @@
+{
+  "webrtc": {
+    "archive": "webrtc-audio-processing-2.1.tar.xz",
+    "root": "webrtc-audio-processing-2.1",
+    "url": "https://freedesktop.org/software/pulseaudio/webrtc-audio-processing/webrtc-audio-processing-2.1.tar.xz",
+    "sha256": "ae9302824b2038d394f10213cab05312c564a038434269f11dbf68f511f9f9fe",
+    "commit": "846fe90a289f58b7c9303a635142aa2c7caa93e5",
+    "upstream": "WebRTC M131"
+  },
+  "abseil": {
+    "archive": "abseil-cpp-20240722.0.tar.gz",
+    "root": "abseil-cpp-20240722.0",
+    "url": "https://github.com/abseil/abseil-cpp/releases/download/20240722.0/abseil-cpp-20240722.0.tar.gz",
+    "sha256": "f50e5ac311a81382da7fa75b97310e4b9006474f9560ac46f54a9967f07d4ae3"
+  },
+  "abseil_meson": {
+    "archive": "abseil-cpp_20240722.0-3_patch.zip",
+    "url": "https://wrapdb.mesonbuild.com/v2/abseil-cpp_20240722.0-3/get_patch",
+    "sha256": "12dd8df1488a314c53e3751abd2750cf233b830651d168b6a9f15e7d0cf71f7b"
+  }
+}

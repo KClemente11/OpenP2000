@@ -1,0 +1,1510 @@
+From f126d17991bff8a57acda5e1aa9fdcd157263beb Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 12:54:10 +1100
+Subject: [PATCH] openmmi-ui: reverse view in the OEM style, front/rear radar
+ fixed, obstacles over the camera
+
+Tested on the unit (7 Dec): the view shows in reverse and hides after,
+the guidelines bend the right way (side 0 = left, kept), but front and
+rear parking sensors were swapped. Reversing towards a wall gave bytes
+4..7 like 03 02 03 02, 04 03 04 03, 00 06 00 06, 00 05 00 05,
+00 02 03 02, 05 04 00 04 and bytes 0..3 only now and then (05 00 00 00,
+00 00 04 04): bytes 0..3 are the front, 4..7 the rear, now the default
+(--radar-rear-first for the old order). Zone order within a group is
+still unproven: bytes 1 and 3 are equal and the closer, as the inner
+sensors would be at a flat wall, so the default table is byte 0
+outer-left, 1 inner-left, 2 outer-right, 3 inner-right (--radar-order,
+one table for both groups). Values 2..6 were seen, smaller closer: the
+scale ends at 6 (--radar-max), so 1..2 red, 3 orange, 4..5 yellow, 6 and
+more green.
+
+The look follows the parking displays of that era: the car from above in
+the middle of its panel, an original vector drawing of a sedan of E90
+3 Series proportions (4.53 x 1.82 m, wheelbase 2.76 m; body, glass,
+roof, mirrors, tyres, lights, shut lines, light shading; no logos), with
+the sensor zones as curved bands round both bumpers, four per zone. A
+zone fills inwards from its outer band to the band of the obstacle's
+distance, all in that distance's colour. The camera area keeps the
+guideline model and steering (wheelbase now 2.76 m), and each rear zone
+that sees something draws a bar on the ground at the estimated distance
+(steps x --radar-step-cm, default 25), projected as the guidelines and
+along the zone's arc, so the obstacle shows against the lines; nothing
+is drawn there while the rear bytes are 0. The camera area stays black,
+or transparent with --reverse-see-through.
+
+CPU: no animations; a frame only when a path or a level changes. Every
+computed path is sent in a tight box (the software renderer rasterises
+a Path over its whole box; the guidelines used to be three full-area
+paths), the unlit bands are one path per end of the car and each zone's
+lit bands one path. Under qemu-arm (cortex-a7, partial repaint),
+against 9cf6dbae: a steering change 407,040 -> 172-188k px and about
+8.0 -> 2.0-2.8 ms; a sensor change 2.4/1.0 -> 1.2-3.6 ms; the first
+frame of the view 22 -> 29 ms.
+
+--check: off draws nothing; on covers the page with no obstacle drawn;
+rear-close lights the inner rear zones red and draws two bars; steering
+changes the frame, a repeat draws nothing; front values draw no
+obstacle; the two seen patterns; cleared gives the first frame again;
+off restores the page (reverse-*.png).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../livi-ui/examples/openmmi/reverse.rs       | 582 +++++++++++++++---
+ .../livi-ui/examples/openmmi_simulator.md     |  63 +-
+ .../livi-ui/examples/openmmi_simulator.rs     | 143 +++--
+ native/crates/livi-ui/ui/app.slint            |   4 +-
+ native/crates/livi-ui/ui/reverse.slint        | 285 +++++----
+ 5 files changed, 828 insertions(+), 249 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openmmi/reverse.rs b/native/crates/livi-ui/examples/openmmi/reverse.rs
+index 416ec5a2..d951c0b9 100644
+--- a/native/crates/livi-ui/examples/openmmi/reverse.rs
++++ b/native/crates/livi-ui/examples/openmmi/reverse.rs
+@@ -17,8 +17,11 @@
+ //! Nothing here draws. [`Reverse`] keeps what was heard and hands out only
+ //! what changed since the UI was last told ([`Reverse::changes`]): nothing at
+ //! all while reverse is off, so a steering or sensor line that arrives then
+-//! costs no frame. The guidelines are computed here as SVG path commands for
+-//! three Slint `Path`s (red, yellow, green), the sensor zones as levels 0..=3.
++//! costs no frame. All geometry is computed here as SVG path commands in
++//! tight boxes for Slint `Path`s ([`PathBox`]): the guidelines (red, yellow,
++//! green), the sensor zones' bands round the car's top view ([`unlit`],
++//! fixed, and [`zone_shapes`], the lit ones) and the rear obstacles on the ground of the camera area
++//! ([`obstacles`]); the zones are levels 0..=[`LEVELS`].
+ //!
+ //! Unproven inputs are configuration ([`Config`]), each with one place that
+ //! states the assumption: the steering side ([`Config::left_side`]) and the
+@@ -30,11 +33,17 @@ use serde_json::Value;
+ 
+ /// Full lock in the listener's steering step.
+ pub const STEER_STEPS: u8 = 20;
+-/// Sensor zone levels: 0 nothing, 1 far (green), 2 middle (yellow), 3 near (red).
+-pub const LEVELS: u8 = 3;
++/// Sensor zone levels: 0 nothing, 1 far (green), 2 yellow, 3 orange, 4 near
++/// (red); also the number of bands per zone.
++pub const LEVELS: u8 = 4;
+ /// The guidelines' coordinate box (Slint `Path` viewbox) for the camera area.
+ pub const VIEW_W: f64 = 800.0;
+ pub const VIEW_H: f64 = 480.0;
++/// The sensor panel's coordinate box (the car from above, front up, centred)
++/// and its scale; `ui/reverse.slint` places the car drawing by these.
++pub const PANEL_W: f64 = 432.0;
++pub const PANEL_H: f64 = 480.0;
++pub const PX_PER_M: f64 = 58.0;
+ 
+ /// One listener line about reversing.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -68,75 +77,140 @@ pub fn signal(line: &Value) -> Option<Signal> {
+ 
+ /// How the 8 radar bytes (MCU frame 16/10) map to zones and distances.
+ ///
+-/// NOT PROVEN. Seen on the unit: only all zeros and `[0,0,0,0,6,6,0,0]`.
+-/// Assumed: 4 rear then 4 front zones, each in the order outer-left,
+-/// inner-left, inner-right, outer-right; 0 = nothing detected; a nonzero
+-/// value is a distance step, smaller = closer, at most `max`. Each of these
+-/// is one field to flip after a test at a wall.
++/// Seen on the unit (2026-12-07, reversing towards a wall): bytes 4..7 carried
++/// `03 02 03 02`, `04 03 04 03`, `00 06 00 06`, `00 05 00 05`, `00 02 03 02`,
++/// `05 04 00 04`; bytes 0..3 only now and then (`05 00 00 00`, `04 00 00 00`,
++/// `00 00 04 04`, `00 00 05 05`). So **bytes 0..3 are the front, 4..7 the
++/// rear** (`front_first`, the default), 0 = nothing, values 2..6 seen, and
++/// smaller very likely closer (the wall was near).
++///
++/// NOT PROVEN: the zone order within a group. In the rear patterns bytes 1
++/// and 3 are equal and the smaller (closer), bytes 0 and 2 equal or 0: in
++/// front of a flat wall the inner sensors are the closer and the corners may
++/// see nothing, so bytes 1 and 3 are taken as the inner zones and 0 and 2 as
++/// the outer ones, left before right: byte 0 outer-left, 1 inner-left,
++/// 2 outer-right, 3 inner-right (`order`, one table for both groups). Which
++/// side is left is a guess too; one test with an obstacle at one corner
++/// settles both.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct RadarMap {
+-    /// The first four bytes are the front zones (default: rear first).
++    /// The first four bytes are the front zones (default: true, seen).
+     pub front_first: bool,
++    /// The zone position of byte i of a group: 0 outer-left, 1 inner-left,
++    /// 2 inner-right, 3 outer-right (default `[0, 1, 3, 2]`, unproven).
++    pub order: [u8; 4],
+     /// A smaller nonzero value is a closer obstacle (default: true).
+     pub smaller_is_closer: bool,
+-    /// The largest distance step; larger values count as this (default 12).
++    /// The far end of the scale: values from this on are the farthest step
++    /// (default 6, so 1..2 red, 3 orange, 4..5 yellow, 6 and more green).
+     pub max: u8,
++    /// Centimetres per distance step, for drawing obstacles on the ground
++    /// (default 25: 2 = 0.5 m, 6 = 1.5 m; a guess).
++    pub step_cm: u8,
+ }
+ 
+ impl Default for RadarMap {
+     fn default() -> Self {
+         Self {
+-            front_first: false,
++            front_first: true,
++            order: [0, 1, 3, 2],
+             smaller_is_closer: true,
+-            max: 12,
++            max: 6,
++            step_cm: 25,
++        }
++    }
++}
++
++/// Parses `--radar-order`: four distinct positions 0..=3, e.g. `0,1,3,2`.
++pub fn parse_order(text: &str) -> Option<[u8; 4]> {
++    let mut out = [0u8; 4];
++    let mut seen = [false; 4];
++    let mut parts = text.split(',');
++    for o in &mut out {
++        let v: u8 = parts.next()?.trim().parse().ok()?;
++        if v > 3 || seen[usize::from(v)] {
++            return None;
+         }
++        seen[usize::from(v)] = true;
++        *o = v;
+     }
++    parts.next().is_none().then_some(out)
+ }
+ 
+ impl RadarMap {
+-    /// The level (0..=[`LEVELS`]) a raw zone byte is shown at.
+-    pub fn level(&self, raw: u8) -> u8 {
++    /// The distance step of a raw byte: 0 nothing, 1 (nearest) ..= `max`.
++    pub fn step(&self, raw: u8) -> u8 {
+         if raw == 0 {
+             return 0;
+         }
+         let max = self.max.max(1);
+         let v = raw.min(max);
+-        // 0 = as far as can be told, max-1 = as close as can be told.
+-        let closeness = if self.smaller_is_closer { max - v } else { v - 1 };
+-        1 + (u32::from(closeness) * u32::from(LEVELS) / u32::from(max)).min(u32::from(LEVELS - 1))
+-            as u8
++        if self.smaller_is_closer { v } else { max + 1 - v }
++    }
++
++    /// The level (0..=[`LEVELS`], [`LEVELS`] nearest) a raw byte is shown at:
++    /// steps 1..=max split evenly into the levels, nearest first.
++    pub fn level(&self, raw: u8) -> u8 {
++        let step = self.step(raw);
++        if step == 0 {
++            return 0;
++        }
++        let max = u32::from(self.max.max(1));
++        LEVELS - (u32::from(step - 1) * u32::from(LEVELS) / max) as u8
++    }
++
++    /// Metres from the bumper for a distance step (drawing only).
++    pub fn metres(&self, step: u8) -> f64 {
++        f64::from(step) * f64::from(self.step_cm) / 100.0
+     }
+ 
+-    /// (rear, front) levels, each outer-left, inner-left, inner-right, outer-right.
++    /// Levels and rear steps by zone position (outer-left, inner-left,
++    /// inner-right, outer-right).
+     pub fn zones(&self, raw: &[u8; 8]) -> Zones {
+-        let level = |range: std::ops::Range<usize>| {
++        let place = |group: &[u8], f: &dyn Fn(u8) -> u8| {
+             let mut out = [0u8; 4];
+-            for (o, r) in out.iter_mut().zip(&raw[range]) {
+-                *o = self.level(*r);
++            for (byte, &value) in group.iter().enumerate() {
++                out[usize::from(self.order[byte] & 3)] = f(value);
+             }
+             out
+         };
+-        let (first, second) = (level(0..4), level(4..8));
+-        if self.front_first {
+-            Zones { rear: second, front: first }
++        let (front, rear) = if self.front_first {
++            (&raw[0..4], &raw[4..8])
+         } else {
+-            Zones { rear: first, front: second }
++            (&raw[4..8], &raw[0..4])
++        };
++        Zones {
++            front: place(front, &|v| self.level(v)),
++            rear: place(rear, &|v| self.level(v)),
++            rear_steps: place(rear, &|v| self.step(v)),
+         }
+     }
+ }
+ 
+-/// Sensor levels per zone (outer-left, inner-left, inner-right, outer-right).
++/// Sensor levels per zone position (outer-left, inner-left, inner-right,
++/// outer-right), and the rear distance steps (for the camera area).
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub struct Zones {
+-    pub rear: [u8; 4],
+     pub front: [u8; 4],
++    pub rear: [u8; 4],
++    pub rear_steps: [u8; 4],
++}
++
++impl Zones {
++    /// The panel's slots: front 0..3, rear 4..7.
++    pub fn levels(&self) -> [u8; 8] {
++        let mut out = [0u8; 8];
++        out[..4].copy_from_slice(&self.front);
++        out[4..].copy_from_slice(&self.rear);
++        out
++    }
+ }
+ 
+ /// Choices that are not proven or are for later.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct Config {
+     /// The MCU's steering `side` that means the wheel is turned left
+-    /// (default 0; NOT PROVEN, flip after one test).
++    /// (default 0, seen on the unit).
+     pub left_side: u8,
+     /// The radar bytes' meaning.
+     pub radar: RadarMap,
+@@ -156,13 +230,68 @@ impl Default for Config {
+     }
+ }
+ 
+-/// The three guideline paths, as Slint `Path` commands in a
+-/// [`VIEW_W`] x [`VIEW_H`] box.
++/// A path in a tight box of a view: the box in view units and the commands
++/// relative to its top-left corner (the software renderer rasterises a path
++/// over its whole box). Empty commands: nothing to draw.
++#[derive(Clone, Debug, Default, PartialEq)]
++pub struct PathBox {
++    pub x: f32,
++    pub y: f32,
++    pub w: f32,
++    pub h: f32,
++    pub commands: String,
++}
++
++impl PathBox {
++    /// Polylines (closed: polygons) in view units.
++    fn of(subpaths: &[Vec<(f64, f64)>], closed: bool) -> Self {
++        let points = || subpaths.iter().filter(|p| p.len() >= 2).flatten();
++        let Some(&(x0, y0)) = points().next() else {
++            return Self::default();
++        };
++        let (mut min_x, mut min_y, mut max_x, mut max_y) = (x0, y0, x0, y0);
++        for &(x, y) in points() {
++            (min_x, min_y) = (min_x.min(x), min_y.min(y));
++            (max_x, max_y) = (max_x.max(x), max_y.max(y));
++        }
++        let (min_x, min_y) = (min_x.floor(), min_y.floor());
++        let (w, h) = ((max_x.ceil() - min_x).max(1.0), (max_y.ceil() - min_y).max(1.0));
++        let mut commands = String::new();
++        for sub in subpaths.iter().filter(|p| p.len() >= 2) {
++            polyline(&mut commands, sub.iter().map(|&(x, y)| (x - min_x, y - min_y)));
++            if closed {
++                commands.push_str(" Z");
++            }
++        }
++        Self {
++            x: min_x as f32,
++            y: min_y as f32,
++            w: w as f32,
++            h: h as f32,
++            commands,
++        }
++    }
++
++    #[cfg(test)]
++    pub fn is_empty(&self) -> bool {
++        self.commands.is_empty()
++    }
++}
++
++/// The three guideline paths in the [`VIEW_W`] x [`VIEW_H`] camera box.
+ #[derive(Clone, Debug, Default, PartialEq)]
+ pub struct Guides {
+-    pub red: String,
+-    pub yellow: String,
+-    pub green: String,
++    pub red: PathBox,
++    pub yellow: PathBox,
++    pub green: PathBox,
++}
++
++/// A path coloured as a zone's level: the lit bands of a zone round the car,
++/// or a rear obstacle drawn on the ground of the camera area.
++#[derive(Clone, Debug, Default, PartialEq)]
++pub struct Shape {
++    pub path: PathBox,
++    pub level: u8,
+ }
+ 
+ /// What the UI is to be told now; `None`: unchanged.
+@@ -170,12 +299,18 @@ pub struct Guides {
+ pub struct Changes {
+     pub shown: Option<bool>,
+     pub guides: Option<Guides>,
+-    pub zones: Option<Zones>,
++    /// The lit bands of each zone by panel slot (front 0..3, rear 4..7).
++    pub zones: Option<[Shape; 8]>,
++    /// The rear obstacles by zone position.
++    pub obstacles: Option<[Shape; 4]>,
+ }
+ 
+ impl Changes {
+     pub fn is_empty(&self) -> bool {
+-        self.shown.is_none() && self.guides.is_none() && self.zones.is_none()
++        self.shown.is_none()
++            && self.guides.is_none()
++            && self.zones.is_none()
++            && self.obstacles.is_none()
+     }
+ }
+ 
+@@ -189,7 +324,8 @@ pub struct Reverse {
+     raw: [u8; 8],
+     told_shown: bool,
+     told_steer: Option<i32>,
+-    told_zones: Option<Zones>,
++    told_levels: Option<[u8; 8]>,
++    told_rear: Option<[u8; 4]>,
+ }
+ 
+ impl Reverse {
+@@ -239,22 +375,28 @@ impl Reverse {
+             self.told_steer = Some(self.steer);
+         }
+         let zones = self.cfg.radar.zones(&self.raw);
+-        if self.told_zones != Some(zones) {
+-            out.zones = Some(zones);
+-            self.told_zones = Some(zones);
++        if self.told_levels != Some(zones.levels()) {
++            out.zones = Some(zone_shapes(&zones.levels()));
++            self.told_levels = Some(zones.levels());
++        }
++        if self.told_rear != Some(zones.rear_steps) {
++            out.obstacles = Some(obstacles(&self.cfg.radar, &zones));
++            self.told_rear = Some(zones.rear_steps);
+         }
+         out
+     }
+ }
+ 
+-/// The car and camera the guidelines are drawn for. Plausible numbers for a
+-/// BMW 3 Series with a bumper camera; tune against the stock images
+-/// (`reversingtrack` partition) or a picture of the real camera.
++/// The car and camera the guidelines are drawn for. A BMW 3 Series (E90)
++/// sized sedan with a camera in the rear bumper; the camera numbers are
++/// plausible guesses (tune against the stock images, `reversingtrack`
++/// partition, or a picture of the real camera).
+ mod car {
++    pub const LENGTH: f64 = 4.53;
+     /// Rear axle to camera (the camera is behind the axle), metres.
+     pub const OVERHANG: f64 = 1.0;
+-    pub const WHEELBASE: f64 = 2.81;
+-    /// Half the width the lines mark (car width 1.8 m).
++    pub const WHEELBASE: f64 = 2.76;
++    /// Half the width the lines mark (car width 1.82 m).
+     pub const HALF_TRACK: f64 = 0.9;
+     /// Front wheel angle at full lock, radians (about an 11 m turning circle).
+     pub const MAX_WHEEL: f64 = 0.51;
+@@ -271,6 +413,29 @@ mod car {
+     pub const TICK: f64 = 0.25;
+ }
+ 
++/// The sensor zones' shape: annular sectors round a centre this far inside
++/// the bumper (metres), so the bands are flat arcs that wrap round the
++/// corners. Used both round the car's top view and on the ground behind it.
++mod pdc {
++    pub const CENTRE_IN: f64 = 1.6;
++    /// Zone edges, degrees from straight ahead/behind, left negative: the
++    /// inner zones meet the outer ones where the arc at the bumper is
++    /// 0.45 m off the centre line, the outer ones wrap to 40 degrees.
++    pub const EDGES: [f64; 5] = [-40.0, -15.7, 0.0, 15.7, 40.0];
++    /// Half the gap left between zones, degrees.
++    pub const HALF_GAP: f64 = 0.8;
++    /// Band b (1 far ..= 4 near) covers this distance from the bumper's arc
++    /// (metres): the near band is next to the car.
++    pub fn band(b: u8) -> (f64, f64) {
++        let from = 0.12 + f64::from(super::LEVELS - b.clamp(1, super::LEVELS)) * 0.32;
++        (from, from + 0.26)
++    }
++    /// Half the depth of an obstacle's bar on the ground, metres.
++    pub const BAR: f64 = 0.06;
++    /// Ground drawn in the camera area only from here behind it, metres.
++    pub const Z_MIN: f64 = 0.15;
++}
++
+ /// Path curvature (1/m, positive = towards the left) for a signed step.
+ pub fn curvature(steer: i32) -> f64 {
+     let wheel = f64::from(steer.clamp(-20, 20)) / f64::from(STEER_STEPS) * car::MAX_WHEEL;
+@@ -319,32 +484,128 @@ fn polyline(out: &mut String, points: impl IntoIterator<Item = (f64, f64)>) {
+ /// an inward tick at the end of each piece.
+ pub fn guides(steer: i32) -> Guides {
+     let k = curvature(steer);
+-    let mut pieces = [String::new(), String::new(), String::new()];
++    let mut pieces: [Vec<Vec<(f64, f64)>>; 3] = Default::default();
+     let mut from = car::START;
+     for (piece, &to) in pieces.iter_mut().zip(&car::MARKS) {
+         let steps = ((to - from) / 0.15).ceil().max(1.0) as usize;
+         for side in [-1.0, 1.0] {
+             let offset = side * car::HALF_TRACK;
+-            let line = (0..=steps).map(|i| {
+-                let s = from + (to - from) * i as f64 / steps as f64;
+-                project(ground(k, offset, s))
+-            });
+-            polyline(piece, line);
+-            let inward = offset - side * car::TICK;
+-            polyline(
+-                piece,
+-                [
+-                    project(ground(k, offset, to)),
+-                    project(ground(k, inward, to)),
+-                ],
++            piece.push(
++                (0..=steps)
++                    .map(|i| {
++                        let s = from + (to - from) * i as f64 / steps as f64;
++                        project(ground(k, offset, s))
++                    })
++                    .collect(),
+             );
++            let inward = offset - side * car::TICK;
++            piece.push(vec![
++                project(ground(k, offset, to)),
++                project(ground(k, inward, to)),
++            ]);
+         }
+         from = to;
+     }
+-    let [red, yellow, green] = pieces;
++    let [red, yellow, green] = pieces.map(|p| PathBox::of(&p, false));
+     Guides { red, yellow, green }
+ }
+ 
++/// Points of the arc of radius `r` from angle `a0` to `a1` (degrees) round
++/// `centre`, through `point(centre, r, angle)`.
++fn arc(a0: f64, a1: f64, mut point: impl FnMut(f64) -> (f64, f64)) -> Vec<(f64, f64)> {
++    let n = ((a1 - a0).abs() / 3.0).ceil().max(2.0) as usize;
++    (0..=n)
++        .map(|i| point((a0 + (a1 - a0) * i as f64 / n as f64).to_radians()))
++        .collect()
++}
++
++/// An annular sector from radius `r0` to `r1`, angles `a0..a1`, as a polygon.
++fn sector(a0: f64, a1: f64, r0: f64, r1: f64, at: impl Fn(f64, f64) -> (f64, f64)) -> Vec<(f64, f64)> {
++    let mut ring = arc(a0, a1, |t| at(r1, t));
++    ring.extend(arc(a1, a0, |t| at(r0, t)));
++    ring
++}
++
++/// The sector of band `band` (1 far ..= [`LEVELS`] near) of zone `slot`
++/// (front 0..3, rear 4..7, each outer-left, inner-left, inner-right,
++/// outer-right) round the car's top view, in the [`PANEL_W`] x [`PANEL_H`]
++/// box.
++fn band_ring(slot: u8, band: u8) -> Vec<(f64, f64)> {
++    // Car frame: x right, y forward from the car's centre; front zones
++    // round a centre inside the front bumper, rear ones the rear.
++    let sign = if slot < 4 { 1.0 } else { -1.0 };
++    let centre_y = sign * (car::LENGTH / 2.0 - pdc::CENTRE_IN);
++    let at = |r: f64, t: f64| {
++        let (x, y) = (r * t.sin(), centre_y + sign * r * t.cos());
++        (PANEL_W / 2.0 + x * PX_PER_M, PANEL_H / 2.0 - y * PX_PER_M)
++    };
++    let zone = usize::from(slot % 4);
++    let (a0, a1) = (pdc::EDGES[zone] + pdc::HALF_GAP, pdc::EDGES[zone + 1] - pdc::HALF_GAP);
++    let (d0, d1) = pdc::band(band);
++    sector(a0, a1, pdc::CENTRE_IN + d0, pdc::CENTRE_IN + d1, at)
++}
++
++/// Every band of the front and of the rear zones, unlit: one path for each
++/// end of the car, fixed. (Few paths: each one costs a rasterisation of its
++/// whole box when it is redrawn.)
++pub fn unlit() -> [PathBox; 2] {
++    [0u8, 4].map(|group| {
++        let rings: Vec<_> = (group..group + 4)
++            .flat_map(|slot| (1..=LEVELS).map(move |band| band_ring(slot, band)))
++            .collect();
++        PathBox::of(&rings, true)
++    })
++}
++
++/// The lit bands of each zone (by slot) for its level: a zone fills inwards
++/// from its outer band to the band of the obstacle's distance, all in that
++/// distance's colour. Nothing for a zone at level 0.
++pub fn zone_shapes(levels: &[u8; 8]) -> [Shape; 8] {
++    std::array::from_fn(|slot| {
++        let level = levels[slot].min(LEVELS);
++        let rings: Vec<_> = (1..=level).map(|band| band_ring(slot as u8, band)).collect();
++        Shape {
++            path: PathBox::of(&rings, true),
++            level,
++        }
++    })
++}
++
++/// The rear obstacles on the ground of the camera area, by zone position:
++/// for each rear zone with an obstacle, a bar along the zone's arc at the
++/// step's distance (`RadarMap::metres`), projected as the guidelines are, so
++/// it shows where the obstacle is against the lines. Nothing for a zone that
++/// sees nothing, or whose bar lies where the camera does not see.
++pub fn obstacles(map: &RadarMap, zones: &Zones) -> [Shape; 4] {
++    std::array::from_fn(|zone| {
++        let step = zones.rear_steps[zone];
++        if step == 0 {
++            return Shape::default();
++        }
++        let r = pdc::CENTRE_IN + map.metres(step);
++        let (r0, r1) = (r - pdc::BAR, r + pdc::BAR);
++        // Camera frame: x right, z behind the camera at the bumper; the arc
++        // is cut where it comes nearer than Z_MIN.
++        let near = (pdc::CENTRE_IN + pdc::Z_MIN) / r0;
++        if near >= 1.0 {
++            return Shape::default();
++        }
++        let limit = near.acos().to_degrees();
++        let a0 = (pdc::EDGES[zone] + pdc::HALF_GAP).max(-limit);
++        let a1 = (pdc::EDGES[zone + 1] - pdc::HALF_GAP).min(limit);
++        if a1 - a0 < 1.0 {
++            return Shape::default();
++        }
++        let ring = sector(a0, a1, r0, r1, |r, t| {
++            project((r * t.sin(), -pdc::CENTRE_IN + r * t.cos()))
++        });
++        Shape {
++            path: PathBox::of(&[ring], true),
++            level: zones.rear[zone],
++        }
++    })
++}
++
+ /// The end point of the outer line pair at the last mark, for tests: (left x,
+ /// right x, y).
+ #[cfg(test)]
+@@ -362,6 +623,14 @@ mod tests {
+ 
+     use super::*;
+ 
++    /// The numbers of a box's commands, as absolute view coordinates.
++    fn points(b: &PathBox) -> Vec<(f64, f64)> {
++        let n: Vec<f64> = b.commands.split(' ').filter_map(|t| t.parse().ok()).collect();
++        n.chunks(2)
++            .map(|xy| (xy[0] + f64::from(b.x), xy[1] + f64::from(b.y)))
++            .collect()
++    }
++
+     #[test]
+     fn signals_are_told_apart_from_keys_and_other_signals() {
+         assert_eq!(
+@@ -389,30 +658,59 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn radar_levels_follow_the_documented_assumption() {
++    fn radar_levels_follow_the_documented_scale() {
+         let m = RadarMap::default();
+         assert_eq!(m.level(0), 0);
+-        assert_eq!(m.level(1), LEVELS, "smallest step is nearest");
+-        assert_eq!(m.level(12), 1);
+-        assert_eq!(m.level(200), 1, "beyond max counts as max");
+-        assert_eq!(m.level(6), 2);
+-        let z = m.zones(&[0, 0, 0, 0, 6, 6, 0, 0]);
+-        assert_eq!(z.rear, [0, 0, 0, 0]);
+-        // The one nonzero frame seen: two zones of the second group.
+-        assert_eq!(z.front, [2, 2, 0, 0]);
+-        // Each assumption flips in one place.
+-        let swapped = RadarMap { front_first: true, ..m };
+-        let z = swapped.zones(&[0, 0, 0, 0, 6, 6, 0, 0]);
+-        assert_eq!((z.rear, z.front), ([2, 2, 0, 0], [0, 0, 0, 0]));
++        // 2 (the nearest seen) is red, 6 and beyond green.
++        assert_eq!([1, 2, 3, 4, 5, 6, 7, 200].map(|v| m.level(v)), [4, 4, 3, 2, 2, 1, 1, 1]);
++        assert_eq!(m.step(200), 6, "beyond max counts as max");
++        assert!((m.metres(2) - 0.5).abs() < 1e-9);
+         let larger = RadarMap { smaller_is_closer: false, ..m };
+         assert_eq!(larger.level(1), 1);
+-        assert_eq!(larger.level(12), LEVELS);
+-        for raw in 1..=255 {
+-            assert!((1..=LEVELS).contains(&m.level(raw)));
+-            assert!((1..=LEVELS).contains(&larger.level(raw)));
++        assert_eq!(larger.level(6), LEVELS);
++        for max in 1..=20 {
++            let m = RadarMap { max, ..m };
++            let l = RadarMap { max, ..larger };
++            for raw in 1..=255 {
++                assert!((1..=LEVELS).contains(&m.level(raw)), "{max} {raw}");
++                assert!((1..=LEVELS).contains(&l.level(raw)), "{max} {raw}");
++            }
+         }
+     }
+ 
++    #[test]
++    fn the_first_four_bytes_are_the_front_by_default() {
++        let m = RadarMap::default();
++        assert!(m.front_first);
++        // A wall behind the car (seen): only the rear zones; the inner ones
++        // (bytes 1 and 3) the closer.
++        let z = m.zones(&[0, 0, 0, 0, 3, 2, 3, 2]);
++        assert_eq!(z.front, [0, 0, 0, 0]);
++        assert_eq!(z.rear, [3, 4, 4, 3]);
++        assert_eq!(z.rear_steps, [3, 2, 2, 3]);
++        // Seen as well: one front corner and the interleaved rear pattern.
++        let z = m.zones(&[5, 0, 0, 0, 0, 6, 0, 6]);
++        assert_eq!(z.front, [2, 0, 0, 0]);
++        assert_eq!(z.rear, [0, 1, 1, 0]);
++        assert_eq!(z.levels(), [2, 0, 0, 0, 0, 1, 1, 0]);
++        // Each assumption flips in one place.
++        let swapped = RadarMap { front_first: false, ..m };
++        let z = swapped.zones(&[0, 0, 0, 0, 3, 2, 3, 2]);
++        assert_eq!((z.front, z.rear), ([3, 4, 4, 3], [0, 0, 0, 0]));
++        let straight = RadarMap { order: [0, 1, 2, 3], ..m };
++        assert_eq!(straight.zones(&[0, 0, 0, 0, 3, 2, 3, 2]).rear, [3, 4, 3, 4]);
++    }
++
++    #[test]
++    fn the_zone_order_flag_takes_a_permutation() {
++        assert_eq!(parse_order("0,1,3,2"), Some([0, 1, 3, 2]));
++        assert_eq!(parse_order("3, 2, 1, 0"), Some([3, 2, 1, 0]));
++        assert_eq!(parse_order("0,1,1,2"), None);
++        assert_eq!(parse_order("0,1,2"), None);
++        assert_eq!(parse_order("0,1,2,3,0"), None);
++        assert_eq!(parse_order("0,1,2,4"), None);
++    }
++
+     #[test]
+     fn the_steering_side_is_a_flag() {
+         let mut r = Reverse::default();
+@@ -456,47 +754,148 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn guides_stay_in_the_camera_area_at_any_step() {
++    fn guides_stay_in_the_camera_area_and_in_their_boxes() {
+         for steer in -20..=20 {
+             let g = guides(steer);
+-            for path in [&g.red, &g.yellow, &g.green] {
++            for b in [&g.red, &g.yellow, &g.green] {
+                 // Two lines and two ticks per piece.
+-                assert_eq!(path.matches('M').count(), 4, "{path}");
+-                let numbers: Vec<f64> = path
+-                    .split(' ')
+-                    .filter_map(|t| t.parse().ok())
+-                    .collect();
+-                for xy in numbers.chunks(2) {
+-                    assert!((-1.0..=VIEW_W + 1.0).contains(&xy[0]), "{steer}: {path}");
++                assert_eq!(b.commands.matches('M').count(), 4, "{b:?}");
++                for (x, y) in points(b) {
++                    assert!((-1.0..=VIEW_W + 1.0).contains(&x), "{steer}: {b:?}");
+                     // The outer corner's start may lie just below the
+                     // screen at full lock (clipped there).
+-                    assert!((-1.0..=VIEW_H * 1.1).contains(&xy[1]), "{steer}: {path}");
++                    assert!((-1.0..=VIEW_H * 1.1).contains(&y), "{steer}: {b:?}");
++                    assert!(x >= f64::from(b.x) && x <= f64::from(b.x + b.w) + 0.06);
++                    assert!(y >= f64::from(b.y) && y <= f64::from(b.y + b.h) + 0.06);
+                 }
++                // A tight box: well under the whole camera area.
++                assert!(f64::from(b.w * b.h) < VIEW_W * VIEW_H * 0.7, "{steer}: {b:?}");
+             }
+         }
+     }
+ 
++    /// Every band as its own box: (box, slot, band).
++    fn segments() -> Vec<(PathBox, u8, u8)> {
++        (0..8u8)
++            .flat_map(|slot| (1..=LEVELS).map(move |band| (PathBox::of(&[band_ring(slot, band)], true), slot, band)))
++            .collect()
++    }
++
++    #[test]
++    fn zone_bands_are_arcs_round_the_bumpers() {
++        let segs = segments();
++        assert_eq!(segs.len(), 8 * usize::from(LEVELS));
++        let car_front = PANEL_H / 2.0 - car::LENGTH / 2.0 * PX_PER_M;
++        let car_rear = PANEL_H / 2.0 + car::LENGTH / 2.0 * PX_PER_M;
++        let centre_y = |b: &PathBox| f64::from(b.y + b.h / 2.0);
++        let centre_x = |b: &PathBox| f64::from(b.x + b.w / 2.0);
++        for (b, slot, band) in &segs {
++            assert!(!b.is_empty() && (1..=LEVELS).contains(band) && *slot < 8);
++            for (x, y) in points(b) {
++                assert!((0.0..=PANEL_W).contains(&x) && (0.0..=PANEL_H).contains(&y), "{b:?}");
++            }
++            // Front bands start ahead of the car's middle, rear ones behind.
++            if *slot < 4 {
++                assert!(f64::from(b.y) < car_front, "{slot} {band}: {b:?}");
++            } else {
++                assert!(f64::from(b.y + b.h) > car_rear, "{slot} {band}: {b:?}");
++            }
++        }
++        let find = |slot: u8, band: u8| &segs.iter().find(|s| s.1 == slot && s.2 == band).unwrap().0;
++        // The near band is next to the bumper, the far one outside it.
++        assert!(centre_y(find(1, 4)) > centre_y(find(1, 1)), "front: far band higher up");
++        assert!(centre_y(find(5, 4)) < centre_y(find(5, 1)), "rear: far band lower down");
++        // Left zones on the left, in order; front and rear mirror images.
++        for group in [0, 4] {
++            let xs: Vec<f64> = (0..4).map(|z| centre_x(find(group + z, 2))).collect();
++            assert!(xs.windows(2).all(|w| w[0] < w[1]), "{xs:?}");
++            assert!((xs[0] + xs[3] - PANEL_W).abs() < 1.5 && (xs[1] + xs[2] - PANEL_W).abs() < 1.5);
++        }
++        assert!((centre_y(find(1, 3)) + centre_y(find(5, 3)) - PANEL_H).abs() < 1.5);
++        // The outer zones wrap round the corners: lower than the inner ones.
++        assert!(centre_y(find(0, 4)) > centre_y(find(1, 4)));
++        // The unlit paths hold every band of their end of the car.
++        let [front, rear] = unlit();
++        assert_eq!(front.commands.matches('M').count(), 16);
++        assert_eq!(rear.commands.matches('M').count(), 16);
++        assert!(f64::from(front.y + front.h) < PANEL_H / 2.0 && f64::from(rear.y) > PANEL_H / 2.0);
++    }
++
++    #[test]
++    fn a_zone_lights_its_outer_bands_down_to_the_distance() {
++        let lit = zone_shapes(&[0, 1, 2, 4, 0, 0, 3, 0]);
++        let bands = |s: &Shape| s.path.commands.matches('M').count();
++        assert_eq!(lit.iter().map(bands).collect::<Vec<_>>(), [0, 1, 2, 4, 0, 0, 3, 0]);
++        assert_eq!(lit.iter().map(|s| s.level).collect::<Vec<_>>(), [0, 1, 2, 4, 0, 0, 3, 0]);
++        // Level 1 is the outermost band alone; nearer levels add bands
++        // towards the bumper (front: downwards).
++        let one = &zone_shapes(&[0, 1, 0, 0, 0, 0, 0, 0])[1].path;
++        let four = &zone_shapes(&[0, 4, 0, 0, 0, 0, 0, 0])[1].path;
++        assert!((one.y - four.y).abs() < 0.01, "same outer edge");
++        assert!(four.y + four.h > one.y + one.h + 30.0, "reaches the bumper");
++        assert!(zone_shapes(&[0; 8]).iter().all(|s| s.path.is_empty()));
++    }
++
++    #[test]
++    fn obstacles_are_drawn_only_for_rear_zones_that_see_one() {
++        let m = RadarMap::default();
++        let none = obstacles(&m, &m.zones(&[0; 8]));
++        assert!(none.iter().all(|o| o.path.is_empty()));
++        // Front values draw nothing in the camera area.
++        let front = obstacles(&m, &m.zones(&[2, 3, 4, 5, 0, 0, 0, 0]));
++        assert!(front.iter().all(|o| o.path.is_empty()));
++        // Close in the middle: the two inner zones, red, low in the picture.
++        let close = obstacles(&m, &m.zones(&[0, 0, 0, 0, 0, 2, 0, 2]));
++        assert!(close[0].path.is_empty() && close[3].path.is_empty());
++        assert_eq!((close[1].level, close[2].level), (LEVELS, LEVELS));
++        for o in &close[1..3] {
++            assert!(!o.path.is_empty());
++            for (x, y) in points(&o.path) {
++                assert!((0.0..=VIEW_W).contains(&x) && (0.0..=VIEW_H * 1.1).contains(&y), "{o:?}");
++            }
++        }
++        assert!(f64::from(close[1].path.x + close[1].path.w) <= VIEW_W / 2.0 + 1.0, "inner-left left");
++        assert!(f64::from(close[2].path.x) >= VIEW_W / 2.0 - 1.0, "inner-right right");
++        // Farther: higher up the picture (nearer the horizon), green.
++        let far = obstacles(&m, &m.zones(&[0, 0, 0, 0, 0, 6, 0, 6]));
++        assert_eq!(far[1].level, 1);
++        assert!(far[1].path.y + far[1].path.h < close[1].path.y);
++        // Between the guidelines' lines when straight: the inner zones lie
++        // inside the car's width.
++        let (l, r, _) = far_ends(0);
++        assert!(f64::from(far[1].path.x) > l - 60.0 && f64::from(far[2].path.x + far[2].path.w) < r + 60.0);
++        // The seen wall pattern: all four, the outer ones where the camera
++        // sees them.
++        let wall = obstacles(&m, &m.zones(&[0, 0, 0, 0, 3, 2, 3, 2]));
++        assert!(wall[1..3].iter().all(|o| !o.path.is_empty()));
++    }
++
+     #[test]
+     fn only_changes_are_passed_on_and_nothing_while_off() {
+         let mut r = Reverse::default();
+         assert!(r.changes().is_empty());
+         // Off: steering and sensors are kept, the UI is not touched.
+         r.heard(Signal::Steering { side: 0, step: 4 });
+-        r.heard(Signal::Radar([1, 0, 0, 0, 0, 0, 0, 0]));
++        r.heard(Signal::Radar([0, 0, 0, 0, 0, 1, 0, 0]));
+         assert!(r.changes().is_empty());
+         r.heard(Signal::Reverse(true));
+         let on = r.changes();
+         assert_eq!(on.shown, Some(true));
+         assert_eq!(on.guides, Some(guides(4)));
+-        assert_eq!(on.zones.unwrap().rear, [LEVELS, 0, 0, 0]);
++        assert_eq!(on.zones.as_ref().unwrap().each_ref().map(|s| s.level), [0, 0, 0, 0, 0, LEVELS, 0, 0]);
++        assert!(!on.obstacles.unwrap()[1].path.is_empty());
+         // The same again: nothing.
+         r.heard(Signal::Reverse(true));
+         r.heard(Signal::Steering { side: 0, step: 4 });
+-        r.heard(Signal::Radar([1, 0, 0, 0, 0, 0, 0, 0]));
++        r.heard(Signal::Radar([0, 0, 0, 0, 0, 1, 0, 0]));
+         assert!(r.changes().is_empty());
+         r.heard(Signal::Steering { side: 0, step: 5 });
+         let c = r.changes();
+-        assert!(c.guides.is_some() && c.zones.is_none() && c.shown.is_none());
++        assert!(c.guides.is_some() && c.zones.is_none() && c.obstacles.is_none() && c.shown.is_none());
++        // A front change: the zones, but the rear obstacles stay.
++        r.heard(Signal::Radar([3, 0, 0, 0, 0, 1, 0, 0]));
++        let c = r.changes();
++        assert!(c.zones.is_some() && c.obstacles.is_none());
+         r.heard(Signal::Reverse(false));
+         assert_eq!(
+             r.changes(),
+@@ -513,5 +912,6 @@ mod tests {
+         assert_eq!(again.shown, Some(true));
+         assert_eq!(again.guides, Some(guides(9)));
+         assert_eq!(again.zones, None);
++        assert_eq!(again.obstacles, None);
+     }
+ }
+diff --git a/native/crates/livi-ui/examples/openmmi_simulator.md b/native/crates/livi-ui/examples/openmmi_simulator.md
+index d4c638b6..c1a55df3 100644
+--- a/native/crates/livi-ui/examples/openmmi_simulator.md
++++ b/native/crates/livi-ui/examples/openmmi_simulator.md
+@@ -143,36 +143,65 @@ restarts and runs as a stand-alone UI while there is no core.
+ {"signal":"radar","d":[0,0,0,0,6,6,0,0]}
+ ```
+ 
+-`reverse` shows or hides the view. `steering` (side 0|1, step 0..20 = full
+-lock, scaled by the MCU) bends the two guidelines (red to 1 m, yellow to 2 m,
+-green to 3.5 m behind the camera, computed from a simple car and camera model
+-as Slint `Path` commands). `radar` is the raw 8 bytes of MCU frame 16/10; each
+-byte lights one of 8 parking-sensor zones round a top view of the car.
++`reverse` shows or hides the view, laid out like a parking display of the
++2000s: the camera area on the left, the car from above (front up, an
++original vector drawing of a sedan of E90 3 Series proportions) on the
++right with the parking-sensor zones as curved bands round both bumpers.
++
++- `steering` (side 0|1, step 0..20 = full lock, scaled by the MCU) bends the
++  two guidelines (red to 1 m, yellow to 2 m, green to 3.5 m behind the
++  camera, from a bicycle model of the car and a pitched pinhole camera).
++- `radar` is the raw 8 bytes of MCU frame 16/10: bytes 0..3 the front zones,
++  4..7 the rear (seen on the unit, 2026-12-07). Each zone has four bands; it
++  fills inwards from its outer band to the band of the obstacle's distance,
++  all in that distance's colour (green, yellow, orange, red). Each rear zone
++  that sees something also draws a bar on the ground of the camera area at
++  the estimated distance (the guidelines' projection, along the zone's
++  arc), so the obstacle shows against the lines; nothing is drawn over the
++  camera area while the rear zones are all 0.
++
+ The same lines work in `--interactive` mode (simulator injection) and in
+ `--core` mode (from the listener's FIFO).
+ 
+ The view costs nothing while reverse is off: it does not exist, and steering
+ or radar lines then draw nothing; they are applied when it comes on. On, a
+-frame is drawn only when the guidelines or a zone level actually change.
++frame is drawn only when the guidelines, a zone or an obstacle actually
++change, and only those paths' boxes are redrawn: every computed path is
++sent in a tight box (`PathBox` in `openmmi/reverse.rs`), as the software
++renderer rasterises a path over its whole box.
++
++Radar values seen near a wall behind the car: bytes 4..7 `03 02 03 02`,
++`04 03 04 03`, `00 06 00 06`, `00 05 00 05`, `00 02 03 02`, `05 04 00 04`;
++front now and then `05 00 00 00`, `00 00 04 04`. Values 2..6, 0 nothing,
++smaller closer. Bytes 1 and 3 of a group are equal and the closer: taken as
++the inner zones (a flat wall is nearest the inner sensors), 0 and 2 as the
++outer ones.
+ 
+-Unproven, one flag each (defaults in brackets):
++Flags (defaults in brackets); the unproven ones are marked:
+ 
+ - `--steering-left-side 0|1`: the MCU side that means the wheel is turned
+-  left [0].
+-- `--radar-front-first`: the first four radar bytes are the front zones
+-  [rear first]. Each group is outer-left, inner-left, inner-right,
+-  outer-right.
++  left [0, seen].
++- `--radar-rear-first`: the first four radar bytes are the rear zones
++  [front first, seen]; `--radar-front-first` states the default.
++- `--radar-order A,B,C,D`: the zone of each byte of a group, 0 outer-left,
++  1 inner-left, 2 inner-right, 3 outer-right [0,1,3,2; unproven: inner/outer
++  from the wall patterns, left/right a guess]. One table for both groups.
+ - `--radar-larger-closer`: a larger nonzero byte is closer [smaller is
+-  closer]; 0 is always "nothing".
+-- `--radar-max N`: the largest distance step [12]; levels near/middle/far
+-  split 1..N in thirds.
++  closer, very likely]; 0 is always "nothing".
++- `--radar-max N`: the far end of the scale [6]: steps 1..N split evenly
++  into the four colours, nearest first; with 6: 1..2 red, 3 orange, 4..5
++  yellow, 6 and more green.
++- `--radar-step-cm N`: centimetres per step for the obstacles drawn on the
++  ground [25: 2 = 0.5 m, 6 = 1.5 m; a guess].
+ - `--reverse-see-through`: the camera area is transparent (a hole to the
+   video layer, for an analogue camera shown there later) [opaque black].
+ 
+ `--check` covers it: off, the lines draw nothing; on, the view covers the
+-page, the steering step changes the path and the frame, a repeat draws
+-nothing, radar bytes light the zones; off again, the page is drawn exactly
+-as before (`reverse-*.png`).
++page with no obstacle drawn; a close rear obstacle lights the inner rear
++zones red and draws two bars; steering changes the path and the frame, a
++repeat draws nothing; front values light only front zones and draw no
++obstacle; the two patterns seen on the unit; cleared, the first frame
++again; off again, the page is drawn exactly as before (`reverse-*.png`).
+ 
+ Test aids: `--raw-framebuffer FILE` writes a plain BGRA file exactly as the
+ device would be written; `--full-repaint` draws every frame as a whole, the
+diff --git a/native/crates/livi-ui/examples/openmmi_simulator.rs b/native/crates/livi-ui/examples/openmmi_simulator.rs
+index 7411c1f8..165c85e7 100644
+--- a/native/crates/livi-ui/examples/openmmi_simulator.rs
++++ b/native/crates/livi-ui/examples/openmmi_simulator.rs
+@@ -1132,22 +1132,46 @@ fn key_text(name: &str) -> Result<slint::SharedString, String> {
+     })
+ }
+ 
++/// A computed path box as the view's struct.
++fn reverse_path(b: &reverse::PathBox) -> ReversePath {
++    ReversePath {
++        x: b.x,
++        y: b.y,
++        w: b.w,
++        h: b.h,
++        commands: b.commands.as_str().into(),
++    }
++}
++
+ /// Tells the reverse view what changed (`reverse::Reverse::changes`).
+-/// Returns whether anything did, i.e. whether a frame is to be drawn.
++/// Returns whether anything did, i.e. whether a frame is to be drawn. The
++/// zones and obstacles are rows of models made once
++/// (`setup_reverse`); only rows that differ are set, so only their items
++/// are redrawn.
+ fn apply_reverse(ui: &AppWindow, reverse: &mut reverse::Reverse) -> bool {
+     let changes = reverse.changes();
+     let state = ui.global::<ReverseState>();
+     if let Some(guides) = &changes.guides {
+-        state.set_red(guides.red.as_str().into());
+-        state.set_yellow(guides.yellow.as_str().into());
+-        state.set_green(guides.green.as_str().into());
++        state.set_red(reverse_path(&guides.red));
++        state.set_yellow(reverse_path(&guides.yellow));
++        state.set_green(reverse_path(&guides.green));
++    }
++    let set_rows = |model: ModelRc<ReverseShape>, shapes: &[reverse::Shape]| {
++        for (row, s) in shapes.iter().enumerate() {
++            let new = ReverseShape {
++                path: reverse_path(&s.path),
++                level: i32::from(s.level),
++            };
++            if model.row_data(row).as_ref() != Some(&new) {
++                model.set_row_data(row, new);
++            }
++        }
++    };
++    if let Some(zones) = &changes.zones {
++        set_rows(state.get_zones(), zones);
+     }
+-    if let Some(zones) = changes.zones {
+-        let model = |levels: [u8; 4]| {
+-            ModelRc::new(VecModel::from(levels.map(i32::from).to_vec()))
+-        };
+-        state.set_rear(model(zones.rear));
+-        state.set_front(model(zones.front));
++    if let Some(obstacles) = &changes.obstacles {
++        set_rows(state.get_obstacles(), obstacles);
+     }
+     if let Some(shown) = changes.shown {
+         state.set_shown(shown);
+@@ -1155,12 +1179,20 @@ fn apply_reverse(ui: &AppWindow, reverse: &mut reverse::Reverse) -> bool {
+     !changes.is_empty()
+ }
+ 
+-/// The reverse view's fixed settings, once at start-up.
++/// The reverse view's fixed settings and geometry, once at start-up.
+ fn setup_reverse(ui: &AppWindow, cfg: &reverse::Config) {
+     let state = ui.global::<ReverseState>();
+     state.set_see_through(cfg.see_through);
+     state.set_view_width(reverse::VIEW_W as f32);
+     state.set_view_height(reverse::VIEW_H as f32);
++    state.set_panel_view_width(reverse::PANEL_W as f32);
++    state.set_panel_view_height(reverse::PANEL_H as f32);
++    state.set_px_per_m(reverse::PX_PER_M as f32);
++    let unlit: Vec<ReversePath> = reverse::unlit().iter().map(reverse_path).collect();
++    state.set_unlit(ModelRc::from(Rc::new(VecModel::from(unlit))));
++    let empty = |n| ModelRc::from(Rc::new(VecModel::from(vec![ReverseShape::default(); n])));
++    state.set_zones(empty(8));
++    state.set_obstacles(empty(4));
+ }
+ 
+ fn dispatch(ui: &AppWindow, name: &str, down: bool) -> Result<(), String> {
+@@ -1445,8 +1477,10 @@ fn toggle_checks(
+ 
+ /// From the home page: listener lines for reverse, steering and radar. While
+ /// reverse is off they change nothing; on, the view covers the page, the
+-/// guidelines follow the steering step, the sensor levels light the zones;
+-/// off again, the page is drawn exactly as before.
++/// guidelines follow the steering step, the sensor levels light the zone
++/// bands (bytes 0..3 front, 4..7 rear) and rear obstacles are drawn in the
++/// camera area only while a rear zone sees one; off again, the page is drawn
++/// exactly as before.
+ fn reverse_checks(
+     ui: &AppWindow,
+     capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+@@ -1459,9 +1493,17 @@ fn reverse_checks(
+         apply_reverse(ui, &mut rev)
+     };
+     let state = || ui.global::<ReverseState>();
+-    let levels = |m: ModelRc<i32>| m.iter().collect::<Vec<_>>();
++    let levels = || state().get_zones().iter().map(|z| z.level).collect::<Vec<_>>();
++    let drawn = || {
++        state()
++            .get_obstacles()
++            .iter()
++            .map(|o| !o.path.commands.is_empty())
++            .collect::<Vec<_>>()
++    };
++    assert_eq!(state().get_unlit().row_count(), 2, "front and rear bands");
+     assert!(!hear(json!({"signal":"steering","side":0,"step":10})), "off: nothing to draw");
+-    assert!(!hear(json!({"signal":"radar","d":[0,0,0,0,6,6,0,0]})));
++    assert!(!hear(json!({"signal":"radar","d":[0,0,0,0,0,0,0,0]})));
+     assert!(!hear(json!({"signal":"steering","side":0,"step":0})));
+     assert!(!state().get_shown());
+ 
+@@ -1470,34 +1512,48 @@ fn reverse_checks(
+     let straight = capture("reverse-straight")?;
+     assert_eq!(straight["reverse"], true);
+     assert_ne!(straight["frame_fingerprint"], home["frame_fingerprint"], "the view covers the page");
+-    // The radar heard while off is shown at once.
+-    assert_eq!(levels(state().get_front()), [2, 2, 0, 0]);
++    assert_eq!(levels(), [0; 8]);
++    assert_eq!(drawn(), [false; 4], "no obstacle: nothing over the camera area");
+     let red_straight = state().get_red();
+ 
++    // Rear obstacle close in the middle (bytes 5 and 7: the inner zones).
++    assert!(hear(json!({"signal":"radar","d":[0,0,0,0,0,2,0,2]})));
++    assert_eq!(levels(), [0, 0, 0, 0, 0, 4, 4, 0]);
++    assert_eq!(drawn(), [false, true, true, false]);
++    let rear = capture("reverse-rear-close")?;
++    assert_ne!(rear["frame_fingerprint"], straight["frame_fingerprint"]);
+     assert!(hear(json!({"signal":"steering","side":0,"step":10})));
+     assert_ne!(state().get_red(), red_straight, "the step changes the path");
+-    let left = capture("reverse-left-10")?;
+-    assert_ne!(left["frame_fingerprint"], straight["frame_fingerprint"]);
++    let left = capture("reverse-left-10-rear-close")?;
++    assert_ne!(left["frame_fingerprint"], rear["frame_fingerprint"]);
++    assert!(!hear(json!({"signal":"steering","side":0,"step":10})), "a repeat draws nothing");
++
++    // Front values only: the front bands, nothing in the camera area.
++    assert!(hear(json!({"signal":"radar","d":[4,3,3,0,0,0,0,0]})));
++    assert_eq!(drawn(), [false; 4], "front values draw no obstacle");
++    assert_eq!(levels(), [2, 3, 0, 3, 0, 0, 0, 0]);
+     assert!(hear(json!({"signal":"steering","side":1,"step":20})));
+-    let right = capture("reverse-right-20")?;
++    assert!(hear(json!({"signal":"radar","d":[4,3,3,0,6,4,0,3]})));
++    assert_eq!(levels(), [2, 3, 0, 3, 1, 2, 3, 0]);
++    assert_eq!(drawn(), [true, true, true, false]);
++    let right = capture("reverse-right-20-front-rear")?;
+     assert_ne!(right["frame_fingerprint"], left["frame_fingerprint"]);
+-    assert!(!hear(json!({"signal":"steering","side":1,"step":20})), "a repeat draws nothing");
++
++    // The patterns seen on the unit.
+     assert!(hear(json!({"signal":"steering","side":0,"step":0})));
+     assert_eq!(state().get_red(), red_straight);
+-    let again = capture("reverse-straight-again")?;
+-    assert_eq!(again["frame_fingerprint"], straight["frame_fingerprint"]);
++    assert!(hear(json!({"signal":"radar","d":[0,0,0,0,3,2,3,2]})));
++    assert_eq!(levels(), [0, 0, 0, 0, 3, 4, 4, 3]);
++    capture("reverse-seen-wall")?;
++    assert!(hear(json!({"signal":"radar","d":[5,0,0,0,0,6,0,6]})));
++    assert_eq!(levels(), [2, 0, 0, 0, 0, 1, 1, 0]);
++    assert_eq!(drawn(), [false, true, true, false]);
++    capture("reverse-seen-interleaved")?;
+ 
+     assert!(hear(json!({"signal":"radar","d":[0,0,0,0,0,0,0,0]})));
+-    assert_eq!(levels(state().get_front()), [0, 0, 0, 0]);
+-    let clear = capture("reverse-radar-clear")?;
+-    assert_ne!(clear["frame_fingerprint"], straight["frame_fingerprint"], "zones go dark");
+-    assert!(hear(json!({"signal":"radar","d":[1,3,12,0,0,0,0,0]})));
+-    assert_eq!(levels(state().get_rear()), [3, 3, 1, 0]);
+-    let rear = capture("reverse-radar-rear")?;
+-    assert_ne!(rear["frame_fingerprint"], clear["frame_fingerprint"], "rear zones light");
+-    assert!(hear(json!({"signal":"steering","side":1,"step":12})));
+-    assert!(hear(json!({"signal":"radar","d":[2,0,0,9,0,6,6,0]})));
+-    capture("reverse-right-12-radar")?;
++    assert_eq!(drawn(), [false; 4]);
++    let again = capture("reverse-straight-again")?;
++    assert_eq!(again["frame_fingerprint"], straight["frame_fingerprint"], "obstacles and bands gone");
+ 
+     assert!(hear(json!({"signal":"reverse","on":false})));
+     assert!(!state().get_shown());
+@@ -1830,15 +1886,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+                     _ => return Err("--steering-left-side needs 0 or 1".into()),
+                 }
+             }
+-            // The first four radar bytes are the front zones (default rear).
++            // The first four radar bytes are the front zones (the default,
++            // seen on the unit); --radar-rear-first for the other way.
+             "--radar-front-first" => reverse_cfg.radar.front_first = true,
++            "--radar-rear-first" => reverse_cfg.radar.front_first = false,
++            // The zone position of each byte of a group (0 outer-left,
++            // 1 inner-left, 2 inner-right, 3 outer-right; default 0,1,3,2).
++            "--radar-order" => {
++                let text = args.next().ok_or("--radar-order needs four positions")?;
++                reverse_cfg.radar.order = reverse::parse_order(&text)
++                    .ok_or("--radar-order needs four distinct positions 0..3, e.g. 0,1,3,2")?;
++            }
+             // A larger radar value is closer (default smaller).
+             "--radar-larger-closer" => reverse_cfg.radar.smaller_is_closer = false,
+-            // The largest radar distance step (default 12).
++            // The far end of the radar scale (default 6: 2 red, 6+ green).
+             "--radar-max" => {
+                 let max: u8 = args.next().ok_or("--radar-max needs a value")?.parse()?;
+                 reverse_cfg.radar.max = max.max(1);
+             }
++            // Centimetres per radar step for the obstacles drawn on the
++            // ground (default 25).
++            "--radar-step-cm" => {
++                let cm: u8 = args.next().ok_or("--radar-step-cm needs a value")?.parse()?;
++                reverse_cfg.radar.step_cm = cm.max(1);
++            }
+             // Leave the camera area transparent (a camera on the video layer
+             // under the UI); default opaque black.
+             "--reverse-see-through" => reverse_cfg.see_through = true,
+@@ -1864,7 +1935,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             "--startup-trace" => {}
+             "--help" => {
+                 println!(
+-                    "openmmi_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT]] [--steering-left-side 0|1] [--radar-front-first] [--radar-larger-closer] [--radar-max N] [--reverse-see-through] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}"
++                    "openmmi_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--reverse-see-through] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}"
+                 );
+                 return Ok(());
+             }
+diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
+index 63dcb5dc..4136d797 100644
+--- a/native/crates/livi-ui/ui/app.slint
++++ b/native/crates/livi-ui/ui/app.slint
+@@ -16,9 +16,9 @@ import { Dashboard, DashState, GaugeData, CapData, TrailData, LabelData } from "
+ import { LevelOverlay, PhoneOverlay, OverlayState } from "overlays.slint";
+ import { MaskData } from "mask.slint";
+ import { HomePage, MapViewport } from "home.slint";
+-import { ReverseView, ReverseState } from "reverse.slint";
++import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
+ 
+-export { Art, MapViewport, Theme, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, MediaText, Press, DabState, StationData, DashState, GaugeData, CapData, TrailData, LabelData, OverlayState, MaskData, ReverseState }
++export { Art, MapViewport, Theme, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, MediaText, Press, DabState, StationData, DashState, GaugeData, CapData, TrailData, LabelData, OverlayState, MaskData, ReverseState, ReversePath, ReverseShape }
+ 
+ export component AppWindow inherits Window {
+     in property <string> product-name: "OpenMMI";
+diff --git a/native/crates/livi-ui/ui/reverse.slint b/native/crates/livi-ui/ui/reverse.slint
+index 4a3a7762..92fc2bdc 100644
+--- a/native/crates/livi-ui/ui/reverse.slint
++++ b/native/crates/livi-ui/ui/reverse.slint
+@@ -2,68 +2,149 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ 
+-// The reverse view: camera area with parking guidelines on the left, the car
+-// from above with its parking-sensor zones on the right. Shown over
++// The reverse view, in the manner of a parking display of the 2000s: the
++// camera area with parking guidelines and the rear obstacles drawn on the
++// ground on the left; on the right the car from above, with the parking
++// sensor zones as curved bands round the front and rear bumpers. Shown over
+ // everything while reverse is engaged. No animations and no timers: it is
+ // redrawn only when one of these properties changes, and it does not exist
+-// while hidden. The guidelines' path commands and the zone levels are
+-// computed by the platform (OpenMMI: examples/openmmi/reverse.rs).
++// while hidden. All the geometry except the car's drawing is computed by the
++// platform (OpenMMI: examples/openmmi/reverse.rs) as path commands in tight
++// boxes: the software renderer rasterises a Path over its whole box, so a
++// box is kept as small as its shape.
++
++// A path in a box of a view: (x, y, w, h) in view units, commands relative
++// to the box's top-left corner. Empty commands: nothing.
++export struct ReversePath {
++    x: float,
++    y: float,
++    w: float,
++    h: float,
++    commands: string,
++}
++
++// A path coloured by a sensor level, 1 (far) .. 4 (near): the lit bands of
++// a zone round the car, or a rear obstacle on the ground in the camera area.
++export struct ReverseShape {
++    path: ReversePath,
++    level: int,
++}
+ 
+ export global ReverseState {
+     in property <bool> shown;
+     // The camera area is left transparent for a camera picture on a video
+     // layer under the UI; otherwise it is opaque black.
+     in property <bool> see-through;
+-    // Guideline pieces as path commands in a view-width x view-height box.
+-    in property <string> red;
+-    in property <string> yellow;
+-    in property <string> green;
++    // Guideline pieces in the camera view box.
++    in property <ReversePath> red;
++    in property <ReversePath> yellow;
++    in property <ReversePath> green;
+     in property <float> view-width: 800;
+     in property <float> view-height: 480;
+-    // Zone levels 0 (nothing) .. 3 (near), outer-left, inner-left,
+-    // inner-right, outer-right.
+-    in property <[int]> rear: [0, 0, 0, 0];
+-    in property <[int]> front: [0, 0, 0, 0];
++    // The sensor panel's view box and the car's scale in it.
++    in property <float> panel-view-width: 432;
++    in property <float> panel-view-height: 480;
++    in property <float> px-per-m: 58;
++    // In the panel's view box: every band unlit (front, rear; fixed), and
++    // each zone's lit bands (front 0..3, rear 4..7, each outer-left,
++    // inner-left, inner-right, outer-right; empty commands: none lit).
++    in property <[ReversePath]> unlit;
++    in property <[ReverseShape]> zones;
++    // Rear obstacles in the camera view box (empty commands: none).
++    in property <[ReverseShape]> obstacles;
+ }
+ 
+-component Guide inherits Path {
+-    viewbox-width: ReverseState.view-width;
+-    viewbox-height: ReverseState.view-height;
+-    stroke-width: 5px;
++global Pdc {
++    // Level 1 far .. 4 near.
++    public pure function colour(level: int) -> color {
++        return level >= 4 ? #e8332b : level == 3 ? #ff8a1f : level == 2 ? #f5c400 : #3ccf4e;
++    }
++    out property <color> unlit: #ffffff14;
+ }
+ 
+-// One sensor zone: three bars from near (row 0) to far (row 2); the bar for
+-// the zone's level is lit in its colour, the others are faint.
+-component Zone {
+-    in property <int> index;
+-    in property <int> level;
+-    in property <bool> front;
+-    in property <length> u;
+-    // The car's edge the bars stand off from.
+-    in property <length> edge;
+-    // Inner zones stand further off: the bars form an arc round the car.
+-    property <length> bow: (root.index == 1 || root.index == 2) ? 10 * root.u : 0px;
++// A path in a tight box of a view (k: length per view unit; the stroke is
++// drawn round the box's shape, so the element is that much larger).
++component BoxPath inherits Path {
++    in property <ReversePath> box;
++    in property <length> kx;
++    in property <length> ky;
++    x: self.box.x * self.kx - self.stroke-width / 2;
++    y: self.box.y * self.ky - self.stroke-width / 2;
++    width: self.box.w * self.kx + self.stroke-width;
++    height: self.box.h * self.ky + self.stroke-width;
++    viewbox-width: self.box.w;
++    viewbox-height: self.box.h;
++    fit: fill;
++    visible: self.box.commands != "";
++    commands: self.box.commands;
++}
+ 
+-    for row in 3: Rectangle {
+-        property <length> off: 12 * root.u + root.bow + row * 20 * root.u;
+-        x: 0px;
+-        width: root.width;
+-        height: 14 * root.u;
+-        y: root.front ? root.edge - self.off - self.height : root.edge + self.off;
+-        border-radius: 3 * root.u;
+-        background: root.level != 3 - row ? #ffffff1a
+-            : row == 0 ? #e8332b : row == 1 ? #f5c400 : #3ccf4e;
+-    }
++// One part of the car drawing, in the car's own box (centimetres: x 0..220
++// with the centre line at 110, y 0 front bumper .. 453 rear bumper).
++component Part inherits Path {
++    in property <length> k;
++    in property <float> bx;
++    in property <float> by;
++    in property <float> bw;
++    in property <float> bh;
++    x: self.bx * self.k;
++    y: self.by * self.k;
++    width: self.bw * self.k;
++    height: self.bh * self.k;
++    viewbox-x: self.bx;
++    viewbox-y: self.by;
++    viewbox-width: self.bw;
++    viewbox-height: self.bh;
++    fit: fill;
++}
++
++// The car from above, front up: an original drawing of a mid-size sedan
++// (4.53 m x 1.82 m, wheelbase 2.76 m, short front and long rear overhang).
++// Static: drawn when the view appears and where a band next to it changes.
++// Drawn as symmetric halves; parts in drawing order (tyres under the
++// body, then the body, glass, roof, mirrors, lights and the shut lines).
++// Few parts on purpose: each path costs a parse and a rasterisation of its
++// whole box when it is redrawn (cutting the long shapes into end pieces was
++// measured: no gain on a sensor change, a slower first frame).
++component CarTop {
++    // Length per centimetre.
++    in property <length> k;
++    // tyres
++    Part { k: root.k; bx: 13.5; by: 45; bw: 193; bh: 342; fill: #101114;
++        commands: "M 182 47 L 200 46 C 204 46 205.5 50 205.5 54 L 205.5 102 C 205.5 106 204 110 200 110 L 182 109 Z M 38 47 L 20 46 C 16 46 14.5 50 14.5 54 L 14.5 102 C 14.5 106 16 110 20 110 L 38 109 Z M 182 323 L 200 322 C 204 322 205.5 326 205.5 330 L 205.5 378 C 205.5 382 204 386 200 386 L 182 385 Z M 38 323 L 20 322 C 16 322 14.5 326 14.5 330 L 14.5 378 C 14.5 382 16 386 20 386 L 38 385 Z"; }
++    // body
++    Part { k: root.k; bx: 17.5; by: -0.5; bw: 185; bh: 454.5; fill: #474c56; stroke: #8f96a3; stroke-width: 1px;
++        commands: "M 110 1 C 140 0.5 162 2 176 7 C 190 12 198 22 200 40 C 201.5 58 201 80 201 104 L 200 200 C 199.5 250 200.5 300 201 340 C 201.5 380 201 410 197 428 C 193 443 182 449 162 451.5 C 144 453 126 453 110 453 C 94 453 76 453 58 451.5 C 38 449 27 443 23 428 C 19 410 18.5 380 19 340 C 19.5 300 20.5 250 20 200 L 19 104 C 19 80 18.5 58 20 40 C 22 22 30 12 44 7 C 58 2 80 0.5 110 1 Z"; }
++    // highlight
++    Part { k: root.k; bx: 43; by: 7; bw: 134; bh: 440; fill: #ffffff0d;
++        commands: "M 110 8 C 140 8 160 11 168 18 C 174 26 176 60 176 110 L 176 400 C 176 430 166 444 110 446 C 54 444 44 430 44 400 L 44 110 C 44 60 46 26 52 18 C 60 11 80 8 110 8 Z"; }
++    // glass
++    Part { k: root.k; bx: 31; by: 149; bw: 158; bh: 241; fill: #15181e;
++        commands: "M 110 150 C 146 150 172 153 181 160 C 186 166 188 185 188 205 L 188 325 C 188 352 185 372 177 381 C 162 387 136 389 110 389 C 84 389 58 387 43 381 C 35 372 32 352 32 325 L 32 205 C 32 185 34 166 39 160 C 48 153 74 150 110 150 Z"; }
++    // roof
++    Part { k: root.k; bx: 37; by: 202; bw: 146; bh: 137; fill: #555b66; stroke: #6c7380; stroke-width: 1px;
++        commands: "M 110 204 C 146 203 170 205 178 211 C 181 214 182 225 182 240 L 182 318 C 182 328 179 334 170 336 C 152 338 130 338 110 338 C 90 338 68 338 50 336 C 41 334 38 328 38 318 L 38 240 C 38 225 39 214 42 211 C 50 205 74 203 110 204 Z"; }
++    // roof-light
++    Part { k: root.k; bx: 59; by: 217; bw: 102; bh: 110; fill: #ffffff0a;
++        commands: "M 110 218 C 138 218 156 219 160 224 L 160 320 C 156 325 138 326 110 326 C 82 326 64 325 60 320 L 60 224 C 64 219 82 218 110 218 Z"; }
++    // mirrors
++    Part { k: root.k; bx: 8; by: 162; bw: 204; bh: 18; fill: #3d424b; stroke: #8f96a3; stroke-width: 1px;
++        commands: "M 186 168 C 194 164 204 163 209 166 C 211 168 211 174 208 177 C 202 179 192 179 187 178 Z M 34 168 C 26 164 16 163 11 166 C 9 168 9 174 12 177 C 18 179 28 179 33 178 Z"; }
++    // headlights
++    Part { k: root.k; bx: 23; by: 4.5; bw: 174; bh: 27.5; fill: #c9d2de8c;
++        commands: "M 156 5.5 C 170 7 184 11 192 19 C 195 23 196 28 195 31 C 184 27 170 19 156 12 Z M 64 5.5 C 50 7 36 11 28 19 C 25 23 24 28 25 31 C 36 27 50 19 64 12 Z"; }
++    // taillights
++    Part { k: root.k; bx: 21; by: 409; bw: 178; bh: 40; fill: #b3242ccc;
++        commands: "M 166 448 C 180 446 190 440 195 430 C 197 424 198 416 198 410 C 194 418 186 432 166 442 Z M 54 448 C 40 446 30 440 25 430 C 23 424 22 416 22 410 C 26 418 34 432 54 442 Z"; }
++    // lines
++    Part { k: root.k; bx: 25; by: 13; bw: 170; bh: 418; stroke: #ffffff26; stroke-width: 1px;
++        commands: "M 142 22 C 148 60 150 110 148 150 M 78 22 C 72 60 70 110 72 150 M 48 14 C 80 20 140 20 172 14 M 38 392 C 80 397 140 397 182 392 M 182 392 C 190 400 194 416 194 430 M 38 392 C 30 400 26 416 26 430"; }
+ }
+ 
+ export component ReverseView inherits Rectangle {
+     // Scale from the P2000's 480-pixel height.
+     property <length> u: root.height / 480;
+-    property <length> panel-width: 432 * root.u;
+-    property <length> car-width: 120 * root.u;
+-    property <length> car-height: 220 * root.u;
+-    property <length> zone-width: 54 * root.u;
+-    property <length> zone-gap: 6 * root.u;
++    property <length> panel-width: ReverseState.panel-view-width * root.u;
+ 
+     // The view takes every touch: nothing under it reacts while reversing.
+     TouchArea { }
+@@ -76,23 +157,46 @@ export component ReverseView inherits Rectangle {
+         background: ReverseState.see-through ? transparent : #000000;
+         // A line's start may swing out of the area at full lock.
+         clip: true;
+-        Guide {
+-            width: parent.width;
+-            height: parent.height;
+-            commands: ReverseState.green;
++        property <length> kx: self.width / ReverseState.view-width;
++        property <length> ky: self.height / ReverseState.view-height;
++
++        // Rear obstacles first, the guidelines over them.
++        for o in ReverseState.obstacles: BoxPath {
++            box: o.path;
++            kx: parent.kx;
++            ky: parent.ky;
++            fill: Pdc.colour(o.level).with-alpha(0.85);
++            stroke: Pdc.colour(o.level);
++            stroke-width: 2px;
++        }
++        BoxPath {
++            box: ReverseState.green;
++            kx: parent.kx;
++            ky: parent.ky;
+             stroke: #3ccf4e;
++            stroke-width: 5px;
+         }
+-        Guide {
+-            width: parent.width;
+-            height: parent.height;
+-            commands: ReverseState.yellow;
++        BoxPath {
++            box: ReverseState.yellow;
++            kx: parent.kx;
++            ky: parent.ky;
+             stroke: #f5c400;
++            stroke-width: 5px;
+         }
+-        Guide {
+-            width: parent.width;
+-            height: parent.height;
+-            commands: ReverseState.red;
++        BoxPath {
++            box: ReverseState.red;
++            kx: parent.kx;
++            ky: parent.ky;
+             stroke: #e8332b;
++            stroke-width: 5px;
++        }
++        Text {
++            x: 24 * root.u;
++            y: 18 * root.u;
++            text: "Check the surroundings";
++            color: #ffffffa6;
++            font-size: 15 * root.u;
++            font-weight: 300;
+         }
+     }
+ 
+@@ -101,59 +205,34 @@ export component ReverseView inherits Rectangle {
+         y: 0px;
+         width: root.panel-width;
+         height: root.height;
+-        background: #0b0b10;
+-        property <length> car-x: (self.width - root.car-width) / 2;
+-        property <length> car-y: (self.height - root.car-height) / 2;
+-        property <length> zones-x: (self.width - 4 * root.zone-width - 3 * root.zone-gap) / 2;
+-
++        background: #0b0d12;
+         Rectangle {
+-            x: parent.car-x;
+-            y: parent.car-y;
+-            width: root.car-width;
+-            height: root.car-height;
+-            border-radius: 24 * root.u;
+-            background: #2c2c34;
+-            border-width: 2 * root.u;
+-            border-color: #6b6b76;
+-            // Windscreen and rear window.
+-            Rectangle {
+-                x: 14 * root.u;
+-                y: 48 * root.u;
+-                width: parent.width - 28 * root.u;
+-                height: 34 * root.u;
+-                border-radius: 8 * root.u;
+-                background: #15151b;
+-            }
+-            Rectangle {
+-                x: 18 * root.u;
+-                y: parent.height - 66 * root.u;
+-                width: parent.width - 36 * root.u;
+-                height: 26 * root.u;
+-                border-radius: 8 * root.u;
+-                background: #15151b;
+-            }
+-        }
+-        for level[i] in ReverseState.front: Zone {
+-            x: parent.zones-x + i * (root.zone-width + root.zone-gap);
++            x: 0px;
+             y: 0px;
+-            width: root.zone-width;
++            width: 1px;
+             height: parent.height;
+-            index: i;
+-            level: level;
+-            front: true;
+-            u: root.u;
+-            edge: parent.car-y;
++            background: #2a2e36;
+         }
+-        for level[i] in ReverseState.rear: Zone {
+-            x: parent.zones-x + i * (root.zone-width + root.zone-gap);
+-            y: 0px;
+-            width: root.zone-width;
+-            height: parent.height;
+-            index: i;
+-            level: level;
+-            front: false;
+-            u: root.u;
+-            edge: parent.car-y + root.car-height;
++        for b in ReverseState.unlit: BoxPath {
++            box: b;
++            kx: root.u;
++            ky: root.u;
++            fill: Pdc.unlit;
++        }
++        // A zone fills inwards from its outer band to the band of the
++        // obstacle's distance, all in that distance's colour.
++        for z in ReverseState.zones: BoxPath {
++            box: z.path;
++            kx: root.u;
++            ky: root.u;
++            fill: Pdc.colour(z.level);
++        }
++        CarTop {
++            k: root.u * ReverseState.px-per-m / 100;
++            x: (ReverseState.panel-view-width / 2 - 1.10 * ReverseState.px-per-m) * root.u;
++            y: (ReverseState.panel-view-height / 2 - 2.265 * ReverseState.px-per-m) * root.u;
++            width: 2.20 * ReverseState.px-per-m * root.u;
++            height: 4.53 * ReverseState.px-per-m * root.u;
+         }
+     }
+ }
+-- 
+2.50.1 (Apple Git-155)
+

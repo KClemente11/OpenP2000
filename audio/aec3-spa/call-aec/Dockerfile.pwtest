@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# Offline check of call-aec.conf and openp2000-call-aec against the PipeWire version of the
+# stick root (Debian trixie armhf, 1.4.2), run under qemu-user. No hardware: the DAC and
+# the microphone are null nodes with the unit's node names and clock settings.
+FROM --platform=linux/arm/v7 debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils procps dbus \
+    && rm -rf /var/lib/apt/lists/*

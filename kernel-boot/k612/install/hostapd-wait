@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# /bin/hostapd in the INSTALL kernel's initramfs. The static hostapd (about
+# 1 MB, 0.63 MB of the zImage) is not in this kernel: it is bin/hostapd in
+# p2000-modules.sqsh, which the install autostart mounts at /run/p2000-modules
+# right after the stick root (research/install-kernel-size.md). init's net_up
+# runs in the background and calls hostapd only for a carry archive's access
+# point (kboot passes one; a U-Boot boot has none), so it may wait here: up to
+# two minutes, the time init gives a stick, then the real one runs with the
+# same arguments. With the autostart off nothing mounts the image; mount it by
+# hand (mount -t squashfs -o loop,ro /mnt/p2000-modules.sqsh /run/p2000-modules).
+real=${P2000_HOSTAPD:-/run/p2000-modules/bin/hostapd}
+i=0
+while [ ! -x "$real" ]; do
+	i=$((i + 1))
+	[ "$i" -le "${P2000_HOSTAPD_WAIT:-1200}" ] || {
+		echo "hostapd: $real did not appear (p2000-modules.sqsh on the stick, autostart on?)" >&2
+		exit 1
+	}
+	sleep 0.1
+done
+exec "$real" "$@"

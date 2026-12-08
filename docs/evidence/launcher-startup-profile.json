@@ -1,0 +1,85 @@
+{
+  "format": 1,
+  "date": "2026-11-14",
+  "status": "simulator profile and prototypes; superseded by the fast-start release",
+  "method": "Generic ARM64 QEMU (TCG, one CPU) with ARM32 userspace and simulated NAND; stock profile and devtmpfs rcS fixtures in a disposable overlay, without the SSH hooks. A profiling hook scoped to MsnCoreApp by LD_PRELOAD; profiled and unprofiled boots alternated. Times are guest CLOCK_MONOTONIC and native log stamps.",
+  "profiler_overhead": {
+    "app_start_to_event_loop_median_s": {
+      "unprofiled": 3.248,
+      "profiled": 3.256
+    },
+    "boots_each": 4
+  },
+  "startup_phases_median_s": {
+    "app_launch_to_main": 0.496,
+    "main_to_running": 0.046,
+    "running_to_first_init": 0.604,
+    "first_init_to_show": 0.3,
+    "show_to_second_init": 0.354,
+    "second_init_to_load_startup_app": 0.773,
+    "to_carplay_start_call": 0.146,
+    "carplay_start_call_blocking": 0.504,
+    "start_call_return_to_event_loop": 0.018,
+    "app_launch_to_event_loop": 3.254,
+    "boots": 8
+  },
+  "second_init_plugin_costs_median_ms": {
+    "settings_plugin_load": 92.8,
+    "settings_window_constructor_including_nested_sound_and_mcu_loads": 320,
+    "mcu_plugin_load_and_factory": 180.5,
+    "can_plugin_load_despite_can_type_0": 68.5,
+    "bluetooth_plugin_load": 52.3,
+    "sound_plugin_load": 33.0
+  },
+  "skin_initialisation_by_window": [
+    {
+      "window": "LauncherWindow",
+      "relative_to_event_loop_s": -1.5,
+      "ms": 112.7
+    },
+    {
+      "window": "CarReversingWindow",
+      "relative_to_event_loop_s": -0.74,
+      "ms": 81.0,
+      "note": "Reversing camera; keep eager."
+    },
+    {
+      "window": "SettingWindow",
+      "relative_to_event_loop_s": 0.05,
+      "ms": 115.3
+    },
+    {
+      "window": "BtMainWindow",
+      "relative_to_event_loop_s": 0.2,
+      "ms": 353.2,
+      "note": "Hidden at startup; candidate for deferral to first show."
+    }
+  ],
+  "unprofiled_gaps": [
+    "0.50 s before MsnCoreApp main (loader and Qt libraries)",
+    "0.60 s between 'running' and first plugin load"
+  ],
+  "carplay_activation_attribution": {
+    "measure": "UI blocking time in MsnLink StartService(com.arkmicro.carplay), paired by rotation block against the original service entry",
+    "variants": {
+      "direct_original_exec_usr_bin_carplay": "baseline",
+      "shipped_shell_wrapper_and_hook": "+152 ms median (n=6)",
+      "compiled_launcher_audio_disabled": "+50 ms median (n=6)",
+      "compiled_launcher_and_background_install_hook": "+97 ms median (n=6, first run); +92 ms (n=6, second run)"
+    },
+    "earlier_unpaired_split_n4": {
+      "direct": 324,
+      "shell_wrapper_audio_off": 423,
+      "shell_wrapper_hook_loaded_not_installed": 416,
+      "shipped": 455
+    },
+    "interpretation": "The shell wrapper and the startup identity check of the vendor audio library are the measurable parts. The prototype removes about a third of the added blocking time in the simulator. Exec-heavy costs are inflated by QEMU code translation, so simulator milliseconds do not scale to the unit by a fixed factor."
+  },
+  "limits": [
+    "Simulator only; vendor kernel, GPU, MCU, Bluetooth and NAND timing absent.",
+    "Run-to-run noise is about 40 ms; paired medians of six are the decision basis.",
+    "No change was installed on the unit or included in a firmware package.",
+    "Skin-deferral checks cover the native home, Bluetooth and Settings windows reached by touch; D-pad/rotary first open, Call Quality and SSH Access panels were not re-exercised."
+  ],
+  "note": "Recorded while the unit ran its original vendor firmware with experimental changes that have since been removed from this repository. Build identities, file hashes and local paths were removed; measurements and findings are kept as research."
+}

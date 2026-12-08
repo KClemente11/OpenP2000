@@ -1,0 +1,3412 @@
+From 8c4a9b2fd1cfe0ef8a7754c5090c614e51c25b89 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:41:05 +1100
+Subject: [PATCH 29/29] Rename OpenMMI to OpenP2000 (fork side)
+
+Owner's decision: the project is OpenP2000. Only names this fork
+introduced are changed; LIVI's names, credits, the "Based on LIVI by
+Lasse Heitgres" notice and the copyright holders stay.
+
+- Display name OpenMMI -> OpenP2000 (header, home, About row and
+  copyright line, Name, metainfo, desktop/mac packaging, updater agent,
+  oem_name default, NOTICE block, README, docs); Wi-Fi fixture
+  OpenMMI-CIC -> OpenP2000-CIC.
+- Crates openmmi-ark-video / -arkfb / -keys -> openp2000-*, bin
+  openmmi-h264 -> openp2000-h264, example openmmi_simulator ->
+  openp2000_simulator (artifact openp2000-ui-armv7), openmmi_preview ->
+  openp2000_preview, examples/openmmi/ -> examples/openp2000/.
+  Cargo.lock: only the three package names (cargo leaves it unchanged).
+- Env vars OPENMMI_* -> OPENP2000_*, no fallback.
+- Unit paths /etc/openmmi, /var/lib/openmmi, /usr/lib/openmmi,
+  /run/openmmi-webui -> openp2000; tools openmmi-dsp, -services,
+  -webui, -call-aec, -carplay -> openp2000-*; openmmi.local ->
+  openp2000.local. p2000-* names unchanged.
+- Source URL placeholder https://github.com/gozmanyoni/OpenP2000.
+- docs/OPENMMI*.md, docs/media/openmmi-*, docs/evidence/openmmi.json
+  renamed; the evidence content is kept (naming_note updated) and
+  SESSION_HANDOFF.md gets a naming note.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ AGENTS.md                                     |   6 +-
+ NOTICE                                        |  12 +-
+ README.md                                     |  34 ++--
+ assets/linux/dev.f-io.livi.metainfo.xml       |   4 +-
+ docs/BMW_CIC_PROJECT.md                       |   6 +-
+ docs/{OPENMMI.md => OPENP2000.md}             |  12 +-
+ ...{OPENMMI_DESIGN.md => OPENP2000_DESIGN.md} |  36 ++---
+ ...AP_PREVIEW.md => OPENP2000_MAP_PREVIEW.md} |   4 +-
+ docs/P2000_SIMULATOR.md                       |  18 +--
+ docs/SESSION_HANDOFF.md                       |  24 +--
+ docs/VIDEO.md                                 |  10 +-
+ .../evidence/{openmmi.json => openp2000.json} |   2 +-
+ docs/evidence/video-pipeline.json             |   6 +-
+ ...ome-swipe.gif => openp2000-home-swipe.gif} | Bin
+ .../{openmmi-home.png => openp2000-home.png}  | Bin
+ ...{openmmi-home2.png => openp2000-home2.png} | Bin
+ ...{openmmi-media.png => openp2000-media.png} | Bin
+ ...mi-settings.png => openp2000-settings.png} | Bin
+ native/Cargo.lock                             |   8 +-
+ native/Cargo.toml                             |   2 +-
+ native/crates/livi-core-proto/src/config.rs   |   4 +-
+ native/crates/livi-core/src/update.rs         |   2 +-
+ .../livi-ui-model/src/settings/call_audio.rs  |  34 ++--
+ .../livi-ui-model/src/settings/car_setting.rs |  26 +--
+ .../src/settings/custom/system.rs             |  26 +--
+ .../livi-ui-model/src/settings/dsp_eq.rs      |  58 +++----
+ .../crates/livi-ui-model/src/settings/node.rs |   2 +-
+ .../livi-ui-model/src/settings/profile.rs     |  24 +--
+ .../src/settings/schemas/audio.rs             |   2 +-
+ .../src/settings/schemas/system.rs            |   2 +-
+ .../livi-ui-model/src/settings/ssh_access.rs  |  10 +-
+ .../livi-ui-model/src/settings/sysinfo.rs     |  10 +-
+ .../crates/livi-ui-model/src/settings/view.rs |  20 +--
+ .../livi-ui-model/src/settings/web_setting.rs |  70 ++++----
+ .../{openmmi => openp2000}/artwork.rs         |   2 +-
+ .../{openmmi => openp2000}/connecting.rs      |   0
+ .../{openmmi => openp2000}/core_link.rs       |   6 +-
+ .../{openmmi => openp2000}/core_state.rs      |   0
+ .../examples/{openmmi => openp2000}/night.rs  |   6 +-
+ .../{openmmi => openp2000}/reverse.rs         |   0
+ ...penmmi_preview.rs => openp2000_preview.rs} |   4 +-
+ ...mi_simulator.md => openp2000_simulator.md} |  30 ++--
+ ...mi_simulator.rs => openp2000_simulator.rs} | 152 +++++++++---------
+ .../livi-ui/examples/p2000-art/prescale.py    |   2 +-
+ native/crates/livi-ui/src/main.rs             |   2 +-
+ native/crates/livi-ui/src/secondary.rs        |   2 +-
+ native/crates/livi-ui/src/settings_ui.rs      |   2 +-
+ native/crates/livi-ui/ui/app.slint            |   2 +-
+ native/crates/livi-ui/ui/assets/README.md     |   4 +-
+ .../crates/livi-ui/ui/assets/id6-backdrop.svg |   2 +-
+ native/crates/livi-ui/ui/assets/id6-flag.svg  |   2 +-
+ native/crates/livi-ui/ui/assets/id6-note.svg  |   2 +-
+ native/crates/livi-ui/ui/home.slint           |   2 +-
+ native/crates/livi-ui/ui/reverse.slint        |   2 +-
+ native/crates/livi-ui/ui/theme.slint          |   2 +-
+ native/crates/livi-video-player/Cargo.toml    |   4 +-
+ native/crates/livi-video-player/src/arkfb.rs  |   6 +-
+ .../Cargo.toml                                |   6 +-
+ .../src/bin/openp2000-h264.rs}                |  12 +-
+ .../src/framing.rs                            |   0
+ .../src/legacy.rs                             |   0
+ .../src/lib.rs                                |   0
+ .../src/pool.rs                               |   0
+ .../src/presentation.rs                       |   0
+ .../tests/cli.rs                              |   8 +-
+ .../Cargo.toml                                |   2 +-
+ .../src/abi.rs                                |   0
+ .../src/device.rs                             |   0
+ .../src/format.rs                             |   0
+ .../src/hold.rs                               |   0
+ .../src/lib.rs                                |   0
+ .../src/presenter.rs                          |   0
+ .../Cargo.toml                                |   2 +-
+ .../src/keys.rs                               |   0
+ .../src/main.rs                               |  20 +--
+ .../src/night.rs                              |   6 +-
+ native/xtask/src/package_linux.rs             |   2 +-
+ native/xtask/src/package_mac.rs               |  10 +-
+ platform/p2000/README.md                      |  10 +-
+ platform/p2000/activate_virtual_fb.c          |   2 +-
+ platform/p2000/build.sh                       |  64 ++++----
+ platform/p2000/simulator.py                   |  84 +++++-----
+ platform/p2000/tests/test_tools.py            |   4 +-
+ platform/p2000/vendor-linker.sh               |   4 +-
+ platform/p2000/verify_video.py                |   2 +-
+ 85 files changed, 475 insertions(+), 473 deletions(-)
+ rename docs/{OPENMMI.md => OPENP2000.md} (86%)
+ rename docs/{OPENMMI_DESIGN.md => OPENP2000_DESIGN.md} (85%)
+ rename docs/{OPENMMI_MAP_PREVIEW.md => OPENP2000_MAP_PREVIEW.md} (99%)
+ rename docs/evidence/{openmmi.json => openp2000.json} (98%)
+ rename docs/media/{openmmi-home-swipe.gif => openp2000-home-swipe.gif} (100%)
+ rename docs/media/{openmmi-home.png => openp2000-home.png} (100%)
+ rename docs/media/{openmmi-home2.png => openp2000-home2.png} (100%)
+ rename docs/media/{openmmi-media.png => openp2000-media.png} (100%)
+ rename docs/media/{openmmi-settings.png => openp2000-settings.png} (100%)
+ rename native/crates/livi-ui/examples/{openmmi => openp2000}/artwork.rs (99%)
+ rename native/crates/livi-ui/examples/{openmmi => openp2000}/connecting.rs (100%)
+ rename native/crates/livi-ui/examples/{openmmi => openp2000}/core_link.rs (99%)
+ rename native/crates/livi-ui/examples/{openmmi => openp2000}/core_state.rs (100%)
+ rename native/crates/livi-ui/examples/{openmmi => openp2000}/night.rs (96%)
+ rename native/crates/livi-ui/examples/{openmmi => openp2000}/reverse.rs (100%)
+ rename native/crates/livi-ui/examples/{openmmi_preview.rs => openp2000_preview.rs} (99%)
+ rename native/crates/livi-ui/examples/{openmmi_simulator.md => openp2000_simulator.md} (92%)
+ rename native/crates/livi-ui/examples/{openmmi_simulator.rs => openp2000_simulator.rs} (96%)
+ rename native/crates/{openmmi-ark-video => openp2000-ark-video}/Cargo.toml (62%)
+ rename native/crates/{openmmi-ark-video/src/bin/openmmi-h264.rs => openp2000-ark-video/src/bin/openp2000-h264.rs} (92%)
+ rename native/crates/{openmmi-ark-video => openp2000-ark-video}/src/framing.rs (100%)
+ rename native/crates/{openmmi-ark-video => openp2000-ark-video}/src/legacy.rs (100%)
+ rename native/crates/{openmmi-ark-video => openp2000-ark-video}/src/lib.rs (100%)
+ rename native/crates/{openmmi-ark-video => openp2000-ark-video}/src/pool.rs (100%)
+ rename native/crates/{openmmi-ark-video => openp2000-ark-video}/src/presentation.rs (100%)
+ rename native/crates/{openmmi-ark-video => openp2000-ark-video}/tests/cli.rs (89%)
+ rename native/crates/{openmmi-arkfb => openp2000-arkfb}/Cargo.toml (90%)
+ rename native/crates/{openmmi-arkfb => openp2000-arkfb}/src/abi.rs (100%)
+ rename native/crates/{openmmi-arkfb => openp2000-arkfb}/src/device.rs (100%)
+ rename native/crates/{openmmi-arkfb => openp2000-arkfb}/src/format.rs (100%)
+ rename native/crates/{openmmi-arkfb => openp2000-arkfb}/src/hold.rs (100%)
+ rename native/crates/{openmmi-arkfb => openp2000-arkfb}/src/lib.rs (100%)
+ rename native/crates/{openmmi-arkfb => openp2000-arkfb}/src/presenter.rs (100%)
+ rename native/crates/{openmmi-keys => openp2000-keys}/Cargo.toml (92%)
+ rename native/crates/{openmmi-keys => openp2000-keys}/src/keys.rs (100%)
+ rename native/crates/{openmmi-keys => openp2000-keys}/src/main.rs (94%)
+ rename native/crates/{openmmi-keys => openp2000-keys}/src/night.rs (95%)
+
+diff --git a/AGENTS.md b/AGENTS.md
+index 3b038488..2edc61ab 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -1,12 +1,12 @@
+-# OpenMMI exploratory isolation
++# OpenP2000 exploratory isolation
+ 
+-This checkout's OpenMMI work belongs only on `codex/mrlivi-p2000` or another
++This checkout's OpenP2000 work belongs only on `codex/mrlivi-p2000` or another
+ explicit exploratory branch. Do not merge it into this fork's `main`, the
+ P2000 Research `main`, or a production firmware build unless the user explicitly
+ requests that integration. This restriction supersedes the inherited generic
+ instruction below to integrate completed lanes into main.
+ 
+-Keep OpenMMI tooling/tests under `platform/p2000/` and its reports under `docs/`.
++Keep OpenP2000 tooling/tests under `platform/p2000/` and its reports under `docs/`.
+ Use the separate P2000 checkout only as a read-only firmware/simulator reference.
+ Preserve unrelated firmware and working Pi changes.
+ 
+diff --git a/NOTICE b/NOTICE
+index eec88b68..be67a9d5 100644
+--- a/NOTICE
++++ b/NOTICE
+@@ -17,13 +17,13 @@ The attribution must appear in the work's Appropriate Legal Notices, such as an
+ About screen, and in its documentation, for example its README. Where LIVI's own
+ About screen is kept, its copyright notice satisfies this term.
+ 
+-OpenMMI
++OpenP2000
+ 
+-OpenMMI is a derivative of LIVI (https://github.com/f-io/LIVI): LIVI, including
++OpenP2000 is a derivative of LIVI (https://github.com/f-io/LIVI): LIVI, including
+ its CarPlay and Android Auto stacks, is the work of Lasse Heitgres and the LIVI
+-authors. OpenMMI adds its own design and platform support for the P2000 MMI.
+-OpenMMI additions Copyright (C) 2026 Yoni Gozman.
+-OpenMMI source: https://github.com/gozmanyoni/OpenMMI (planned; placeholder
++authors. OpenP2000 adds its own design and platform support for the P2000 MMI.
++OpenP2000 additions Copyright (C) 2026 Yoni Gozman.
++OpenP2000 source: https://github.com/gozmanyoni/OpenP2000 (planned; placeholder
+ address, the repository does not exist yet).
+-OpenMMI's additions are licensed under the same GNU General Public License v3.0
++OpenP2000's additions are licensed under the same GNU General Public License v3.0
+ or later as LIVI.
+diff --git a/README.md b/README.md
+index 7602b9dd..b2ecdcac 100644
+--- a/README.md
++++ b/README.md
+@@ -1,38 +1,38 @@
+-# OpenMMI
++# OpenP2000
+ 
+ **Exploratory branch only. No merge into main or production firmware is authorized.**
+ 
+-OpenMMI is [LIVI](https://github.com/f-io/LIVI) (the native Rust/Slint software
++OpenP2000 is [LIVI](https://github.com/f-io/LIVI) (the native Rust/Slint software
+ with the CarPlay and Android Auto stacks, by Lasse Heitgres and the LIVI authors),
+-combined with OpenMMI's own design and platform support for the P2000 MMI. For the
++combined with OpenP2000's own design and platform support for the P2000 MMI. For the
+ Mr12Volt P2000 the port retains Linux 3.4 and uses an ARK Hantro backend. Start
+-with [the P2000 port notes](docs/OPENMMI.md). OpenMMI's own source address is planned as
+-https://github.com/gozmanyoni/OpenMMI (placeholder, the repository does not exist yet).
+-The About page shows it from one constant, `OPENMMI_SOURCE_URL`. This first branch provides a tested
++with [the P2000 port notes](docs/OPENP2000.md). OpenP2000's own source address is planned as
++https://github.com/gozmanyoni/OpenP2000 (placeholder, the repository does not exist yet).
++The About page shows it from one constant, `OPENP2000_SOURCE_URL`. This first branch provides a tested
+ CIC-sized simulator UI and H.264 ingress; connected phone and actual accelerator
+ qualification remain pending.
+ 
+ The inherited LIVI baseline and its attribution follow below.
+ 
+-# OpenMMI interface for the BMW CIC (Pi 5 baseline)
++# OpenP2000 interface for the BMW CIC (Pi 5 baseline)
+ 
+ An open-source **BMW CIC infotainment interface**, starting with an E90 M3,
+ with an NBT Evo ID6-inspired native interface and wireless Apple CarPlay.
+ 
+ Based on LIVI by Lasse Heitgres (https://github.com/f-io/LIVI).
+ 
+-OpenMMI is an independent BMW-inspired fork, not a BMW product or an official
++OpenP2000 is an independent BMW-inspired fork, not a BMW product or an official
+ NBT implementation. It retains LIVI 10.2's native Rust/Slint architecture,
+ hardware-accelerated GStreamer video, low-latency audio, touch and D-Pad input,
+ and Apple CarPlay and Android Auto connectivity.
+ 
+-![OpenMMI home screen with synthetic preview data](docs/media/openmmi-home.png)
++![OpenP2000 home screen with synthetic preview data](docs/media/openp2000-home.png)
+ 
+ The native interface uses an ID6-style carousel with three live tiles per page,
+ glossy red focus headers, graphite panels, a BMW roundel and rendered E90 M3
+ artwork. Settings use a split list-and-illustration layout. Menus lead to working native
+ features; navigation uses phone projection. See the
+-[menu mapping, previews and verification guide](docs/OPENMMI_DESIGN.md).
++[menu mapping, previews and verification guide](docs/OPENP2000_DESIGN.md).
+ The screenshot uses synthetic media data and is not a live vehicle capture.
+ 
+ The original CIC remains headless as MOST master and OEM audio backend. The
+@@ -48,7 +48,7 @@ supplements the upstream hardware authentication documentation below; acceptance
+ on other devices or future iOS versions has not been established.
+ [Pi image and measured startup work](scripts/install/pi5-fast/README.md).
+ 
+-The product name is OpenMMI. Existing `livi-*` binaries, `LIVI` config/runtime
++The product name is OpenP2000. Existing `livi-*` binaries, `LIVI` config/runtime
+ directories, service names and pairing identities remain compatible with the
+ working Pi installation. Repository and package filenames also retain LIVI.
+ Software Update checks this fork's releases and nightly channel by default;
+@@ -60,7 +60,7 @@ and `UPDATE_REPO` overrides still take precedence.
+ 
+ The documentation and screenshots below describe inherited LIVI capabilities;
+ they do not establish that equivalent OEM BMW functions have been connected.
+-The badges report the upstream project, not OpenMMI's release or test status.
++The badges report the upstream project, not OpenP2000's release or test status.
+ 
+ <p align="center">
+   <img alt='LIVI upstream foundation' src='docs/media/banner.png' width="1200" />
+@@ -105,7 +105,7 @@ Wireless CarPlay requires a Bluetooth and a Wi-Fi interface. Both can come from
+ ## CarPlay authentication
+ 
+ CarPlay requires the accessory to authenticate against the phone. The tested
+-OpenMMI Pi installation uses LIVI's file-backed authentication with a private
++OpenP2000 Pi installation uses LIVI's file-backed authentication with a private
+ certificate **and its matching private key**, without an MFi chip or dongle.
+ Those identity files are not included in this repository or public packages.
+ The local test result does not establish acceptance on other phones or future
+@@ -355,7 +355,7 @@ configuration, pairing or private authentication files. For the private Pi image
+ workflow, see [the Pi build instructions](scripts/install/pi5-fast/README.md).
+ 
+ The following **upstream LIVI installer** installs upstream releases, without
+-OpenMMI's BMW interface or private authentication identity. It supports desktop
++OpenP2000's BMW interface or private authentication identity. It supports desktop
+ and headless hosts, auto-detecting which (override with `--desktop` /
+ `--headless`), using apt, dnf or pacman on arm64 and x86_64.
+ 
+@@ -477,16 +477,16 @@ See [CREDITS](CREDITS.md) for acknowledgements and prior art.
+ 
+ ## Disclaimer
+ 
+-_BMW, M3, iDrive and NBT are trademarks of BMW AG. Apple and CarPlay are trademarks of Apple Inc. Android and Android Auto are trademarks of Google LLC. OpenMMI is not affiliated with or endorsed by BMW, Apple or Google. All product names, logos, and brands are the property of their respective owners._
++_BMW, M3, iDrive and NBT are trademarks of BMW AG. Apple and CarPlay are trademarks of Apple Inc. Android and Android Auto are trademarks of Google LLC. OpenP2000 is not affiliated with or endorsed by BMW, Apple or Google. All product names, logos, and brands are the property of their respective owners._
+ 
+ ## License
+ 
+-OpenMMI is free software, based on LIVI and licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text.
++OpenP2000 is free software, based on LIVI and licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text.
+ 
+ Under section 7(b) of the GPL, [NOTICE](NOTICE) adds one term: works based on LIVI, including ports to other languages, keep the attribution "Based on LIVI by Lasse Heitgres".
+ 
+ Copyright (C) 2025-2026 Lasse Heitgres (LIVI)
+ 
+-OpenMMI additions Copyright (C) 2026 Yoni Gozman
++OpenP2000 additions Copyright (C) 2026 Yoni Gozman
+ 
+ You are free to use, study, share, and modify LIVI. If you distribute it or a modified version, you must pass on the same freedoms and make the corresponding source available under the GPL. It comes with NO WARRANTY, to the extent permitted by law.
+diff --git a/assets/linux/dev.f-io.livi.metainfo.xml b/assets/linux/dev.f-io.livi.metainfo.xml
+index 991c0f3f..658ef4cc 100644
+--- a/assets/linux/dev.f-io.livi.metainfo.xml
++++ b/assets/linux/dev.f-io.livi.metainfo.xml
+@@ -1,11 +1,11 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <component type="desktop-application">
+   <id>dev.f-io.livi</id>
+-  <name>OpenMMI</name>
++  <name>OpenP2000</name>
+   <summary>BMW CIC infotainment with native phone projection</summary>
+   <description>
+     <p>
+-      OpenMMI is an independent BMW CIC-focused infotainment interface based on LIVI.
++      OpenP2000 is an independent BMW CIC-focused infotainment interface based on LIVI.
+       It provides native Apple CarPlay and Android Auto connectivity on Linux.
+       It supports hardware-accelerated video decoding, low-latency audio, multitouch
+       and D-Pad navigation.
+diff --git a/docs/BMW_CIC_PROJECT.md b/docs/BMW_CIC_PROJECT.md
+index 2088cda7..f7cac7ae 100644
+--- a/docs/BMW_CIC_PROJECT.md
++++ b/docs/BMW_CIC_PROJECT.md
+@@ -1,13 +1,13 @@
+-# OpenMMI — BMW E90 / CIC interface project
++# OpenP2000 — BMW E90 / CIC interface project
+ 
+ Build a modern BMW E9x interface on native LIVI, with wireless CarPlay on a
+ Raspberry Pi 5. **Retain the original CIC without its screen.** CIC remains the
+ OEM MOST network master and provides existing audio and vehicle services. This
+ project replaces the visible interface; it does not replace the MOST master.
+ 
+-The fork's product name is **OpenMMI**. The source interface now follows NBT Evo
++The fork's product name is **OpenP2000**. The source interface now follows NBT Evo
+ ID6's two-page tile layout and list styling, with an E90 M3 identity and existing
+-native feature destinations. See [the UI design and menu mapping](OPENMMI_DESIGN.md).
++native feature destinations. See [the UI design and menu mapping](OPENP2000_DESIGN.md).
+ This visual shell does not establish live BMW telemetry or OEM control support.
+ 
+ Repository: [gozmanyoni/LIVI](https://github.com/gozmanyoni/LIVI).
+diff --git a/docs/OPENMMI.md b/docs/OPENP2000.md
+similarity index 86%
+rename from docs/OPENMMI.md
+rename to docs/OPENP2000.md
+index ba4e1cdb..deb311c4 100644
+--- a/docs/OPENMMI.md
++++ b/docs/OPENP2000.md
+@@ -1,4 +1,4 @@
+-# OpenMMI P2000 port
++# OpenP2000 P2000 port
+ 
+ This branch starts a native Rust/Slint LIVI 10.2 port for the Mr12Volt
+ P2000/Box-P260. It retains the existing physical Linux 3.4 kernel and targets
+@@ -6,10 +6,10 @@ P2000/Box-P260. It retains the existing physical Linux 3.4 kernel and targets
+ 
+ ## Implemented source
+ 
+-- `native/crates/livi-ui/examples/openmmi_simulator.rs`: actual inherited Slint
++- `native/crates/livi-ui/examples/openp2000_simulator.rs`: actual inherited Slint
+   screens, software framebuffer platform, real D-pad key press/release events,
+   deterministic navigation checks and labelled simulator replay frames.
+-- `native/crates/openmmi-ark-video`: common CarPlay AVCC / Android Auto Annex-B
++- `native/crates/openp2000-ark-video`: common CarPlay AVCC / Android Auto Annex-B
+   ingress, bounded ownership, reference/display holds, legacy GNU ARM32 decoder
+   adapter and encoded replay CLI.
+ - Desktop windowing features remain the default for the inherited LIVI binary;
+@@ -20,11 +20,11 @@ reused; optional image loading and system-font discovery are enabled without
+ adding a target desktop stack. Retain `NOTICE` and all upstream attribution.
+ 
+ ```sh
+-cargo test --manifest-path native/Cargo.toml -p openmmi-ark-video
++cargo test --manifest-path native/Cargo.toml -p openp2000-ark-video
+ cargo test --manifest-path native/Cargo.toml -p livi-ui \
+-  --example openmmi_simulator --no-default-features
++  --example openp2000_simulator --no-default-features
+ cargo build --manifest-path native/Cargo.toml -p livi-ui \
+-  --example openmmi_simulator --no-default-features
++  --example openp2000_simulator --no-default-features
+ ```
+ 
+ This exploratory fork supplies `platform/p2000/` for isolated cross
+diff --git a/docs/OPENMMI_DESIGN.md b/docs/OPENP2000_DESIGN.md
+similarity index 85%
+rename from docs/OPENMMI_DESIGN.md
+rename to docs/OPENP2000_DESIGN.md
+index f65f1c05..1c16fc36 100644
+--- a/docs/OPENMMI_DESIGN.md
++++ b/docs/OPENP2000_DESIGN.md
+@@ -1,6 +1,6 @@
+-# OpenMMI — E90 M3 interface
++# OpenP2000 — E90 M3 interface
+ 
+-OpenMMI is an independent BMW E90-focused fork of native LIVI 10.2, starting
++OpenP2000 is an independent BMW E90-focused fork of native LIVI 10.2, starting
+ with the M3 and a 1600×600 Pi 5 touch display. Its visual reference is NBT Evo
+ iDrive 6: dark surfaces, three large horizontal tiles on each of two pages,
+ glossy burgundy/red focus headers, restrained white typography and split list menus.
+@@ -10,7 +10,7 @@ recessed artwork and a calendar/phone composition.
+ 
+ BMW describes ID6's six live tiles and two-page layout in its
+ [2017 4 Series introduction](https://www.press.bmwgroup.com/canada/article/attachment/T0267723EN/377702).
+-OpenMMI uses existing bundled fonts/small icons, original rendered illustrations
++OpenP2000 uses existing bundled fonts/small icons, original rendered illustrations
+ and the requested period-correct BMW roundel. [Asset sources and generation
+ prompts](../native/crates/livi-ui/ui/assets/README.md) document their provenance.
+ It is not a BMW product and does not include BMW software, maps or ConnectedDrive
+@@ -32,10 +32,10 @@ uses a rendered E90 M3 sedan illustration. Communication shows the local calenda
+ date; the navigation globe is the fallback for the live map preview. No sample speeds, fuel levels,
+ service status or vehicle alerts are presented as live data.
+ 
+-![Home, page one — synthetic preview data](media/openmmi-home.png)
+-![Home, page two — synthetic preview data](media/openmmi-home2.png)
+-![Native settings — synthetic preview data](media/openmmi-settings.png)
+-![Native media — synthetic preview data](media/openmmi-media.png)
++![Home, page one — synthetic preview data](media/openp2000-home.png)
++![Home, page two — synthetic preview data](media/openp2000-home2.png)
++![Native settings — synthetic preview data](media/openp2000-settings.png)
++![Native media — synthetic preview data](media/openp2000-media.png)
+ 
+ ## Input and projection
+ 
+@@ -62,8 +62,8 @@ actual hit regions and their corners rather than only inspecting drawn sizes.
+ 
+ The default idle root page opens Home. The root page of an active phone opens
+ projection; `/projection` explicitly opens it without a phone, and `/home`
+-explicitly opens OpenMMI. Streaming projection continues to fill the display,
+-with no OpenMMI header or sidebar overlay and unchanged normalized touch mapping.
++explicitly opens OpenP2000. Streaming projection continues to fill the display,
++with no OpenP2000 header or sidebar overlay and unchanged normalized touch mapping.
+ 
+ Home can display CarPlay's secondary instrument-cluster map stream inside the
+ Navigation tile. The native tile opens only after the compositor confirms a
+@@ -71,16 +71,16 @@ correctly sized video buffer for its current placement; paging, menus, disconnec
+ and resizing restore the fallback. During dragging and spring settling, the
+ native fallback covers the map until the tiles are stationary and video is ready.
+ Tapping it opens full-screen phone navigation.
+-See [map preview implementation and Pi acceptance checks](OPENMMI_MAP_PREVIEW.md).
++See [map preview implementation and Pi acceptance checks](OPENP2000_MAP_PREVIEW.md).
+ 
+ ## Branding and compatibility
+ 
+-Visible application titles, package display names, README and About use OpenMMI.
++Visible application titles, package display names, README and About use OpenP2000.
+ Internal `livi-*` crate names, `LIVI` executable/package filenames, config paths,
+ services, protocol names and paired wireless identities are retained so the
+ working Pi is not migrated implicitly. The GitHub repository is still
+ `gozmanyoni/LIVI`; this change does not rename the hosted repository.
+-The phone-facing UI label defaults to OpenMMI for new configurations; existing
++The phone-facing UI label defaults to OpenP2000 for new configurations; existing
+ saved names and custom labels are preserved.
+ 
+ Upstream copyright and NOTICE attribution remain. Custom theme colors are
+@@ -89,16 +89,16 @@ edges. Day mode remains available with legible selected text.
+ 
+ ## Verification and deployment
+ 
+-The `openmmi_preview` example renders the actual Slint components using the
++The `openp2000_preview` example renders the actual Slint components using the
+ existing software renderer, with synthetic media/settings data and no Pi, core,
+ network or authentication access. Generated screenshots are development fixtures,
+ not evidence of vehicle integration or hardware performance.
+ 
+ ```sh
+-cargo run --manifest-path native/Cargo.toml -p livi-ui --example openmmi_preview -- home /tmp/openmmi-home.png 1600 600
+-cargo run --manifest-path native/Cargo.toml -p livi-ui --example openmmi_preview -- home2 /tmp/openmmi-home2.png 1600 600
+-cargo run --manifest-path native/Cargo.toml -p livi-ui --example openmmi_preview -- settings /tmp/openmmi-settings.png 1600 600
+-cargo run --manifest-path native/Cargo.toml -p livi-ui --example openmmi_preview -- check
++cargo run --manifest-path native/Cargo.toml -p livi-ui --example openp2000_preview -- home /tmp/openp2000-home.png 1600 600
++cargo run --manifest-path native/Cargo.toml -p livi-ui --example openp2000_preview -- home2 /tmp/openp2000-home2.png 1600 600
++cargo run --manifest-path native/Cargo.toml -p livi-ui --example openp2000_preview -- settings /tmp/openp2000-settings.png 1600 600
++cargo run --manifest-path native/Cargo.toml -p livi-ui --example openp2000_preview -- check
+ ```
+ 
+ `check` dispatches actual pointer events into the Slint components and verifies
+@@ -122,7 +122,7 @@ docker run --rm --network none --platform linux/arm64 \
+   -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e CARGO_TARGET_DIR=/target \
+   -w /src opennbt-ui-verify:local \
+   cargo run --manifest-path native/Cargo.toml -p livi-ui \
+-  --example openmmi_preview --offline --locked -- check
++  --example openp2000_preview --offline --locked -- check
+ ```
+ 
+ This local image and cache are not distributed by Git. Normal native build
+diff --git a/docs/OPENMMI_MAP_PREVIEW.md b/docs/OPENP2000_MAP_PREVIEW.md
+similarity index 99%
+rename from docs/OPENMMI_MAP_PREVIEW.md
+rename to docs/OPENP2000_MAP_PREVIEW.md
+index b07fdf00..c3ede36a 100644
+--- a/docs/OPENMMI_MAP_PREVIEW.md
++++ b/docs/OPENP2000_MAP_PREVIEW.md
+@@ -1,4 +1,4 @@
+-# OpenMMI Navigation tile video
++# OpenP2000 Navigation tile video
+ 
+ The Home Navigation tile can show the existing CarPlay secondary
+ instrument-cluster map video behind the native Slint interface. This uses the
+@@ -77,7 +77,7 @@ display. Full rollback restores the retained matching binaries/image and config.
+ 
+ 1. Boot the separate candidate and verify Home layout, normal projection, touch
+    and OEM audio before testing the map.
+-2. Connect the iPhone, start Apple Maps navigation, then return to OpenMMI Home.
++2. Connect the iPhone, start Apple Maps navigation, then return to OpenP2000 Home.
+    Confirm the Navigation body shows real changing map video and stays clipped
+    within the native tile. An active connection alone may not produce map video.
+ 3. Page away/back and open/close the native menu. Verify the fallback appears
+diff --git a/docs/P2000_SIMULATOR.md b/docs/P2000_SIMULATOR.md
+index c785daa7..87b61c4a 100644
+--- a/docs/P2000_SIMULATOR.md
++++ b/docs/P2000_SIMULATOR.md
+@@ -1,8 +1,8 @@
+ > Exploratory branch only. This prototype is separate from the P2000 main branch and firmware builds.
+ 
+-# OpenMMI first simulator build
++# OpenP2000 first simulator build
+ 
+-OpenMMI now has an actual ARM32 Rust/Slint UI running in the disposable P2000
++OpenP2000 now has an actual ARM32 Rust/Slint UI running in the disposable P2000
+ firmware simulator at **1280×480**, the requested wide BMW CIC target. Its
+ shared H.264 ingress accepts CarPlay AVCC and Android Auto Annex-B. The
+ original-kernel decoder adapter is implemented and compiled against the retained
+@@ -11,18 +11,18 @@ ARM libraries; actual ARK decoding and connected-phone operation remain untested
+ ## Source and outputs
+ 
+ The isolated local fork is `.local/mrlivi`, branch `codex/mrlivi-p2000`, based on
+-the native Rust/Slint OpenMMI/LIVI source at
++the native Rust/Slint OpenP2000/LIVI source at
+ `1041ca40a7297ec76c5510e022dd09302db5b4a1` from
+ `/Users/yonigozman/Development/PiMost/LIVI`. The original working fork and Pi
+ installation were not changed. Notices and upstream attribution remain intact.
+ 
+ | Output | Role |
+ | --- | --- |
+-| `.local/mrlivi-build/artifacts/openmmi-ui-armv7` | Optimized static ARM32 Slint UI, using embedded artwork/fonts and Linux framebuffer input/rendering glue. |
+-| `.local/mrlivi-build/artifacts/openmmi-h264-armv7` | GNU ARM32 video ingress and legacy decoder adapter, linked against the original glibc interface. |
++| `.local/mrlivi-build/artifacts/openp2000-ui-armv7` | Optimized static ARM32 Slint UI, using embedded artwork/fonts and Linux framebuffer input/rendering glue. |
++| `.local/mrlivi-build/artifacts/openp2000-h264-armv7` | GNU ARM32 video ingress and legacy decoder adapter, linked against the original glibc interface. |
+ | `platform/p2000/` | Reproducible build, old-runtime compatibility, H.264 replay and disposable VM/viewer tooling. |
+ | `validation/mrlivi/` | Ignored screenshots, encoded fixtures and detailed simulator/test artifacts. |
+-| [Compact evidence](evidence/openmmi.json) | Source/binary identities, passing checks and qualification limits. |
++| [Compact evidence](evidence/openp2000.json) | Source/binary identities, passing checks and qualification limits. |
+ 
+ The default firmware, vendor kernel, SSH provisioning and physical unit have
+ not been modified. The simulator uses its existing generic ARM64 kernel with
+@@ -63,13 +63,13 @@ the extra tools are an ARM32 compiler, QEMU and FFmpeg. No new upstream Rust
+ package was added: existing Slint/font/image package features were selected.
+ 
+ ```sh
+-export OPENMMI_P2000_REPO="/Users/yonigozman/Development/P2000 Research"
++export OPENP2000_P2000_REPO="/Users/yonigozman/Development/P2000 Research"
+ rtk proxy sh platform/p2000/build.sh ui
+ rtk proxy sh platform/p2000/build.sh video
+ rtk proxy sh platform/p2000/build.sh tests
+ rtk proxy python3 platform/p2000/simulator.py \
+-  --binary "$OPENMMI_P2000_REPO/.local/mrlivi-build/artifacts/openmmi-ui-armv7" \
+-  --output "$OPENMMI_P2000_REPO/validation/mrlivi/new-viewer" --port 8770
++  --binary "$OPENP2000_P2000_REPO/.local/mrlivi-build/artifacts/openp2000-ui-armv7" \
++  --output "$OPENP2000_P2000_REPO/validation/mrlivi/new-viewer" --port 8770
+ ```
+ 
+ The viewer requires the generated replay fixture directory beside its executable.
+diff --git a/docs/SESSION_HANDOFF.md b/docs/SESSION_HANDOFF.md
+index ccd63c17..b5d1da53 100644
+--- a/docs/SESSION_HANDOFF.md
++++ b/docs/SESSION_HANDOFF.md
+@@ -1,6 +1,8 @@
+ # Session handoff — updated 2026-10-31
+ 
+-## User-accepted OpenMMI revision — 2026-10-31
++_Naming note: the project was called OpenNBT, then OpenMMI, and is now OpenP2000. Section headings and links to renamed files use the current name; the record itself is kept as written._
++
++## User-accepted OpenP2000 revision — 2026-10-31
+ 
+ After the combined `20261031-video-isolation` runtime update, the user confirmed
+ that all of the changes work well and requested merging the OpenNBT branch into
+@@ -78,7 +80,7 @@ tile sets. Source now uses the pinned toolkit's native `SwipeGestureHandler` and
+ spring animation; no dependency or compositor/core change was needed.
+ 
+ Changed files are UI `home.slint`, `app.slint` and
+-`examples/openmmi_preview.rs`, plus design documentation/previews. A stable strip
++`examples/openp2000_preview.rs`, plus design documentation/previews. A stable strip
+ replaces page-dependent tile identities. It follows the finger, supports distance
+ and recent flick-velocity paging, resists the two end stops and springs into place.
+ Arrows/controller selection use the same motion. All four gesture directions are
+@@ -105,7 +107,7 @@ drawer/page changes, disabled-tile swipes, resizing, map opacity and existing
+ media/settings/full-screen projection checks. Strict Clippy and formatting/diff
+ checks passed. A deterministic native clock drives the tests and `swipe-demo`
+ frame export. Settled/motion screenshots at 1600×600 and compact/day renders
+-received visual verdict98/pass. `docs/media/openmmi-home-swipe.gif` is a synthetic
++received visual verdict98/pass. `docs/media/openp2000-home-swipe.gif` is a synthetic
+ native animation preview, not a Pi/phone capture.
+ 
+ Optimized UI SHA-256:
+@@ -227,7 +229,7 @@ under `.cache/opennbt-connectivity-20261031/` and the private report folders.
+ The first capture hit its SSH timeout; the second used line buffering and a hard
+ termination deadline and completed, including an empty monitor cleanup check.
+ 
+-## OpenMMI SD candidate flashed and verified — 2026-10-31
++## OpenP2000 SD candidate flashed and verified — 2026-10-31
+ 
+ At the user's request, built optimized ARM64 `LIVI`, `livi-core` and
+ `livi-compositor` from the current local `codex/opennbt-id6` source with the pinned
+@@ -263,11 +265,11 @@ Subsequent physical boot and Bluetooth/CarPlay connectivity were user-confirmed
+ after the phone-side reset described above. Live iPhone map delivery inside the
+ native tile was subsequently confirmed, with letterboxing on this first image.
+ 
+-## OpenMMI Navigation tile video source — 2026-10-31
++## OpenP2000 Navigation tile video source — 2026-10-31
+ 
+ The local `codex/opennbt-id6` source now wires the existing CarPlay secondary
+ instrument-cluster map stream into the Home Navigation tile. See
+-[OPENMMI_MAP_PREVIEW.md](OPENMMI_MAP_PREVIEW.md) for behavior, implementation,
++[OPENP2000_MAP_PREVIEW.md](OPENP2000_MAP_PREVIEW.md) for behavior, implementation,
+ candidate build requirements, rollback and physical acceptance checks.
+ 
+ - `carPlayNavTile` defaults on, including older configs. Secondary display
+@@ -290,7 +292,7 @@ core-client (0). Tests include stale ownership/commands/readiness, pending-windo
+ resize, map demand and navigation ordering. This source uses the existing
+ CarPlay stream implementation; it does not establish CarPlay Ultra support.
+ Strict Clippy (`--all-targets -- -D warnings`), pinned formatting and diff checks
+-passed. The native `openmmi_preview check` passed alpha-cutout/opaque-fallback,
++passed. The native `openp2000_preview check` passed alpha-cutout/opaque-fallback,
+ page/menu/disabled-demand, immediate resize and pointer/full-screen touch checks.
+ The checked RGBA preview is a transparent video cutout, not an iPhone map capture.
+ 
+@@ -326,7 +328,7 @@ checks for all six tiles, side paging, disabled media, roundel Home/menu actions
+ and full-screen CarPlay touches. Pinned Rust formatting and strict UI/model
+ Clippy passed. Native screenshots were inspected at 1600×600 and 800×300, and
+ home/settings day-mode renders were inspected. Final screenshots replace the
+-four `docs/media/openmmi-*.png` previews. The more limited first-pass visual
++four `docs/media/openp2000-*.png` previews. The more limited first-pass visual
+ rating was superseded after the user's feedback; the latest manual comparison
+ is recorded in `.omx/state/opennbt/ralph-progress.json`.
+ 
+@@ -337,7 +339,7 @@ revision has not been committed, pushed or installed on the Pi; retained image
+ and physical baselines below are unchanged. Font/artwork differences and phone-
+ provided navigation remain intentional adaptations rather than OEM assets.
+ 
+-## Initial OpenMMI interface source — 2026-10-31
++## Initial OpenP2000 interface source — 2026-10-31
+ 
+ The fork's product name is now **OpenNBT**, targeting the BMW E90 M3 first.
+ The GitHub repository remains `gozmanyoni/LIVI` at the user's request. The new
+@@ -363,7 +365,7 @@ Pi/image baseline below remain identifiable separately.
+   and wireless identities are not migrated automatically.
+ - The preview example uses the actual Slint software renderer and synthetic
+   media/settings state. It accesses no Pi, authentication identity or live core.
+-  Four selected screenshots under `docs/media/openmmi-*.png` are synthetic
++  Four selected screenshots under `docs/media/openp2000-*.png` are synthetic
+   development previews, not private captures.
+ 
+ Verification using the pinned `beta-2026-10-18` Rust toolchain in a local Linux
+@@ -379,7 +381,7 @@ passed. Screenshots were visually checked; verdict history is local under
+ The build reuses `/private/tmp/livi-core-pi5-build/{cargo,rustup,target}`. Local
+ development image `opennbt-ui-verify:local` adds the fontconfig development library
+ needed for the existing Slint dependency; no Cargo dependencies were added.
+-See [OPENMMI_DESIGN.md](OPENMMI_DESIGN.md) for reproduction commands and boundaries.
++See [OPENP2000_DESIGN.md](OPENP2000_DESIGN.md) for reproduction commands and boundaries.
+ 
+ **Not deployed:** the working Pi, its retained binaries and private flash image
+ were not changed. These tests are container checks, not physical display/touch,
+diff --git a/docs/VIDEO.md b/docs/VIDEO.md
+index 81067ed0..b3145c1e 100644
+--- a/docs/VIDEO.md
++++ b/docs/VIDEO.md
+@@ -1,6 +1,6 @@
+-> Exploratory OpenMMI branch only. No production P2000 integration is implied.
++> Exploratory OpenP2000 branch only. No production P2000 integration is implied.
+ 
+-# OpenMMI feasibility and P2000 video pipeline
++# OpenP2000 feasibility and P2000 video pipeline
+ 
+ A P2000-specific fork of the native Rust/Slint LIVI is a credible project.
+ The actual UI and CarPlay/Android Auto session implementations are available
+@@ -12,7 +12,7 @@ has been demonstrated.
+ ## Correct source checkout
+ 
+ The intended source is `/Users/yonigozman/Development/PiMost/LIVI`, commit
+-`1041ca40a7297ec76c5510e022dd09302db5b4a1`: OpenMMI, based on native LIVI 10.2.
++`1041ca40a7297ec76c5510e022dd09302db5b4a1`: OpenP2000, based on native LIVI 10.2.
+ Its workspace is under `native/` and its UI uses Rust/Slint. The separate
+ `/Users/yonigozman/Development/LIVI` directory is an older Electron codebase.
+ Earlier Electron, React, Node and C++ receiver conclusions from that checkout
+@@ -34,7 +34,7 @@ Source identities and limits are recorded in
+ | Display/audio/vehicle | ARK source plus examined P2000 libraries and firmware contracts | Preserve MCU, audio routing, reversing and input ownership while replacing visible UI and projection stages. |
+ 
+ The UI manifest enables both femtovg and the Slint software renderer. The
+-existing `livi-ui/examples/openmmi_preview.rs` renders the actual UI through
++existing `livi-ui/examples/openp2000_preview.rs` renders the actual UI through
+ `MinimalSoftwareWindow`, so reusing the native screens without a browser is
+ already supported by source and development checks. That preview does not
+ provide a production ARK framebuffer/input backend. Production currently uses
+@@ -45,7 +45,7 @@ A compact first target should use one main H.264 projection stream, the existing
+ kernel and native audio/vehicle services. Optional cluster streams, video effects
+ and desktop/platform services need separate resource and compatibility checks.
+ The ~172 MiB usable-memory baseline makes allocation, rendering and process
+-budgets significant, but no OpenMMI memory or CPU use has been measured.
++budgets significant, but no OpenP2000 memory or CPU use has been measured.
+ 
+ ## Current copies and ownership
+ 
+diff --git a/docs/evidence/openmmi.json b/docs/evidence/openp2000.json
+similarity index 98%
+rename from docs/evidence/openmmi.json
+rename to docs/evidence/openp2000.json
+index 033c300d..7f84c012 100644
+--- a/docs/evidence/openmmi.json
++++ b/docs/evidence/openp2000.json
+@@ -1,7 +1,7 @@
+ {
+   "format": 1,
+   "date": "2026-11-05",
+-  "naming_note": "Recorded under the earlier working name MrLIVI, now OpenMMI. Paths, artifact names, markers and hashes below are as observed then.",
++  "naming_note": "Recorded under the earlier working name MrLIVI (later OpenMMI, now OpenP2000). Paths, artifact names, markers and hashes below are as observed then.",
+   "status": "first_arm32_simulator_prototype_passed_hardware_and_live_phone_integration_pending",
+   "source": {
+     "local_repository": ".local/mrlivi",
+diff --git a/docs/evidence/video-pipeline.json b/docs/evidence/video-pipeline.json
+index c0686a85..8e8801f0 100644
+--- a/docs/evidence/video-pipeline.json
++++ b/docs/evidence/video-pipeline.json
+@@ -1,7 +1,7 @@
+ {
+   "format": 2,
+   "assessment_date": "2026-11-05",
+-  "conclusion": "Native Rust/Slint OpenMMI is credible as a P2000 platform port reusing actual UI and CP/AA source; ARK framebuffer/input and Hantro media backends plus ARM32/runtime validation required.",
++  "conclusion": "Native Rust/Slint OpenP2000 is credible as a P2000 platform port reusing actual UI and CP/AA source; ARK framebuffer/input and Hantro media backends plus ARM32/runtime validation required.",
+   "source_correction": {
+     "intended_checkout": "/Users/yonigozman/Development/PiMost/LIVI",
+     "excluded_checkout": "/Users/yonigozman/Development/LIVI",
+@@ -12,7 +12,7 @@
+     "livi": {
+       "root": "/Users/yonigozman/Development/PiMost/LIVI",
+       "commit": "1041ca40a7297ec76c5510e022dd09302db5b4a1",
+-      "architecture": "Native Rust/Slint10.2 OpenMMI fork",
++      "architecture": "Native Rust/Slint10.2 OpenP2000 fork",
+       "audited_files_clean": true,
+       "files": [
+         {
+@@ -26,7 +26,7 @@
+           "bytes": 1018
+         },
+         {
+-          "path": "native/crates/livi-ui/examples/openmmi_preview.rs",
++          "path": "native/crates/livi-ui/examples/openp2000_preview.rs",
+           "sha256": "24731f6d05c267786117559a86319b7c9b14ae2b829d36bd395157a4524e2ce6",
+           "bytes": 36295
+         },
+diff --git a/docs/media/openmmi-home-swipe.gif b/docs/media/openp2000-home-swipe.gif
+similarity index 100%
+rename from docs/media/openmmi-home-swipe.gif
+rename to docs/media/openp2000-home-swipe.gif
+diff --git a/docs/media/openmmi-home.png b/docs/media/openp2000-home.png
+similarity index 100%
+rename from docs/media/openmmi-home.png
+rename to docs/media/openp2000-home.png
+diff --git a/docs/media/openmmi-home2.png b/docs/media/openp2000-home2.png
+similarity index 100%
+rename from docs/media/openmmi-home2.png
+rename to docs/media/openp2000-home2.png
+diff --git a/docs/media/openmmi-media.png b/docs/media/openp2000-media.png
+similarity index 100%
+rename from docs/media/openmmi-media.png
+rename to docs/media/openp2000-media.png
+diff --git a/docs/media/openmmi-settings.png b/docs/media/openp2000-settings.png
+similarity index 100%
+rename from docs/media/openmmi-settings.png
+rename to docs/media/openp2000-settings.png
+diff --git a/native/Cargo.lock b/native/Cargo.lock
+index ce0e081a..6b51e31a 100644
+--- a/native/Cargo.lock
++++ b/native/Cargo.lock
+@@ -4181,7 +4181,7 @@ dependencies = [
+  "gstreamer-video",
+  "livi-host-proto",
+  "livi-video",
+- "openmmi-arkfb",
++ "openp2000-arkfb",
+ ]
+ 
+ [[package]]
+@@ -5081,7 +5081,7 @@ dependencies = [
+ ]
+ 
+ [[package]]
+-name = "openmmi-ark-video"
++name = "openp2000-ark-video"
+ version = "0.1.0"
+ dependencies = [
+  "libc 1.0.0-alpha.5",
+@@ -5089,14 +5089,14 @@ dependencies = [
+ ]
+ 
+ [[package]]
+-name = "openmmi-arkfb"
++name = "openp2000-arkfb"
+ version = "0.1.0"
+ dependencies = [
+  "libc 1.0.0-alpha.5",
+ ]
+ 
+ [[package]]
+-name = "openmmi-keys"
++name = "openp2000-keys"
+ version = "0.1.0"
+ dependencies = [
+  "libc 1.0.0-alpha.5",
+diff --git a/native/Cargo.toml b/native/Cargo.toml
+index 7743e954..437777b1 100644
+--- a/native/Cargo.toml
++++ b/native/Cargo.toml
+@@ -9,7 +9,7 @@ femtovg = { path = "vendor/femtovg" }
+ [workspace.package]
+ version = "10.2.0"
+ edition = "2024"
+-description = "OpenMMI - BMW CIC infotainment"
++description = "OpenP2000 - BMW CIC infotainment"
+ homepage = "https://github.com/gozmanyoni/LIVI"
+ authors = ["Lasse Heitgres"]
+ license = "GPL-3.0-or-later"
+diff --git a/native/crates/livi-core-proto/src/config.rs b/native/crates/livi-core-proto/src/config.rs
+index 461bc46e..ae9726bb 100644
+--- a/native/crates/livi-core-proto/src/config.rs
++++ b/native/crates/livi-core-proto/src/config.rs
+@@ -506,7 +506,7 @@ pub fn defaults() -> Config {
+         display_brightness: 1.0,
+         display_brightness_auto: true,
+         car_name: "LIVI".into(),
+-        oem_name: "OpenMMI".into(),
++        oem_name: "OpenP2000".into(),
+         hand: HandDriveType::Lhd,
+         car_type: Some(CarType::Gasoline),
+         ev_connector_types: Some(Vec::new()),
+@@ -603,7 +603,7 @@ pub fn p2000_defaults() -> Config {
+ }
+ 
+ /// Codes the knob profile gives the CarPlay wheel (knobLeft, knobRight): the same codes
+-/// `openmmi-keys --bind-rotation` sets. No default binding uses them.
++/// `openp2000-keys --bind-rotation` sets. No default binding uses them.
+ pub const KNOB_WHEEL_CODES: [&str; 2] = ["BracketLeft", "BracketRight"];
+ 
+ impl Config {
+diff --git a/native/crates/livi-core/src/update.rs b/native/crates/livi-core/src/update.rs
+index eb50970e..dbaa1cae 100644
+--- a/native/crates/livi-core/src/update.rs
++++ b/native/crates/livi-core/src/update.rs
+@@ -15,7 +15,7 @@ use tokio::time::Instant;
+ use crate::server::Core;
+ 
+ const NIGHTLY_TAG: &str = "nightly";
+-const USER_AGENT: &str = "OpenMMI-updater";
++const USER_AGENT: &str = "OpenP2000-updater";
+ const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+ const PACKAGE: &str = if cfg!(target_os = "macos") {
+     ".dmg"
+diff --git a/native/crates/livi-ui-model/src/settings/call_audio.rs b/native/crates/livi-ui-model/src/settings/call_audio.rs
+index 266dce85..e199f5d7 100644
+--- a/native/crates/livi-ui-model/src/settings/call_audio.rs
++++ b/native/crates/livi-ui-model/src/settings/call_audio.rs
+@@ -1,22 +1,22 @@
+ // SPDX-FileCopyrightText: 2026 Yoni Gozman
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ //
+-// OpenMMI (fork only): the "Call quality" page of the P2000 head unit, how
++// OpenP2000 (fork only): the "Call quality" page of the P2000 head unit, how
+ // hands-free calls are processed (echo cancellation, noise suppression, voice
+ // level, microphone boost). Not LIVI core configuration. The values live in a
+-// small file that the call helper (`openmmi-call-aec`) reads whenever a call
++// small file that the call helper (`openp2000-call-aec`) reads whenever a call
+ // starts, so a change is used by the next call and CarPlay is not restarted:
+ //
+-//   /var/lib/openmmi/call-audio.conf   written here (kept in the NAND state)
+-//   /etc/openmmi/call-audio.conf       the root image's default
++//   /var/lib/openp2000/call-audio.conf   written here (kept in the NAND state)
++//   /etc/openp2000/call-audio.conf       the root image's default
+ //
+ // `KEY=value` lines. The two files are read like the helper reads them: the
+ // defaults below, then the image's file, then the user's, key by key; a line
+ // that is not one of the listed values is ignored. "Reset to defaults" writes
+ // the file with no keys at all, so the image's defaults apply again.
+ //
+-// Paths can be moved for tests: OPENMMI_CALL_AUDIO_FILE and
+-// OPENMMI_CALL_AUDIO_DEFAULT (the same names the helper uses).
++// Paths can be moved for tests: OPENP2000_CALL_AUDIO_FILE and
++// OPENP2000_CALL_AUDIO_DEFAULT (the same names the helper uses).
+ 
+ use std::io::Write;
+ use std::path::{Path, PathBuf};
+@@ -27,8 +27,8 @@ use serde_json::{Value, json};
+ use crate::settings::node::{Kind, Label, Node, number_choice};
+ use crate::settings::view::Change;
+ 
+-pub const VAR_FILE: &str = "/var/lib/openmmi/call-audio.conf";
+-pub const ETC_FILE: &str = "/etc/openmmi/call-audio.conf";
++pub const VAR_FILE: &str = "/var/lib/openp2000/call-audio.conf";
++pub const ETC_FILE: &str = "/etc/openp2000/call-audio.conf";
+ /// The config object the page's rows read and write (never sent to core).
+ pub const CONFIG_KEY: &str = "callAudio";
+ pub const ROUTE: &str = "callAudio";
+@@ -171,11 +171,11 @@ fn env_path(var: &str, default: &str) -> PathBuf {
+ }
+ 
+ pub fn var_file() -> PathBuf {
+-    env_path("OPENMMI_CALL_AUDIO_FILE", VAR_FILE)
++    env_path("OPENP2000_CALL_AUDIO_FILE", VAR_FILE)
+ }
+ 
+ fn etc_file() -> PathBuf {
+-    env_path("OPENMMI_CALL_AUDIO_DEFAULT", ETC_FILE)
++    env_path("OPENP2000_CALL_AUDIO_DEFAULT", ETC_FILE)
+ }
+ 
+ /// Applies the lines of `text` to `values`, as the helper reads them: a key
+@@ -205,8 +205,8 @@ pub fn load() -> Values {
+     out
+ }
+ 
+-const HEADER: &str = "# Call quality, written by the OpenMMI settings page.\n\
+-                      # Read by openmmi-call-aec when a call starts; a key that is missing keeps the image's default.\n";
++const HEADER: &str = "# Call quality, written by the OpenP2000 settings page.\n\
++                      # Read by openp2000-call-aec when a call starts; a key that is missing keeps the image's default.\n";
+ 
+ pub fn render(values: &Values) -> String {
+     let mut text = String::from(HEADER);
+@@ -392,7 +392,7 @@ mod tests {
+ 
+     #[test]
+     fn the_defaults_are_the_shipped_behaviour() {
+-        // aecm, +12 dB, engine defaults otherwise: what openmmi-carplay used to pin
++        // aecm, +12 dB, engine defaults otherwise: what openp2000-carplay used to pin
+         let d = defaults();
+         let shown: Vec<_> = ITEMS.iter().zip(d).map(|(i, v)| i.choices[v].1).collect();
+         assert_eq!(
+@@ -422,7 +422,7 @@ mod tests {
+ 
+     #[test]
+     fn the_values_are_the_ones_the_helper_accepts() {
+-        // the helper's lists (audio/aec3-spa/call-aec/openmmi-call-aec, take())
++        // the helper's lists (audio/aec3-spa/call-aec/openp2000-call-aec, take())
+         let allowed: [(&str, &[&str]); 5] = [
+             ("ECHO_CANCELLER", &["aecm", "aec3", "aec3-full", "off"]),
+             ("ECHO_STRENGTH", &["gentle", "default", "strong"]),
+@@ -525,8 +525,8 @@ mod tests {
+         )
+         .unwrap();
+         unsafe {
+-            std::env::set_var("OPENMMI_CALL_AUDIO_FILE", &var);
+-            std::env::set_var("OPENMMI_CALL_AUDIO_DEFAULT", dir.join("etc.conf"));
++            std::env::set_var("OPENP2000_CALL_AUDIO_FILE", &var);
++            std::env::set_var("OPENP2000_CALL_AUDIO_DEFAULT", dir.join("etc.conf"));
+         }
+         let mut want = defaults();
+         want[0] = 1;
+@@ -597,7 +597,7 @@ mod tests {
+         assert_eq!(load(), want);
+ 
+         // an unwritable place is reported, not hidden
+-        unsafe { std::env::set_var("OPENMMI_CALL_AUDIO_FILE", dir.join("etc.conf/sub/x.conf")) };
++        unsafe { std::env::set_var("OPENP2000_CALL_AUDIO_FILE", dir.join("etc.conf/sub/x.conf")) };
+         take(vec![Change::Config(json!({"callAudio": {"highPass": 1}}))]);
+         assert!(matches!(status(), Status::Failed(_)));
+         assert!(title_note().is_some_and(|n| n.starts_with("not saved")));
+diff --git a/native/crates/livi-ui-model/src/settings/car_setting.rs b/native/crates/livi-ui-model/src/settings/car_setting.rs
+index 94576e1b..9d675438 100644
+--- a/native/crates/livi-ui-model/src/settings/car_setting.rs
++++ b/native/crates/livi-ui-model/src/settings/car_setting.rs
+@@ -6,8 +6,8 @@
+ // P2000 research tree). They are not LIVI core configuration. The values
+ // live in a small file that `p2000-mcu-ready` reads at boot:
+ //
+-//   /var/lib/openmmi/car-settings.conf   written here (kept in the NAND state)
+-//   /etc/openmmi/car-settings.conf       the root image's default
++//   /var/lib/openp2000/car-settings.conf   written here (kept in the NAND state)
++//   /etc/openp2000/car-settings.conf       the root image's default
+ //
+ // one `0xID=choice-index` line per setting. A change writes the whole file
+ // (temporary file, then rename) and then applies it at once with
+@@ -16,8 +16,8 @@
+ //
+ // The page exists only where the tool does (`available()`); on the desktop
+ // and in the simulator it is not part of the schema. Paths can be moved for
+-// tests: OPENMMI_CAR_SETTINGS_FILE, OPENMMI_CAR_SETTINGS_DEFAULT and
+-// OPENMMI_MCU_READY.
++// tests: OPENP2000_CAR_SETTINGS_FILE, OPENP2000_CAR_SETTINGS_DEFAULT and
++// OPENP2000_MCU_READY.
+ 
+ use std::io::Write;
+ use std::path::{Path, PathBuf};
+@@ -30,8 +30,8 @@ use serde_json::{Value, json};
+ use crate::settings::node::{Kind, Label, Node, number_choice};
+ use crate::settings::view::Change;
+ 
+-pub const VAR_FILE: &str = "/var/lib/openmmi/car-settings.conf";
+-pub const ETC_FILE: &str = "/etc/openmmi/car-settings.conf";
++pub const VAR_FILE: &str = "/var/lib/openp2000/car-settings.conf";
++pub const ETC_FILE: &str = "/etc/openp2000/car-settings.conf";
+ pub const TOOL: &str = "/run/p2000-modules/bin/p2000-mcu-ready";
+ /// The config object the page's rows read and write (never sent to core).
+ pub const CONFIG_KEY: &str = "mcuCar";
+@@ -118,15 +118,15 @@ fn env_path(var: &str, default: &str) -> PathBuf {
+ }
+ 
+ pub fn var_file() -> PathBuf {
+-    env_path("OPENMMI_CAR_SETTINGS_FILE", VAR_FILE)
++    env_path("OPENP2000_CAR_SETTINGS_FILE", VAR_FILE)
+ }
+ 
+ fn etc_file() -> PathBuf {
+-    env_path("OPENMMI_CAR_SETTINGS_DEFAULT", ETC_FILE)
++    env_path("OPENP2000_CAR_SETTINGS_DEFAULT", ETC_FILE)
+ }
+ 
+ fn tool() -> PathBuf {
+-    env_path("OPENMMI_MCU_READY", TOOL)
++    env_path("OPENP2000_MCU_READY", TOOL)
+ }
+ 
+ /// Whether this system has the tool that talks to the MCU.
+@@ -186,7 +186,7 @@ pub fn load() -> Values {
+ 
+ pub fn render(values: &Values) -> String {
+     let mut text = String::from(
+-        "# Car settings written by the OpenMMI Car Setting page (docs/VEHICLE.md).\n\
++        "# Car settings written by the OpenP2000 Car Setting page (docs/VEHICLE.md).\n\
+          # Read by p2000-mcu-ready at boot; format 0xID=choice index.\n",
+     );
+     for (item, v) in ITEMS.iter().zip(values) {
+@@ -534,9 +534,9 @@ mod tests {
+         )
+         .unwrap();
+         unsafe {
+-            std::env::set_var("OPENMMI_MCU_READY", &tool);
+-            std::env::set_var("OPENMMI_CAR_SETTINGS_FILE", &var);
+-            std::env::set_var("OPENMMI_CAR_SETTINGS_DEFAULT", dir.join("etc.conf"));
++            std::env::set_var("OPENP2000_MCU_READY", &tool);
++            std::env::set_var("OPENP2000_CAR_SETTINGS_FILE", &var);
++            std::env::set_var("OPENP2000_CAR_SETTINGS_DEFAULT", dir.join("etc.conf"));
+         }
+         assert!(!available(), "not executable yet");
+         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+diff --git a/native/crates/livi-ui-model/src/settings/custom/system.rs b/native/crates/livi-ui-model/src/settings/custom/system.rs
+index a3249166..2e618851 100644
+--- a/native/crates/livi-ui-model/src/settings/custom/system.rs
++++ b/native/crates/livi-ui-model/src/settings/custom/system.rs
+@@ -34,9 +34,9 @@ pub fn about(t: &Strings, f: &Facts) -> Vec<Row> {
+         (Some(x), None) | (None, Some(x)) => x.clone(),
+         (None, None) => DASH.to_string(),
+     };
+-    // OpenMMI has its own version; LIVI's stays visible on its own row.
+-    let own = !f.openmmi_version.trim().is_empty();
+-    let shown = if own { &f.openmmi_version } else { &f.version };
++    // OpenP2000 has its own version; LIVI's stays visible on its own row.
++    let own = !f.openp2000_version.trim().is_empty();
++    let shown = if own { &f.openp2000_version } else { &f.version };
+     let build = match (f.sha.trim(), f.run.trim()) {
+         ("", _) => or_dash(shown),
+         (sha, "") => format!("{} ({sha})", or_dash(shown)),
+@@ -44,7 +44,7 @@ pub fn about(t: &Strings, f: &Facts) -> Vec<Row> {
+     };
+     let short = |id: &Option<String>| id.as_deref().map(|i| sysinfo::short(i, 8).to_string());
+     let mut rows = vec![
+-        mono(t.t("settings.openmmi", "OpenMMI"), build),
++        mono(t.t("settings.openp2000", "OpenP2000"), build),
+         mono(
+             t.t("settings.builtOn", "Commit date"),
+             or_dash(&f.build_date),
+@@ -104,7 +104,7 @@ pub fn about(t: &Strings, f: &Facts) -> Vec<Row> {
+         rows.push(info(
+             t.t("settings.copyright", "Copyright"),
+             None,
+-            or_dash(&f.openmmi_copyright),
++            or_dash(&f.openp2000_copyright),
+         ));
+         rows.push(info(
+             t.t("settings.liviCopyright", "LIVI copyright"),
+@@ -456,8 +456,8 @@ mod tests {
+     fn about_shows_our_versions_beside_the_credits() {
+         let f = Facts {
+             build_date: "2026-12-07".into(),
+-            openmmi_version: "0.1.0".into(),
+-            openmmi_copyright: "© 2026 Yoni Gozman (OpenMMI)".into(),
++            openp2000_version: "0.1.0".into(),
++            openp2000_copyright: "© 2026 Yoni Gozman (OpenP2000)".into(),
+             copyright: "© 2025–2026 Lasse Heitgres".into(),
+             info: Some(sysinfo::SystemInfo {
+                 kernel_release: Some("6.12.118-p2000".into()),
+@@ -469,7 +469,7 @@ mod tests {
+                 bt_firmware: Some("0xdfc6d922".into()),
+                 wifi_driver: Some("rtw_8821cu".into()),
+                 wifi_firmware: Some("24.11.0".into()),
+-                ssid: Some("OpenMMI-CIC".into()),
++                ssid: Some("OpenP2000-CIC".into()),
+                 uptime_secs: Some(7500),
+                 ..Default::default()
+             }),
+@@ -477,9 +477,9 @@ mod tests {
+         };
+         let rows = about(&Strings::new("en"), &f);
+         let get = |l: &str| rows.iter().find(|r| r.label == l).map(|r| r.value.as_str());
+-        assert_eq!(get("OpenMMI"), Some("0.1.0 (#41 · 0f404b2)"));
++        assert_eq!(get("OpenP2000"), Some("0.1.0 (#41 · 0f404b2)"));
+         assert_eq!(get("LIVI"), Some("9.5.0"), "the base stays visible");
+-        assert_eq!(get("Copyright"), Some("© 2026 Yoni Gozman (OpenMMI)"));
++        assert_eq!(get("Copyright"), Some("© 2026 Yoni Gozman (OpenP2000)"));
+         assert_eq!(get("LIVI copyright"), Some("© 2025–2026 Lasse Heitgres"));
+         assert_eq!(get("Commit date"), Some("2026-12-07"));
+         assert_eq!(get("Kernel"), Some("6.12.118-p2000"));
+@@ -491,7 +491,7 @@ mod tests {
+         assert_eq!(get("BlueZ"), Some(DASH), "unknown, not hidden");
+         assert_eq!(get("Wi-Fi driver"), Some("rtw_8821cu"));
+         assert_eq!(get("Wi-Fi firmware"), Some("24.11.0"));
+-        assert_eq!(get("Wi-Fi network"), Some("OpenMMI-CIC"));
++        assert_eq!(get("Wi-Fi network"), Some("OpenP2000-CIC"));
+         assert_eq!(get("Uptime"), Some("2 h 5 min"));
+         assert!(
+             rows.iter().any(|r| r.value.contains("Lasse Heitgres")),
+@@ -500,10 +500,10 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn about_without_an_openmmi_version_is_livis() {
++    fn about_without_an_openp2000_version_is_livis() {
+         let rows = about(&Strings::new("en"), &known_nothing());
+         let get = |l: &str| rows.iter().find(|r| r.label == l).map(|r| r.value.as_str());
+-        assert_eq!(get("OpenMMI"), Some("9.5.0 (#41 · 0f404b2)"));
++        assert_eq!(get("OpenP2000"), Some("9.5.0 (#41 · 0f404b2)"));
+         assert_eq!(get("LIVI"), None);
+         assert_eq!(get("LIVI copyright"), None);
+     }
+diff --git a/native/crates/livi-ui-model/src/settings/dsp_eq.rs b/native/crates/livi-ui-model/src/settings/dsp_eq.rs
+index 6580e048..ace5d469 100644
+--- a/native/crates/livi-ui-model/src/settings/dsp_eq.rs
++++ b/native/crates/livi-ui-model/src/settings/dsp_eq.rs
+@@ -4,25 +4,25 @@
+ // The hardware equalizer page (Settings > Audio > Equalizer) of the P2000
+ // head unit. The ADAU1701 DSP is controlled by the vehicle MCU, not by
+ // Linux: this page only chooses 16 gain indexes (the frequencies and Q stay
+-// the factory ones) and `openmmi-dsp` sends them to the MCU as three group
++// the factory ones) and `openp2000-dsp` sends them to the MCU as three group
+ // 0x11 frames (11/51 gains, 11/70 frequencies, 11/71 Q), through the MCU
+ // transmit gate. The MCU computes the filters and keeps them in its EEPROM.
+ // Design and frame format: research/dsp-eq/README.md in the P2000 research tree.
+ //
+-//   /var/lib/openmmi/dsp-eq.conf     the saved equalizer (kept in the NAND state)
+-//   /etc/openmmi/dsp-eq.enable       SENDING SWITCH: an empty file; the image
++//   /var/lib/openp2000/dsp-eq.conf     the saved equalizer (kept in the NAND state)
++//   /etc/openp2000/dsp-eq.enable       SENDING SWITCH: an empty file; the image
+ //                                    does not contain it. Without it the page
+ //                                    works in preview mode: it saves the
+ //                                    values and sends nothing, and says so.
+ //
+ // A change writes the whole state file (temporary file, then rename) and,
+-// only when sending is enabled, runs `openmmi-dsp --send` on a helper thread
++// only when sending is enabled, runs `openp2000-dsp --send` on a helper thread
+ // after a debounce, so a turning knob sends once, not per detent. The tool
+ // refuses to send without the enable file as well.
+ //
+ // The page exists only where the tool does (`available()`). Paths can be
+-// moved for tests: OPENMMI_DSP_FILE, OPENMMI_DSP_TOOL, OPENMMI_DSP_ENABLE,
+-// OPENMMI_DSP_DEBOUNCE_MS.
++// moved for tests: OPENP2000_DSP_FILE, OPENP2000_DSP_TOOL, OPENP2000_DSP_ENABLE,
++// OPENP2000_DSP_DEBOUNCE_MS.
+ 
+ use std::io::Write;
+ use std::path::{Path, PathBuf};
+@@ -36,9 +36,9 @@ use serde_json::{Value, json};
+ use crate::settings::node::{Kind, Label, Node, number_choice, text_choice};
+ use crate::settings::view::Change;
+ 
+-pub const VAR_FILE: &str = "/var/lib/openmmi/dsp-eq.conf";
+-pub const ENABLE_FILE: &str = "/etc/openmmi/dsp-eq.enable";
+-pub const TOOL: &str = "/run/p2000-modules/bin/openmmi-dsp";
++pub const VAR_FILE: &str = "/var/lib/openp2000/dsp-eq.conf";
++pub const ENABLE_FILE: &str = "/etc/openp2000/dsp-eq.enable";
++pub const TOOL: &str = "/run/p2000-modules/bin/openp2000-dsp";
+ /// The config object the page's rows read and write (never sent to core).
+ pub const CONFIG_KEY: &str = "mcuDsp";
+ pub const ROUTE: &str = "dspEq";
+@@ -180,7 +180,7 @@ fn frame(cmd: u8, payload: &[u8]) -> Vec<u8> {
+     f
+ }
+ 
+-/// The three frames openmmi-dsp sends for an EQ: 11/51 (23 bytes), 11/70 and 11/71 (39 bytes).
++/// The three frames openp2000-dsp sends for an EQ: 11/51 (23 bytes), 11/70 and 11/71 (39 bytes).
+ pub fn frames(eq: &Eq) -> [Vec<u8>; 3] {
+     let gains: Vec<u8> = eq.bands.iter().map(|b| b.gain).collect();
+     let pair = |v: u16| [(v >> 8) as u8, v as u8];
+@@ -271,8 +271,8 @@ fn canonical(s: &str, max: u32) -> Option<u32> {
+ 
+ pub fn render(eq: &Eq) -> String {
+     let mut text = String::from(
+-        "# OpenMMI equalizer, written by the Equalizer page (research/dsp-eq/README.md).\n\
+-         # Read by openmmi-dsp. Vendor indexes: Hz, Q index, gain index (18 = flat).\n",
++        "# OpenP2000 equalizer, written by the Equalizer page (research/dsp-eq/README.md).\n\
++         # Read by openp2000-dsp. Vendor indexes: Hz, Q index, gain index (18 = flat).\n",
+     );
+     if let Some(p) = &eq.preset {
+         text += &format!("preset={p}\n");
+@@ -293,15 +293,15 @@ fn env_path(var: &str, default: &str) -> PathBuf {
+ }
+ 
+ pub fn var_file() -> PathBuf {
+-    env_path("OPENMMI_DSP_FILE", VAR_FILE)
++    env_path("OPENP2000_DSP_FILE", VAR_FILE)
+ }
+ 
+ fn tool() -> PathBuf {
+-    env_path("OPENMMI_DSP_TOOL", TOOL)
++    env_path("OPENP2000_DSP_TOOL", TOOL)
+ }
+ 
+ fn enable_file() -> PathBuf {
+-    env_path("OPENMMI_DSP_ENABLE", ENABLE_FILE)
++    env_path("OPENP2000_DSP_ENABLE", ENABLE_FILE)
+ }
+ 
+ /// Whether the root image allows sending equalizer frames to the MCU.
+@@ -461,8 +461,8 @@ fn exit_reason(code: Option<i32>) -> String {
+         Some(5) => "the equalizer file is invalid".into(),
+         Some(6) => "another sender was busy".into(),
+         Some(8) => "sending is off".into(),
+-        Some(n) => format!("openmmi-dsp exit {n}"),
+-        None => "openmmi-dsp was stopped".into(),
++        Some(n) => format!("openp2000-dsp exit {n}"),
++        None => "openp2000-dsp was stopped".into(),
+     }
+ }
+ 
+@@ -478,7 +478,7 @@ fn run_tool(file: &Path, all: bool) -> Result<(), String> {
+         .stdout(Stdio::null())
+         .stderr(Stdio::piped())
+         .spawn()
+-        .map_err(|e| format!("cannot start openmmi-dsp: {e}"))?;
++        .map_err(|e| format!("cannot start openp2000-dsp: {e}"))?;
+     let start = Instant::now();
+     let status = loop {
+         match child.try_wait() {
+@@ -489,9 +489,9 @@ fn run_tool(file: &Path, all: bool) -> Result<(), String> {
+             Ok(None) => {
+                 let _ = child.kill();
+                 let _ = child.wait();
+-                return Err("openmmi-dsp did not finish".into());
++                return Err("openp2000-dsp did not finish".into());
+             }
+-            Err(e) => return Err(format!("openmmi-dsp: {e}")),
++            Err(e) => return Err(format!("openp2000-dsp: {e}")),
+         }
+     };
+     if status.success() {
+@@ -503,13 +503,13 @@ fn run_tool(file: &Path, all: bool) -> Result<(), String> {
+     }
+     let err = err.trim();
+     if !err.is_empty() {
+-        println!("[ui] equalizer: openmmi-dsp: {}", err.replace('\n', " | "));
++        println!("[ui] equalizer: openp2000-dsp: {}", err.replace('\n', " | "));
+     }
+     Err(exit_reason(status.code()))
+ }
+ 
+ fn debounce() -> Duration {
+-    let ms = std::env::var("OPENMMI_DSP_DEBOUNCE_MS")
++    let ms = std::env::var("OPENP2000_DSP_DEBOUNCE_MS")
+         .ok()
+         .and_then(|v| v.parse().ok())
+         .unwrap_or(DEBOUNCE_MS);
+@@ -819,7 +819,7 @@ mod tests {
+         let dir = std::env::temp_dir().join(format!("dsp-eq-test-{}", std::process::id()));
+         let _ = std::fs::remove_dir_all(&dir);
+         std::fs::create_dir_all(&dir).unwrap();
+-        let tool = dir.join("openmmi-dsp");
++        let tool = dir.join("openp2000-dsp");
+         std::fs::write(
+             &tool,
+             "#!/bin/sh\necho \"$@\" >> \"$0.calls\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --file ] && f=$2; shift; done\ncp \"$f\" \"$0.seen\"\n",
+@@ -828,10 +828,10 @@ mod tests {
+         let var = dir.join("state/var/dsp-eq.conf");
+         let enable = dir.join("dsp-eq.enable");
+         unsafe {
+-            std::env::set_var("OPENMMI_DSP_TOOL", &tool);
+-            std::env::set_var("OPENMMI_DSP_FILE", &var);
+-            std::env::set_var("OPENMMI_DSP_ENABLE", &enable);
+-            std::env::set_var("OPENMMI_DSP_DEBOUNCE_MS", "150");
++            std::env::set_var("OPENP2000_DSP_TOOL", &tool);
++            std::env::set_var("OPENP2000_DSP_FILE", &var);
++            std::env::set_var("OPENP2000_DSP_ENABLE", &enable);
++            std::env::set_var("OPENP2000_DSP_DEBOUNCE_MS", "150");
+         }
+         assert!(!available(), "not executable yet");
+         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+@@ -844,7 +844,7 @@ mod tests {
+         assert_eq!(shown["config"]["mcuDsp"]["preset"], json!("flat"));
+ 
+         // preview mode: saved, nothing started, the page says so
+-        let calls = dir.join("openmmi-dsp.calls");
++        let calls = dir.join("openp2000-dsp.calls");
+         let rest = take(
+             vec![Change::Config(json!({"mcuDsp": {"band1": 6.0}}))],
+             || {},
+@@ -882,7 +882,7 @@ mod tests {
+             "debounced to one send"
+         );
+         assert_eq!(
+-            std::fs::read_to_string(dir.join("openmmi-dsp.seen")).unwrap(),
++            std::fs::read_to_string(dir.join("openp2000-dsp.seen")).unwrap(),
+             std::fs::read_to_string(&var).unwrap()
+         );
+ 
+diff --git a/native/crates/livi-ui-model/src/settings/node.rs b/native/crates/livi-ui-model/src/settings/node.rs
+index a1062b10..8c18895f 100644
+--- a/native/crates/livi-ui-model/src/settings/node.rs
++++ b/native/crates/livi-ui-model/src/settings/node.rs
+@@ -119,7 +119,7 @@ pub enum CustomPage {
+     Restart,
+     SoftwareUpdate,
+     WifiLinkInfo,
+-    /// OpenMMI (fork only): SSH access on the P2000 (`settings::ssh_access`).
++    /// OpenP2000 (fork only): SSH access on the P2000 (`settings::ssh_access`).
+     SshAccess,
+ }
+ 
+diff --git a/native/crates/livi-ui-model/src/settings/profile.rs b/native/crates/livi-ui-model/src/settings/profile.rs
+index dc3913d2..2ebcda12 100644
+--- a/native/crates/livi-ui-model/src/settings/profile.rs
++++ b/native/crates/livi-ui-model/src/settings/profile.rs
+@@ -1,7 +1,7 @@
+ // SPDX-FileCopyrightText: 2026 Yoni Gozman
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ //
+-// OpenMMI (fork only): the settings tree of the BMW P2000 head unit.
++// OpenP2000 (fork only): the settings tree of the BMW P2000 head unit.
+ //
+ // The unit has one 1280x480 screen, an iDrive knob, CarPlay only, no
+ // cluster or second screen, no Wi-Fi settings of its own and no GPS, so most
+@@ -12,8 +12,8 @@
+ //
+ // - DROP: not shown on the unit.
+ // - DEVELOPER: moved to a hidden "Developer" page, shown only when
+-//   `/etc/openmmi/developer.enable` or `/var/lib/openmmi/developer.enable`
+-//   exists or `OPENMMI_DEVELOPER=1`. The page mirrors where each row came
++//   `/etc/openp2000/developer.enable` or `/var/lib/openp2000/developer.enable`
++//   exists or `OPENP2000_DEVELOPER=1`. The page mirrors where each row came
+ //   from (Developer > General > Key Bindings, ...).
+ // - MOVE: shown elsewhere (the reverse camera's automatic switch, under Car).
+ //
+@@ -21,8 +21,8 @@
+ // untouched: core still reads its value, only the page to change it is gone.
+ //
+ // The profile is active on the P2000 (`p2000-mcu-ready` is installed, the
+-// same test as the Car Setting page) or with `OPENMMI_PROFILE=p2000`;
+-// `OPENMMI_PROFILE=full` keeps the whole tree.
++// same test as the Car Setting page) or with `OPENP2000_PROFILE=p2000`;
++// `OPENP2000_PROFILE=full` keeps the whole tree.
+ //
+ // A row is named by its address: the route keys from the root's children
+ // down, joined by `/`, and for a row that is not a page `:` and its key:
+@@ -107,8 +107,8 @@ pub const OPTIONS_DROPPED: &[(&str, &[&str])] =
+ 
+ pub const DEVELOPER_ROUTE: &str = "developer";
+ pub const DEVELOPER_FLAGS: [&str; 2] = [
+-    "/etc/openmmi/developer.enable",
+-    "/var/lib/openmmi/developer.enable",
++    "/etc/openp2000/developer.enable",
++    "/var/lib/openp2000/developer.enable",
+ ];
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -127,12 +127,12 @@ impl Profile {
+ 
+     /// From the environment and the files of this system.
+     pub fn detect() -> Self {
+-        let p2000 = match std::env::var("OPENMMI_PROFILE").as_deref() {
++        let p2000 = match std::env::var("OPENP2000_PROFILE").as_deref() {
+             Ok("p2000") => true,
+             Ok("full") => false,
+             _ => crate::settings::car_setting::available(),
+         };
+-        let developer = std::env::var("OPENMMI_DEVELOPER").as_deref() == Ok("1")
++        let developer = std::env::var("OPENP2000_DEVELOPER").as_deref() == Ok("1")
+             || DEVELOPER_FLAGS.iter().any(|f| Path::new(f).exists());
+         Self { p2000, developer }
+     }
+@@ -171,7 +171,7 @@ pub fn apply_as(mut root: Node, profile: Profile) -> Node {
+                 children.insert(at, node);
+             }
+         }
+-        // The Call quality page (OpenMMI's own, not in LIVI's tree): last in
++        // The Call quality page (OpenP2000's own, not in LIVI's tree): last in
+         // Audio, after the Equalizer where that page exists.
+         if let Some(audio) = children.iter_mut().find(|c| c.route_key() == Some("audio"))
+             && let Kind::Route { children, .. } = &mut audio.kind
+@@ -527,7 +527,7 @@ mod tests {
+             }
+             assert!(!node.path.is_empty(), "{at} has no config key");
+             if at.starts_with("audio/callAudio:") {
+-                continue; // OpenMMI's own page, not a row of LIVI's tree
++                continue; // OpenP2000's own page, not a row of LIVI's tree
+             }
+             let was = origin(&at);
+             assert!(
+@@ -538,7 +538,7 @@ mod tests {
+         }
+     }
+ 
+-    /// OpenMMI SSH access (`settings::ssh_access`): System > SSH access on the
++    /// OpenP2000 SSH access (`settings::ssh_access`): System > SSH access on the
+     /// unit, after LIVI's System rows, kept whole by the P2000 profile.
+     #[test]
+     fn the_ssh_access_page_stays_when_it_exists() {
+diff --git a/native/crates/livi-ui-model/src/settings/schemas/audio.rs b/native/crates/livi-ui-model/src/settings/schemas/audio.rs
+index 16c71092..ee28f8e1 100644
+--- a/native/crates/livi-ui-model/src/settings/schemas/audio.rs
++++ b/native/crates/livi-ui-model/src/settings/schemas/audio.rs
+@@ -97,7 +97,7 @@ pub fn schema() -> Node {
+         ],
+     )
+     .icon("audio");
+-    // The hardware equalizer (the MCU's DSP): only where openmmi-dsp is installed.
++    // The hardware equalizer (the MCU's DSP): only where openp2000-dsp is installed.
+     if let (Some(eq), Kind::Route { children, .. }) =
+         (crate::settings::dsp_eq::node(), &mut page.kind)
+     {
+diff --git a/native/crates/livi-ui-model/src/settings/schemas/system.rs b/native/crates/livi-ui-model/src/settings/schemas/system.rs
+index 8171ca7d..1b73a231 100644
+--- a/native/crates/livi-ui-model/src/settings/schemas/system.rs
++++ b/native/crates/livi-ui-model/src/settings/schemas/system.rs
+@@ -70,7 +70,7 @@ pub fn schema() -> Node {
+     {
+         children.push(setting);
+     }
+-    // OpenMMI (fork only): SSH access, only where /bin/p2000-ssh is installed
++    // OpenP2000 (fork only): SSH access, only where /bin/p2000-ssh is installed
+     // (the P2000). Not in this crate's tests: one of them points the helper
+     // at a fake, which would change the tree the other tests compare.
+     if !cfg!(test)
+diff --git a/native/crates/livi-ui-model/src/settings/ssh_access.rs b/native/crates/livi-ui-model/src/settings/ssh_access.rs
+index 8b3b1b63..1bcd181e 100644
+--- a/native/crates/livi-ui-model/src/settings/ssh_access.rs
++++ b/native/crates/livi-ui-model/src/settings/ssh_access.rs
+@@ -1,7 +1,7 @@
+ // SPDX-FileCopyrightText: 2026 Yoni Gozman
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ //
+-// OpenMMI (fork only): Settings > System > SSH access on the P2000 head unit
++// OpenP2000 (fork only): Settings > System > SSH access on the P2000 head unit
+ // (docs/SSH.md "Settings SSH access" and kernel-boot/k612/research/
+ // ssh-access.md in the P2000 research tree).
+ //
+@@ -23,7 +23,7 @@
+ // a thread of its own; the UI thread only reads what the last run found.
+ //
+ // The page exists only where the helper does (`available()`). The helper's
+-// path can be moved for tests: OPENMMI_SSH_HELPER.
++// path can be moved for tests: OPENP2000_SSH_HELPER.
+ 
+ use std::io::Read;
+ use std::path::PathBuf;
+@@ -46,7 +46,7 @@ const RUN_TIMEOUT: Duration = Duration::from_secs(60);
+ const STALE: Duration = Duration::from_secs(5);
+ 
+ fn helper() -> PathBuf {
+-    std::env::var_os("OPENMMI_SSH_HELPER")
++    std::env::var_os("OPENP2000_SSH_HELPER")
+         .filter(|v| !v.is_empty())
+         .map_or_else(|| PathBuf::from(HELPER), PathBuf::from)
+ }
+@@ -627,7 +627,7 @@ exit 0
+         )
+         .unwrap();
+         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+-        unsafe { std::env::set_var("OPENMMI_SSH_HELPER", &tool) };
++        unsafe { std::env::set_var("OPENP2000_SSH_HELPER", &tool) };
+         assert!(available());
+         let calls = || std::fs::read_to_string(dir.join("calls")).unwrap_or_default();
+         let wait = || assert!(wait_idle(Duration::from_secs(10)));
+@@ -696,7 +696,7 @@ exit 0
+         assert_eq!(error().as_deref(), Some("no password yet"));
+         assert!(rows()[1].value.contains("no password yet"));
+         forget();
+-        unsafe { std::env::remove_var("OPENMMI_SSH_HELPER") };
++        unsafe { std::env::remove_var("OPENP2000_SSH_HELPER") };
+         let _ = std::fs::remove_dir_all(&dir);
+     }
+ }
+diff --git a/native/crates/livi-ui-model/src/settings/sysinfo.rs b/native/crates/livi-ui-model/src/settings/sysinfo.rs
+index 79cb999e..d7afbccd 100644
+--- a/native/crates/livi-ui-model/src/settings/sysinfo.rs
++++ b/native/crates/livi-ui-model/src/settings/sysinfo.rs
+@@ -7,7 +7,7 @@
+ //! Read once, the first time the page is built, from files the system already
+ //! has: nothing is started, written or polled, and every value is optional.
+ //! Paths are those of the UI's own mount namespace (the initramfs, with the
+-//! root image at `/newroot`); `OPENMMI_INFO_ROOT` puts a directory in front
++//! root image at `/newroot`); `OPENP2000_INFO_ROOT` puts a directory in front
+ //! of all of them (the simulator's `--check` points it at a mock tree).
+ 
+ use std::io::Read;
+@@ -39,7 +39,7 @@ pub struct SystemInfo {
+ const NEWROOT: &str = "/newroot";
+ 
+ pub fn root() -> PathBuf {
+-    std::env::var_os("OPENMMI_INFO_ROOT")
++    std::env::var_os("OPENP2000_INFO_ROOT")
+         .map(PathBuf::from)
+         .unwrap_or_else(|| PathBuf::from("/"))
+ }
+@@ -376,8 +376,8 @@ modules_sha256=8f1c\nkmod_tar_sha256=becb\nkernel_ids=ae9ee292 eb99c8a1 \nmcu_re
+     #[test]
+     fn the_ssid_is_only_the_ssid_line() {
+         let conf =
+-            "interface=wlan0\nssid=OpenMMI-CIC\nignore_broadcast_ssid=0\nwpa_passphrase=secret\n";
+-        assert_eq!(parse_ssid(conf).as_deref(), Some("OpenMMI-CIC"));
++            "interface=wlan0\nssid=OpenP2000-CIC\nignore_broadcast_ssid=0\nwpa_passphrase=secret\n";
++        assert_eq!(parse_ssid(conf).as_deref(), Some("OpenP2000-CIC"));
+         assert_eq!(parse_ssid("ssid2=6162\nignore_broadcast_ssid=0\n"), None);
+     }
+ 
+@@ -400,7 +400,7 @@ Package: bluez\nStatus: install ok installed\nVersion: 1:5.82-1+b1\nDepends: x\n
+ 
+     #[test]
+     fn a_missing_tree_gives_unknowns() {
+-        let i = SystemInfo::read(Path::new("/nonexistent-openmmi-info-root"));
++        let i = SystemInfo::read(Path::new("/nonexistent-openp2000-info-root"));
+         assert_eq!(i, SystemInfo::default());
+     }
+ }
+diff --git a/native/crates/livi-ui-model/src/settings/view.rs b/native/crates/livi-ui-model/src/settings/view.rs
+index fe034f19..a83063a9 100644
+--- a/native/crates/livi-ui-model/src/settings/view.rs
++++ b/native/crates/livi-ui-model/src/settings/view.rs
+@@ -113,13 +113,13 @@ pub struct Dialog {
+     pub key: String,
+ }
+ 
+-/// Where OpenMMI's own source is published; the About page's URL and Source
+-/// code rows show it. PLACEHOLDER: OpenMMI will get its own repository, which
+-/// does not exist yet. Change this default, or set `OPENMMI_SOURCE_URL` at
++/// Where OpenP2000's own source is published; the About page's URL and Source
++/// code rows show it. PLACEHOLDER: OpenP2000 will get its own repository, which
++/// does not exist yet. Change this default, or set `OPENP2000_SOURCE_URL` at
+ /// build time (`platform/p2000/build.sh`), once it does.
+-pub const OPENMMI_SOURCE_URL: &str = match option_env!("OPENMMI_SOURCE_URL") {
++pub const OPENP2000_SOURCE_URL: &str = match option_env!("OPENP2000_SOURCE_URL") {
+     Some(url) if !url.is_empty() => url,
+-    _ => "https://github.com/gozmanyoni/OpenMMI",
++    _ => "https://github.com/gozmanyoni/OpenP2000",
+ };
+ 
+ #[derive(Debug, Clone, PartialEq, Default)]
+@@ -134,12 +134,12 @@ pub struct Facts {
+     pub run: String,
+     /// Date of the build's commit (empty where unknown).
+     pub build_date: String,
+-    /// OpenMMI's own version (fork only; empty where the build is not OpenMMI).
+-    /// When set, About shows it on the OpenMMI row and LIVI's `version` on a
++    /// OpenP2000's own version (fork only; empty where the build is not OpenP2000).
++    /// When set, About shows it on the OpenP2000 row and LIVI's `version` on a
+     /// separate LIVI row.
+-    pub openmmi_version: String,
+-    /// OpenMMI's copyright line (fork only; with `openmmi_version`).
+-    pub openmmi_copyright: String,
++    pub openp2000_version: String,
++    /// OpenP2000's copyright line (fork only; with `openp2000_version`).
++    pub openp2000_copyright: String,
+     /// Versions of the system parts; read once on first use when `None`.
+     pub info: Option<crate::settings::sysinfo::SystemInfo>,
+ }
+diff --git a/native/crates/livi-ui-model/src/settings/web_setting.rs b/native/crates/livi-ui-model/src/settings/web_setting.rs
+index 26f74d1a..366ed971 100644
+--- a/native/crates/livi-ui-model/src/settings/web_setting.rs
++++ b/native/crates/livi-ui-model/src/settings/web_setting.rs
+@@ -1,27 +1,27 @@
+ // SPDX-FileCopyrightText: 2026 Yoni Gozman
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ //
+-// OpenMMI (fork only): Settings > System > Web interface, the on/off switch
+-// of the unit's web page (unit data and DSP/EQ tuning at http://openmmi.local
++// OpenP2000 (fork only): Settings > System > Web interface, the on/off switch
++// of the unit's web page (unit data and DSP/EQ tuning at http://openp2000.local
+ // on the hotspot; docs in the P2000 research tree, research/webui-integration.md).
+ //
+ // The choice lives in a small file the root reads at boot:
+ //
+-//   /var/lib/openmmi/webui.conf      `enabled=1` or `enabled=0` (kept in the NAND state)
++//   /var/lib/openp2000/webui.conf      `enabled=1` or `enabled=0` (kept in the NAND state)
+ //
+ // This UI runs outside the root image, which is mounted at /newroot, so the
+ // default paths are the root's, seen from here. A change writes the file
+ // (temporary file, then rename) and then starts or stops the server at once
+-// with `sh <openmmi-services> start web` / `stop web` on a helper thread, so
++// with `sh <openp2000-services> start web` / `stop web` on a helper thread, so
+ // the UI thread never waits. When it is on, the page shows the address and the
+-// pairing code the server drew at its start (`/run/openmmi-webui/pair-code`).
++// pairing code the server drew at its start (`/run/openp2000-webui/pair-code`).
+ // The code is the only thing the page reads from the server; it gives access
+ // to the unit's web page for the Wi-Fi's guests, exactly as long as it is shown.
+ //
+ // The page exists only where the server and its control script do
+ // (`available()`); on the desktop and in the simulator it is not part of the
+-// schema. Paths can be moved for tests: OPENMMI_WEBUI_FILE, OPENMMI_WEBUI_CTL,
+-// OPENMMI_WEBUI_BIN, OPENMMI_WEBUI_PAIR.
++// schema. Paths can be moved for tests: OPENP2000_WEBUI_FILE, OPENP2000_WEBUI_CTL,
++// OPENP2000_WEBUI_BIN, OPENP2000_WEBUI_PAIR.
+ 
+ use std::io::Write;
+ use std::path::{Path, PathBuf};
+@@ -35,14 +35,14 @@ use crate::settings::node::{Condition, Kind, Label, Node};
+ use crate::settings::view::Change;
+ 
+ /// The unit's host name and the access point's address, in one place for the
+-/// OpenMMI -> OpenP2000 rename (the server's own names are in the root image).
+-pub const HOST: &str = "openmmi.local";
++/// OpenP2000 -> OpenP2000 rename (the server's own names are in the root image).
++pub const HOST: &str = "openp2000.local";
+ pub const ADDRESS: &str = "192.168.43.1";
+ 
+-pub const VAR_FILE: &str = "/newroot/var/lib/openmmi/webui.conf";
+-pub const CTL: &str = "/newroot/usr/local/sbin/openmmi-services";
+-pub const BIN: &str = "/newroot/usr/lib/openmmi/openmmi-webui";
+-pub const PAIR_FILE: &str = "/run/openmmi-webui/pair-code";
++pub const VAR_FILE: &str = "/newroot/var/lib/openp2000/webui.conf";
++pub const CTL: &str = "/newroot/usr/local/sbin/openp2000-services";
++pub const BIN: &str = "/newroot/usr/lib/openp2000/openp2000-webui";
++pub const PAIR_FILE: &str = "/run/openp2000-webui/pair-code";
+ /// The config object the page's rows read and write (never sent to core).
+ pub const CONFIG_KEY: &str = "webUi";
+ pub const ROUTE: &str = "webInterface";
+@@ -55,19 +55,19 @@ fn env_path(var: &str, default: &str) -> PathBuf {
+ }
+ 
+ pub fn var_file() -> PathBuf {
+-    env_path("OPENMMI_WEBUI_FILE", VAR_FILE)
++    env_path("OPENP2000_WEBUI_FILE", VAR_FILE)
+ }
+ 
+ fn ctl() -> PathBuf {
+-    env_path("OPENMMI_WEBUI_CTL", CTL)
++    env_path("OPENP2000_WEBUI_CTL", CTL)
+ }
+ 
+ fn bin() -> PathBuf {
+-    env_path("OPENMMI_WEBUI_BIN", BIN)
++    env_path("OPENP2000_WEBUI_BIN", BIN)
+ }
+ 
+ fn pair_file() -> PathBuf {
+-    env_path("OPENMMI_WEBUI_PAIR", PAIR_FILE)
++    env_path("OPENP2000_WEBUI_PAIR", PAIR_FILE)
+ }
+ 
+ /// Whether this system has the server and the script that starts it.
+@@ -86,8 +86,8 @@ pub fn load() -> bool {
+ 
+ pub fn render(on: bool) -> String {
+     format!(
+-        "# Written by the OpenMMI Settings > System > Web interface page.\n\
+-         # Read at boot by openmmi-carplay (starts the web page late when enabled=1).\n\
++        "# Written by the OpenP2000 Settings > System > Web interface page.\n\
++         # Read at boot by openp2000-carplay (starts the web page late when enabled=1).\n\
+          enabled={}\n",
+         u8::from(on)
+     )
+@@ -235,8 +235,8 @@ pub fn with_values(state: &Value) -> Value {
+ 
+ fn exit_reason(code: Option<i32>) -> String {
+     match code {
+-        Some(n) => format!("openmmi-services exit {n}"),
+-        None => "openmmi-services was stopped".into(),
++        Some(n) => format!("openp2000-services exit {n}"),
++        None => "openp2000-services was stopped".into(),
+     }
+ }
+ 
+@@ -249,7 +249,7 @@ fn run_ctl(on: bool) -> Result<(), String> {
+         .stdout(Stdio::null())
+         .stderr(Stdio::piped())
+         .spawn()
+-        .map_err(|e| format!("cannot start openmmi-services: {e}"))?;
++        .map_err(|e| format!("cannot start openp2000-services: {e}"))?;
+     let start = Instant::now();
+     let status = loop {
+         match child.try_wait() {
+@@ -260,9 +260,9 @@ fn run_ctl(on: bool) -> Result<(), String> {
+             Ok(None) => {
+                 let _ = child.kill();
+                 let _ = child.wait();
+-                return Err("openmmi-services did not finish".into());
++                return Err("openp2000-services did not finish".into());
+             }
+-            Err(e) => return Err(format!("openmmi-services: {e}")),
++            Err(e) => return Err(format!("openp2000-services: {e}")),
+         }
+     };
+     if status.success() {
+@@ -357,7 +357,7 @@ mod tests {
+ 
+     #[test]
+     fn the_file_format_is_what_the_root_reads() {
+-        // openmmi-services and openmmi-carplay: grep -qx 'enabled=1'
++        // openp2000-services and openp2000-carplay: grep -qx 'enabled=1'
+         assert!(parse(&render(true)));
+         assert!(!parse(&render(false)));
+         assert!(render(true).lines().any(|l| l == "enabled=1"));
+@@ -391,7 +391,7 @@ mod tests {
+         let (a, c) = texts(false, Some("123456"));
+         assert_eq!((a.as_str(), c.as_str()), ("-", "-"), "never a code while off");
+         let (a, c) = texts(true, Some("123456"));
+-        assert_eq!(a, "http://openmmi.local  (192.168.43.1)");
++        assert_eq!(a, "http://openp2000.local  (192.168.43.1)");
+         assert_eq!(c, "123456");
+     }
+ 
+@@ -405,23 +405,23 @@ mod tests {
+         let dir = std::env::temp_dir().join(format!("web-setting-test-{}", std::process::id()));
+         let _ = std::fs::remove_dir_all(&dir);
+         std::fs::create_dir_all(&dir).unwrap();
+-        let ctl = dir.join("openmmi-services");
++        let ctl = dir.join("openp2000-services");
+         std::fs::write(
+             &ctl,
+             "echo \"$@\" >> \"$0.calls\"\nif [ \"$1\" = start ]; then mkdir -p \"$0.run\"; echo 482913 > \"$0.run/pair-code\"; else rm -rf \"$0.run\"; fi\n",
+         )
+         .unwrap();
+-        let bin = dir.join("openmmi-webui");
++        let bin = dir.join("openp2000-webui");
+         let var = dir.join("state/webui.conf");
+         unsafe {
+-            std::env::set_var("OPENMMI_WEBUI_CTL", &ctl);
+-            std::env::set_var("OPENMMI_WEBUI_BIN", dir.join("missing"));
+-            std::env::set_var("OPENMMI_WEBUI_FILE", &var);
+-            std::env::set_var("OPENMMI_WEBUI_PAIR", dir.join("openmmi-services.run/pair-code"));
++            std::env::set_var("OPENP2000_WEBUI_CTL", &ctl);
++            std::env::set_var("OPENP2000_WEBUI_BIN", dir.join("missing"));
++            std::env::set_var("OPENP2000_WEBUI_FILE", &var);
++            std::env::set_var("OPENP2000_WEBUI_PAIR", dir.join("openp2000-services.run/pair-code"));
+         }
+         assert!(!available(), "no server in the image: no page");
+         std::fs::write(&bin, "").unwrap();
+-        unsafe { std::env::set_var("OPENMMI_WEBUI_BIN", &bin) };
++        unsafe { std::env::set_var("OPENP2000_WEBUI_BIN", &bin) };
+         assert!(available());
+         assert!(!load(), "off by default");
+         assert_eq!(pairing_code(), None);
+@@ -463,14 +463,14 @@ mod tests {
+         assert!(wait_idle(Duration::from_secs(10)));
+         assert_eq!(std::fs::read_to_string(&var).unwrap(), render(false));
+         assert_eq!(pairing_code(), None, "the code goes with the server");
+-        let calls = std::fs::read_to_string(dir.join("openmmi-services.calls")).unwrap();
++        let calls = std::fs::read_to_string(dir.join("openp2000-services.calls")).unwrap();
+         assert_eq!(calls.lines().collect::<Vec<_>>(), ["start web", "stop web"]);
+ 
+         // a failing script is reported; the choice stays saved
+         std::fs::write(&ctl, "echo boom >&2; exit 3\n").unwrap();
+         take(vec![Change::Config(json!({"webUi": {"enabled": true}}))], || {});
+         assert!(wait_idle(Duration::from_secs(10)));
+-        assert_eq!(status(), Status::Failed("openmmi-services exit 3".into()));
++        assert_eq!(status(), Status::Failed("openp2000-services exit 3".into()));
+         assert!(load());
+ 
+         // anything but a boolean is ignored, nothing written
+diff --git a/native/crates/livi-ui/examples/openmmi/artwork.rs b/native/crates/livi-ui/examples/openp2000/artwork.rs
+similarity index 99%
+rename from native/crates/livi-ui/examples/openmmi/artwork.rs
+rename to native/crates/livi-ui/examples/openp2000/artwork.rs
+index aec14f70..e367444c 100644
+--- a/native/crates/livi-ui/examples/openmmi/artwork.rs
++++ b/native/crates/livi-ui/examples/openp2000/artwork.rs
+@@ -21,7 +21,7 @@
+ //!
+ //! Dark cover pixels need nothing here: every opaque pixel of the UI layer,
+ //! this image's included, is lifted off the display's black colour key when
+-//! the frame is written (`visible`, `KEY_FLOOR` in `openmmi_simulator.rs`).
++//! the frame is written (`visible`, `KEY_FLOOR` in `openp2000_simulator.rs`).
+ //!
+ //! Core keeps the previous cover until the next album-art event arrives, so
+ //! a new album with the old cover still showing would be wrong. See
+diff --git a/native/crates/livi-ui/examples/openmmi/connecting.rs b/native/crates/livi-ui/examples/openp2000/connecting.rs
+similarity index 100%
+rename from native/crates/livi-ui/examples/openmmi/connecting.rs
+rename to native/crates/livi-ui/examples/openp2000/connecting.rs
+diff --git a/native/crates/livi-ui/examples/openmmi/core_link.rs b/native/crates/livi-ui/examples/openp2000/core_link.rs
+similarity index 99%
+rename from native/crates/livi-ui/examples/openmmi/core_link.rs
+rename to native/crates/livi-ui/examples/openp2000/core_link.rs
+index 108d5e66..30ba8ddc 100644
+--- a/native/crates/livi-ui/examples/openmmi/core_link.rs
++++ b/native/crates/livi-ui/examples/openp2000/core_link.rs
+@@ -12,7 +12,7 @@
+ //! `Input::Key`. Nothing here draws: the caller owns the Slint window.
+ //!
+ //! Keys arrive as the MCU listener's names (`{"key":"Back","pressed":true}`),
+-//! the same lines `openmmi-keys` reads, so this UI takes that bridge's place
++//! the same lines `openp2000-keys` reads, so this UI takes that bridge's place
+ //! while it runs (a FIFO has one reader).
+ 
+ use std::path::PathBuf;
+@@ -146,7 +146,7 @@ pub enum Route {
+ }
+ 
+ /// The core key bindings a listener name stands for, first bound one wins
+-/// (rotation falls back to the directional binding, as in `openmmi-keys`).
++/// (rotation falls back to the directional binding, as in `openp2000-keys`).
+ fn bindings_of(name: &str) -> Option<&'static [&'static str]> {
+     Some(match name {
+         "left" | "tiltleft" => &["left"],
+@@ -338,7 +338,7 @@ pub fn connect(socket: PathBuf, tx: Sender<Msg>) -> std::io::Result<()> {
+                 let (ended, end) = mpsc::channel::<()>();
+                 let events = tx.clone();
+                 let mut status = None;
+-                let started = Client::start(stream, "openmmi-ui", move |event, state| {
++                let started = Client::start(stream, "openp2000-ui", move |event, state| {
+                     // The settings pages and the status first, then the side
+                     // in front: a page that opens is drawn from the new state.
+                     if let Event::Welcome { .. } | Event::Changed(_) = &event {
+diff --git a/native/crates/livi-ui/examples/openmmi/core_state.rs b/native/crates/livi-ui/examples/openp2000/core_state.rs
+similarity index 100%
+rename from native/crates/livi-ui/examples/openmmi/core_state.rs
+rename to native/crates/livi-ui/examples/openp2000/core_state.rs
+diff --git a/native/crates/livi-ui/examples/openmmi/night.rs b/native/crates/livi-ui/examples/openp2000/night.rs
+similarity index 96%
+rename from native/crates/livi-ui/examples/openmmi/night.rs
+rename to native/crates/livi-ui/examples/openp2000/night.rs
+index 1be18190..b06b88b1 100644
+--- a/native/crates/livi-ui/examples/openmmi/night.rs
++++ b/native/crates/livi-ui/examples/openp2000/night.rs
+@@ -6,10 +6,10 @@
+ //! core client (`--core`).
+ //!
+ //! The MCU listener writes `{"signal":"headlight","on":bool}` lines to the
+-//! FIFO the keys come from. `openmmi-keys --headlight-night` turned them into
++//! FIFO the keys come from. `openp2000-keys --headlight-night` turned them into
+ //! core's `nightMode`; that bridge does not run beside this UI (a FIFO has
+ //! one reader), so the UI does it, with the same request
+-//! (`openmmi-keys/src/night.rs`). The request is made on a thread of its
++//! (`openp2000-keys/src/night.rs`). The request is made on a thread of its
+ //! own: the UI never waits for core's telemetry port.
+ 
+ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+@@ -43,7 +43,7 @@ impl Night {
+             .name("night".into())
+             .spawn(move || {
+                 let push = |night| super::night_wire::push_night(&addr, night);
+-                tell(&rx, push, RETRY, |text| eprintln!("openmmi-ui: {text}"))
++                tell(&rx, push, RETRY, |text| eprintln!("openp2000-ui: {text}"))
+             })?;
+         Ok(Self::to(tx))
+     }
+diff --git a/native/crates/livi-ui/examples/openmmi/reverse.rs b/native/crates/livi-ui/examples/openp2000/reverse.rs
+similarity index 100%
+rename from native/crates/livi-ui/examples/openmmi/reverse.rs
+rename to native/crates/livi-ui/examples/openp2000/reverse.rs
+diff --git a/native/crates/livi-ui/examples/openmmi_preview.rs b/native/crates/livi-ui/examples/openp2000_preview.rs
+similarity index 99%
+rename from native/crates/livi-ui/examples/openmmi_preview.rs
+rename to native/crates/livi-ui/examples/openp2000_preview.rs
+index fbc4a23d..28ba3f6c 100644
+--- a/native/crates/livi-ui/examples/openmmi_preview.rs
++++ b/native/crates/livi-ui/examples/openp2000_preview.rs
+@@ -3,7 +3,7 @@
+ // Additional terms: see NOTICE
+ 
+ //! Render the actual Slint UI to a PNG without a display server or vehicle services.
+-//! Run with: cargo run -p livi-ui --example openmmi_preview -- home /tmp/openmmi-home.png
++//! Run with: cargo run -p livi-ui --example openp2000_preview -- home /tmp/openp2000-home.png
+ 
+ use std::cell::{Cell, RefCell};
+ use std::path::Path;
+@@ -435,7 +435,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+         .unwrap_or(&requested_page);
+     let output = args
+         .next()
+-        .unwrap_or_else(|| format!("/tmp/openmmi-{page}.png"));
++        .unwrap_or_else(|| format!("/tmp/openp2000-{page}.png"));
+     let width: u32 = args.next().map_or(Ok(1600), |v| v.parse())?;
+     let height: u32 = args.next().map_or(Ok(600), |v| v.parse())?;
+     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+diff --git a/native/crates/livi-ui/examples/openmmi_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
+similarity index 92%
+rename from native/crates/livi-ui/examples/openmmi_simulator.md
+rename to native/crates/livi-ui/examples/openp2000_simulator.md
+index 6afd16cb..64f900fa 100644
+--- a/native/crates/livi-ui/examples/openmmi_simulator.md
++++ b/native/crates/livi-ui/examples/openp2000_simulator.md
+@@ -1,4 +1,4 @@
+-# OpenMMI software platform
++# OpenP2000 software platform
+ 
+ This example runs the existing native Slint screens without winit, Wayland,
+ phone services or vehicle services. The default target is the BMW CIC wide
+@@ -6,9 +6,9 @@ phone services or vehicle services. The default target is the BMW CIC wide
+ 
+ ```sh
+ cargo build --offline --manifest-path native/Cargo.toml -p livi-ui \
+-  --example openmmi_simulator --no-default-features
+-./openmmi_simulator --width 1280 --height 480 --output /tmp/openmmi --check
+-./openmmi_simulator --width 1280 --height 480 --output /tmp/openmmi --interactive
++  --example openp2000_simulator --no-default-features
++./openp2000_simulator --width 1280 --height 480 --output /tmp/openp2000 --check
++./openp2000_simulator --width 1280 --height 480 --output /tmp/openp2000 --interactive
+ ```
+ 
+ Use the repository's pinned Rust toolchain. The root build harness supplies the
+@@ -50,17 +50,17 @@ bar shows the source or product name, the Bluetooth glyph and the clock.
+ 
+ ## Settings on the P2000
+ 
+-On the P2000 (`p2000-mcu-ready` installed, or `OPENMMI_PROFILE=p2000`) the
++On the P2000 (`p2000-mcu-ready` installed, or `OPENP2000_PROFILE=p2000`) the
+ settings tree is LIVI's rewritten by `livi-ui-model/src/settings/profile.rs`
+ (fork only; LIVI's schema files are unchanged): rows for windows, screens,
+ the cluster, Wi-Fi, Android Auto, GPS, gauges, brightness and colour, audio
+ devices, software update and power off are hidden; developer rows (key
+ bindings, main video, MFi, camera mirror/rotation, sampling frequency, logs,
+ UI colours and icon, car maker theme, car data, UI name, ...) move to a
+-Developer page shown only when `/etc/openmmi/developer.enable` or
+-`/var/lib/openmmi/developer.enable` exists or `OPENMMI_DEVELOPER=1`; the
++Developer page shown only when `/etc/openp2000/developer.enable` or
++`/var/lib/openp2000/developer.enable` exists or `OPENP2000_DEVELOPER=1`; the
+ reverse camera's "Automatic on reverse gear" moves to Car. Hidden rows keep
+-their configuration keys. `OPENMMI_PROFILE=full` shows LIVI's whole tree.
++their configuration keys. `OPENP2000_PROFILE=full` shows LIVI's whole tree.
+ `--check` (where it installs a test `p2000-mcu-ready`, so the P2000 tree is
+ the one shown) compares the full, P2000 and Developer trees and draws each
+ section (`settings-*.png`).
+@@ -103,7 +103,7 @@ sizes, so the baked sizes are unchanged. Any other `--width/--height` falls
+ back to rasterising at start-up. The desktop build keeps the vector sources, and
+ `Art`'s defaults are bindings, so a platform that replaces them never loads them.
+ 
+-`--startup-trace` (or the environment variable `OPENMMI_STARTUP_TRACE=1`) prints
++`--startup-trace` (or the environment variable `OPENP2000_STARTUP_TRACE=1`) prints
+ monotonic phase timestamps to stderr, plus the process's age at `main`, the
+ resident set after the first frame and a second, warm full-frame render for
+ comparison. It costs one atomic load per phase when off.
+@@ -122,7 +122,7 @@ speaking the protocol LIVI's desktop UI speaks. It reconnects when core
+ restarts and runs as a stand-alone UI while there is no core.
+ 
+ ```sh
+-./openmmi_simulator --width 1280 --height 480 --output /tmp/openmmi \
++./openp2000_simulator --width 1280 --height 480 --output /tmp/openp2000 \
+   --framebuffer /dev/fb0 --core <> /run/p2000-keys
+ ```
+ 
+@@ -139,7 +139,7 @@ restarts and runs as a stand-alone UI while there is no core.
+ - With no core running at start the UI draws its home page at once and
+   connects whenever core's socket appears, so it can be started before the
+   services and before core.
+-- stdin carries the MCU listener's key lines, as for `openmmi-keys`, which
++- stdin carries the MCU listener's key lines, as for `openp2000-keys`, which
+   must not run beside it (a FIFO has one reader). With the phone in front the
+   keys go to core under the user's bindings; otherwise they drive the UI,
+   except next, previous and voice, which always go to core.
+@@ -154,7 +154,7 @@ restarts and runs as a stand-alone UI while there is no core.
+   `--keep-black` writes them as rendered. Pixel rows the partial repaint
+   leaves cleared (the top bar ends at 49.6 px) are drawn again in the same
+   frame.
+-- The settings pages show core's state (`openmmi/core_state.rs`): Settings >
++- The settings pages show core's state (`openp2000/core_state.rs`): Settings >
+   Devices lists the paired phones, choosing one asks core for its session,
+   and what is changed on a page goes to core as `setConfig`. The home page's
+   track title follows `nowPlaying`. Without a core the stand-alone state is
+@@ -162,11 +162,11 @@ restarts and runs as a stand-alone UI while there is no core.
+ - The listener's `{"signal":"headlight","on":bool}` lines are passed to core
+   as `nightMode` (one POST to its telemetry port, `--telemetry HOST:PORT`,
+   default `127.0.0.1:4000`; repeated when core has come back), as
+-  `openmmi-keys --headlight-night` did. `--no-headlight-night` turns it off.
++  `openp2000-keys --headlight-night` did. `--no-headlight-night` turns it off.
+ - A key's release goes to the side its press went to, also when the page
+   changed in between.
+ - The listener's reversing lines show the reverse view over everything,
+-  the phone's page included (`openmmi/reverse.rs`, `ui/reverse.slint`); see
++  the phone's page included (`openp2000/reverse.rs`, `ui/reverse.slint`); see
+   below. While it is shown, key presses for the UI are dropped. Only while
+   "Automatic on reverse gear" (core's `autoSwitchOnReverse`, default on) is
+   on: off, reverse gear leaves the page as it is, and turning it off while
+@@ -204,7 +204,7 @@ The view costs nothing while reverse is off: it does not exist, and steering
+ or radar lines then draw nothing; they are applied when it comes on. On, a
+ frame is drawn only when the guidelines, a zone or an obstacle actually
+ change, and only those paths' boxes are redrawn: every computed path is
+-sent in a tight box (`PathBox` in `openmmi/reverse.rs`), as the software
++sent in a tight box (`PathBox` in `openp2000/reverse.rs`), as the software
+ renderer rasterises a path over its whole box.
+ 
+ Radar values seen near a wall behind the car: bytes 4..7 `03 02 03 02`,
+diff --git a/native/crates/livi-ui/examples/openmmi_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+similarity index 96%
+rename from native/crates/livi-ui/examples/openmmi_simulator.rs
+rename to native/crates/livi-ui/examples/openp2000_simulator.rs
+index 947ca682..1561b133 100644
+--- a/native/crates/livi-ui/examples/openmmi_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ 
+-//! Native OpenMMI software framebuffer, using the existing Slint screens.
++//! Native OpenP2000 software framebuffer, using the existing Slint screens.
+ //! No phone, vehicle, network, or audio services are started by this binary.
+ 
+ use std::cell::{Cell, RefCell};
+@@ -29,25 +29,25 @@ use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, VecModel};
+ slint::include_modules!();
+ 
+ // `--core`: this UI as a client of a running livi-core (P2000).
+-#[path = "openmmi/core_link.rs"]
++#[path = "openp2000/core_link.rs"]
+ mod core_link;
+ // `--core`: the "Connecting to <phone>" overlay's timing.
+-#[path = "openmmi/connecting.rs"]
++#[path = "openp2000/connecting.rs"]
+ mod connecting;
+ // `--core`: album artwork from core's state, decoded once and scaled down.
+-#[path = "openmmi/artwork.rs"]
++#[path = "openp2000/artwork.rs"]
+ mod artwork;
+ // `--core`: the settings pages and the status from core's state.
+-#[path = "openmmi/core_state.rs"]
++#[path = "openp2000/core_state.rs"]
+ mod core_state;
+ // `--core`: the listener's headlight signal as core's nightMode. The request
+-// itself is the one `openmmi-keys` makes, from that crate's source.
+-#[path = "openmmi/night.rs"]
++// itself is the one `openp2000-keys` makes, from that crate's source.
++#[path = "openp2000/night.rs"]
+ mod night;
+-#[path = "../../openmmi-keys/src/night.rs"]
++#[path = "../../openp2000-keys/src/night.rs"]
+ mod night_wire;
+ // The listener's reverse, steering and radar signals as the reverse view.
+-#[path = "openmmi/reverse.rs"]
++#[path = "openp2000/reverse.rs"]
+ mod reverse;
+ 
+ mod embedded_icons {
+@@ -83,7 +83,7 @@ thread_local! {
+ }
+ 
+ /// Start-up phase trace. Off unless `--startup-trace` or the environment
+-/// variable `OPENMMI_STARTUP_TRACE` is set; then every `mark` prints a
++/// variable `OPENP2000_STARTUP_TRACE` is set; then every `mark` prints a
+ /// monotonic timestamp to stderr. Disabled cost: one relaxed atomic load.
+ mod trace {
+     use std::sync::OnceLock;
+@@ -604,7 +604,7 @@ impl Controller {
+     /// The state the settings pages show without a core (with core's
+     /// defaults for what this UI itself acts on: `autoSwitchOnReverse`).
+     fn stand_alone_state() -> Value {
+-        json!({"config":{"bindings":{},"darkMode":true,"autoSwitchOnReverse":true,"carPlayName":"OpenMMI","androidAutoName":"OpenMMI"},"system":{},"devices":[]})
++        json!({"config":{"bindings":{},"darkMode":true,"autoSwitchOnReverse":true,"carPlayName":"OpenP2000","androidAutoName":"OpenP2000"},"system":{},"devices":[]})
+     }
+ 
+     fn new() -> Self {
+@@ -649,7 +649,7 @@ impl Controller {
+                 let _ = tx.send(core_link::Msg::Redraw);
+             }
+         });
+-        // OpenMMI SSH access (p2000-ssh, or a fake one through OPENMMI_SSH_HELPER).
++        // OpenP2000 SSH access (p2000-ssh, or a fake one through OPENP2000_SSH_HELPER).
+         let changes = livi_ui_model::settings::ssh_access::take(changes, || {
+             if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+                 let _ = tx.send(core_link::Msg::Redraw);
+@@ -1236,7 +1236,7 @@ fn tap(ui: &AppWindow, name: &str) -> Result<(), String> {
+ }
+ 
+ fn state(ui: &AppWindow, c: &Controller, width: u32, height: u32) -> Value {
+-    json!({"product":"OpenMMI","width":width,"height":height,"page":format!("{:?}",ui.get_page()),
++    json!({"product":"OpenP2000","width":width,"height":height,"page":format!("{:?}",ui.get_page()),
+         "home_tiles":ui.get_home_tiles().iter().map(|t|format!("{t:?}")).collect::<Vec<_>>(),"focus_zone":format!("{:?}",ui.global::<Focus>().get_zone()),
+         "focus_index":ui.global::<Focus>().get_main_index(),
+         "editing":ui.global::<Focus>().get_editing(),"settings_title":ui.global::<SettingsState>().get_title().as_str(),
+@@ -1518,7 +1518,7 @@ fn down_enter(ui: &AppWindow, n: usize) -> Result<(), String> {
+     tap(ui, "Enter")
+ }
+ 
+-/// The settings trees: LIVI's (`OPENMMI_PROFILE=full`), the P2000's and the
++/// The settings trees: LIVI's (`OPENP2000_PROFILE=full`), the P2000's and the
+ /// P2000's with the Developer page, from the model; then, on the screen, the
+ /// tree this system has (`Profile::detect`), each section drawn
+ /// (`settings-*.png`), and the Developer page with its flag. From and back
+@@ -1742,31 +1742,31 @@ fn reverse_checks(
+ }
+ 
+ /// What Settings > System > About says about this build: LIVI's credits and
+-/// version from the crate, OpenMMI's own version (`OPENMMI_VERSION`, default
++/// version from the crate, OpenP2000's own version (`OPENP2000_VERSION`, default
+ /// 0.1.0), our commit and its date from `platform/p2000/build.sh`
+-/// (`OPENMMI_BUILD_SHA`, `OPENMMI_BUILD_DATE`; "dev" and a dash without), and
+-/// the placeholder source address (`OPENMMI_SOURCE_URL`, see `view.rs`).
++/// (`OPENP2000_BUILD_SHA`, `OPENP2000_BUILD_DATE`; "dev" and a dash without), and
++/// the placeholder source address (`OPENP2000_SOURCE_URL`, see `view.rs`).
+ fn about_facts() -> livi_ui_model::settings::view::Facts {
+-    let year = option_env!("OPENMMI_BUILD_DATE").and_then(|d| d.get(..4)).filter(|y| *y > "2025");
++    let year = option_env!("OPENP2000_BUILD_DATE").and_then(|d| d.get(..4)).filter(|y| *y > "2025");
+     livi_ui_model::settings::view::Facts {
+         name: env!("CARGO_PKG_DESCRIPTION").into(),
+-        homepage: livi_ui_model::settings::view::OPENMMI_SOURCE_URL.into(),
+-        source: livi_ui_model::settings::view::OPENMMI_SOURCE_URL.into(),
++        homepage: livi_ui_model::settings::view::OPENP2000_SOURCE_URL.into(),
++        source: livi_ui_model::settings::view::OPENP2000_SOURCE_URL.into(),
+         copyright: year.map_or("© 2025 Lasse Heitgres".into(), |y| format!("© 2025–{y} Lasse Heitgres")),
+         license: env!("CARGO_PKG_LICENSE").into(),
+         version: env!("CARGO_PKG_VERSION").into(),
+-        sha: option_env!("OPENMMI_BUILD_SHA").unwrap_or("dev").into(),
+-        build_date: option_env!("OPENMMI_BUILD_DATE").unwrap_or_default().into(),
+-        openmmi_version: option_env!("OPENMMI_VERSION").unwrap_or("0.1.0").into(),
+-        openmmi_copyright: match year.filter(|y| *y > "2026") {
+-            Some(y) => format!("© 2026–{y} Yoni Gozman (OpenMMI)"),
+-            None => "© 2026 Yoni Gozman (OpenMMI)".into(),
++        sha: option_env!("OPENP2000_BUILD_SHA").unwrap_or("dev").into(),
++        build_date: option_env!("OPENP2000_BUILD_DATE").unwrap_or_default().into(),
++        openp2000_version: option_env!("OPENP2000_VERSION").unwrap_or("0.1.0").into(),
++        openp2000_copyright: match year.filter(|y| *y > "2026") {
++            Some(y) => format!("© 2026–{y} Yoni Gozman (OpenP2000)"),
++            None => "© 2026 Yoni Gozman (OpenP2000)".into(),
+         },
+         ..Default::default()
+     }
+ }
+ 
+-/// `--check`: a mock of the files About reads (`OPENMMI_INFO_ROOT`), written
++/// `--check`: a mock of the files About reads (`OPENP2000_INFO_ROOT`), written
+ /// into the output directory the way the unit has them.
+ fn info_test_files(output: &Path) -> std::io::Result<()> {
+     let dir = output.join("info-test");
+@@ -1791,7 +1791,7 @@ fn info_test_files(output: &Path) -> std::io::Result<()> {
+         "6,120,5000000,-;Bluetooth: hci0: RTL: examining hci_ver=0a hci_rev=000b lmp_ver=0a lmp_subver=8761\n6,122,5200000,-;Bluetooth: hci0: RTL: loading rtl_bt/rtl8761b_fw.bin\n6,124,5400000,-;Bluetooth: hci0: RTL: fw version 0xdfc6d922\n6,200,9000000,-;rtw_8821cu 2-1:1.0: Firmware version 24.11.0, H2C version 12\n",
+     )?;
+     put("newroot/var/lib/dpkg/status", "Package: bluez\nStatus: install ok installed\nVersion: 5.82-1\n\n")?;
+-    put("carry/hostapd.conf", "interface=wlan0\nssid=OpenMMI-CIC\nwpa_passphrase=not-shown\n")?;
++    put("carry/hostapd.conf", "interface=wlan0\nssid=OpenP2000-CIC\nwpa_passphrase=not-shown\n")?;
+     put("proc/uptime", "7512.31 14000.00\n")?;
+     std::fs::create_dir_all(dir.join("sys/class/net/wlan0/device"))?;
+     std::os::unix::fs::symlink(
+@@ -1799,7 +1799,7 @@ fn info_test_files(output: &Path) -> std::io::Result<()> {
+         dir.join("sys/class/net/wlan0/device/driver"),
+     )?;
+     // SAFETY: before any other thread exists (called from main, before the UI is built).
+-    unsafe { std::env::set_var("OPENMMI_INFO_ROOT", &dir) };
++    unsafe { std::env::set_var("OPENP2000_INFO_ROOT", &dir) };
+     Ok(())
+ }
+ 
+@@ -1826,15 +1826,15 @@ fn about_checks(
+     assert_eq!(value("BlueZ").as_deref(), Some("5.82"));
+     assert_eq!(value("Wi-Fi driver").as_deref(), Some("rtw_8821cu"));
+     assert_eq!(value("Wi-Fi firmware").as_deref(), Some("24.11.0"));
+-    assert_eq!(value("Wi-Fi network").as_deref(), Some("OpenMMI-CIC"));
++    assert_eq!(value("Wi-Fi network").as_deref(), Some("OpenP2000-CIC"));
+     assert_eq!(value("Uptime").as_deref(), Some("2 h 5 min"));
+     assert!(c.borrow().rows.iter().any(|r| r.value.contains("Lasse Heitgres")), "the LIVI credit stays");
+-    assert_eq!(value("OpenMMI").map(|v| v.starts_with("0.1.0")), Some(true), "OpenMMI's own version");
++    assert_eq!(value("OpenP2000").map(|v| v.starts_with("0.1.0")), Some(true), "OpenP2000's own version");
+     assert_eq!(value("LIVI").as_deref(), Some(env!("CARGO_PKG_VERSION")), "LIVI's version beside it");
+-    assert_eq!(value("Copyright").as_deref(), Some("© 2026 Yoni Gozman (OpenMMI)"));
++    assert_eq!(value("Copyright").as_deref(), Some("© 2026 Yoni Gozman (OpenP2000)"));
+     assert!(value("LIVI copyright").is_some_and(|v| v.contains("Lasse Heitgres")));
+-    assert_eq!(value("URL").as_deref(), Some("https://github.com/gozmanyoni/OpenMMI"), "OpenMMI's own (placeholder) address");
+-    assert_eq!(value("Source code").as_deref(), Some("https://github.com/gozmanyoni/OpenMMI"));
++    assert_eq!(value("URL").as_deref(), Some("https://github.com/gozmanyoni/OpenP2000"), "OpenP2000's own (placeholder) address");
++    assert_eq!(value("Source code").as_deref(), Some("https://github.com/gozmanyoni/OpenP2000"));
+     assert_eq!(value("Based on").as_deref(), Some("LIVI by Lasse Heitgres (https://github.com/f-io/LIVI)"));
+     assert_eq!(value("License").as_deref(), Some(env!("CARGO_PKG_LICENSE")));
+     assert!(c.borrow().rows.iter().all(|r| !r.value.contains("not-shown")), "no passphrase");
+@@ -1856,25 +1856,25 @@ fn about_checks(
+     Ok(())
+ }
+ 
+-/// `--check`: a fake `openmmi-services` (it writes the pairing code like the server) and a fake
++/// `--check`: a fake `openp2000-services` (it writes the pairing code like the server) and a fake
+ /// server file in the output directory, so that Settings > System > Web interface exists and its
+ /// effects can be read back. The page is hidden where the server is not installed.
+ fn web_setting_test_files(output: &Path) -> std::io::Result<()> {
+     let dir = output.join("web-setting-test");
+     let _ = std::fs::remove_dir_all(&dir);
+     std::fs::create_dir_all(&dir)?;
+-    let ctl = dir.join("openmmi-services");
++    let ctl = dir.join("openp2000-services");
+     std::fs::write(
+         &ctl,
+         "echo \"$@\" >> \"$0.calls\"\nif [ \"$1\" = start ]; then mkdir -p \"$0.run\"; echo 482913 > \"$0.run/pair-code\"; else rm -rf \"$0.run\"; fi\n",
+     )?;
+-    std::fs::write(dir.join("openmmi-webui"), "")?;
++    std::fs::write(dir.join("openp2000-webui"), "")?;
+     // SAFETY: before any other thread exists (called from main, before the UI is built).
+     unsafe {
+-        std::env::set_var("OPENMMI_WEBUI_CTL", &ctl);
+-        std::env::set_var("OPENMMI_WEBUI_BIN", dir.join("openmmi-webui"));
+-        std::env::set_var("OPENMMI_WEBUI_FILE", dir.join("state/webui.conf"));
+-        std::env::set_var("OPENMMI_WEBUI_PAIR", dir.join("openmmi-services.run/pair-code"));
++        std::env::set_var("OPENP2000_WEBUI_CTL", &ctl);
++        std::env::set_var("OPENP2000_WEBUI_BIN", dir.join("openp2000-webui"));
++        std::env::set_var("OPENP2000_WEBUI_FILE", dir.join("state/webui.conf"));
++        std::env::set_var("OPENP2000_WEBUI_PAIR", dir.join("openp2000-services.run/pair-code"));
+     }
+     Ok(())
+ }
+@@ -1887,12 +1887,12 @@ fn web_setting_checks(
+     capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+ ) -> Result<(), Box<dyn std::error::Error>> {
+     use livi_ui_model::settings::web_setting;
+-    let dir = std::env::var_os("OPENMMI_WEBUI_CTL")
++    let dir = std::env::var_os("OPENP2000_WEBUI_CTL")
+         .map(PathBuf::from)
+         .and_then(|p| p.parent().map(Path::to_path_buf))
+         .ok_or("no web setting test files")?;
+     let file = dir.join("state/webui.conf");
+-    let calls = || std::fs::read_to_string(dir.join("openmmi-services.calls")).unwrap_or_default();
++    let calls = || std::fs::read_to_string(dir.join("openp2000-services.calls")).unwrap_or_default();
+     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+     let value_of = |label: &str| c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.value.clone());
+     let title = || ui.global::<SettingsState>().get_title().to_string();
+@@ -1913,7 +1913,7 @@ fn web_setting_checks(
+     assert_eq!(std::fs::read_to_string(&file)?, web_setting::render(true));
+     assert!(!file.with_extension("conf.tmp").exists(), "temporary file renamed away");
+     assert_eq!(calls(), "start web\n");
+-    assert_eq!(value_of("Address").as_deref(), Some("http://openmmi.local  (192.168.43.1)"));
++    assert_eq!(value_of("Address").as_deref(), Some("http://openp2000.local  (192.168.43.1)"));
+     assert_eq!(value_of("Pairing code").as_deref(), Some("482913"));
+     assert_eq!(title(), "Web interface", "no status text after a good start");
+     capture("web-interface-on")?;
+@@ -1924,11 +1924,11 @@ fn web_setting_checks(
+     assert_eq!(calls(), "start web\nstop web\n");
+     assert_eq!(value_of("Pairing code").as_deref(), Some("-"), "the code goes with the server");
+     // a failing script is shown
+-    std::fs::write(dir.join("openmmi-services"), "echo boom >&2; exit 3\n")?;
++    std::fs::write(dir.join("openp2000-services"), "echo boom >&2; exit 3\n")?;
+     tap(ui, "Enter")?;
+     assert!(web_setting::wait_idle(Duration::from_secs(10)));
+     c.borrow_mut().redraw_settings(ui);
+-    assert_eq!(title(), "Web interface - failed: openmmi-services exit 3");
++    assert_eq!(title(), "Web interface - failed: openp2000-services exit 3");
+     assert_eq!(value_of("Pairing code").as_deref(), Some("not running"));
+     capture("web-interface-error")?;
+     // leave: Back twice to the root
+@@ -1961,9 +1961,9 @@ fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
+     )?;
+     // SAFETY: before any other thread exists (called from main, before the UI is built).
+     unsafe {
+-        std::env::set_var("OPENMMI_MCU_READY", &tool);
+-        std::env::set_var("OPENMMI_CAR_SETTINGS_FILE", dir.join("state/car-settings.conf"));
+-        std::env::set_var("OPENMMI_CAR_SETTINGS_DEFAULT", dir.join("etc-car-settings.conf"));
++        std::env::set_var("OPENP2000_MCU_READY", &tool);
++        std::env::set_var("OPENP2000_CAR_SETTINGS_FILE", dir.join("state/car-settings.conf"));
++        std::env::set_var("OPENP2000_CAR_SETTINGS_DEFAULT", dir.join("etc-car-settings.conf"));
+     }
+     Ok(())
+ }
+@@ -1978,7 +1978,7 @@ fn car_setting_checks(
+     capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+ ) -> Result<(), Box<dyn std::error::Error>> {
+     use livi_ui_model::settings::car_setting;
+-    let dir = std::env::var_os("OPENMMI_MCU_READY")
++    let dir = std::env::var_os("OPENP2000_MCU_READY")
+         .map(PathBuf::from)
+         .and_then(|p| p.parent().map(Path::to_path_buf))
+         .ok_or("no car setting test files")?;
+@@ -2092,8 +2092,8 @@ fn call_audio_test_files(output: &Path) -> std::io::Result<()> {
+     std::fs::write(dir.join("etc-call-audio.conf"), "ECHO_CANCELLER=aecm\nMIC_BOOST_DB=12\n")?;
+     // SAFETY: before any other thread exists (called from main, before the UI is built).
+     unsafe {
+-        std::env::set_var("OPENMMI_CALL_AUDIO_FILE", dir.join("state/call-audio.conf"));
+-        std::env::set_var("OPENMMI_CALL_AUDIO_DEFAULT", dir.join("etc-call-audio.conf"));
++        std::env::set_var("OPENP2000_CALL_AUDIO_FILE", dir.join("state/call-audio.conf"));
++        std::env::set_var("OPENP2000_CALL_AUDIO_DEFAULT", dir.join("etc-call-audio.conf"));
+     }
+     Ok(())
+ }
+@@ -2106,7 +2106,7 @@ fn call_audio_checks(
+     c: &Rc<RefCell<Controller>>,
+     capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+ ) -> Result<(), Box<dyn std::error::Error>> {
+-    let file = std::env::var_os("OPENMMI_CALL_AUDIO_FILE")
++    let file = std::env::var_os("OPENP2000_CALL_AUDIO_FILE")
+         .map(PathBuf::from)
+         .ok_or("no call audio test files")?;
+     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+@@ -2208,7 +2208,7 @@ fn call_audio_checks(
+     Ok(())
+ }
+ 
+-/// `--check`: a fake `openmmi-dsp` and the equalizer files in the output
++/// `--check`: a fake `openp2000-dsp` and the equalizer files in the output
+ /// directory, so that the Equalizer page exists and its effects can be read
+ /// back. Sending starts switched off (no enable file), as in the image.
+ fn dsp_eq_test_files(output: &Path) -> std::io::Result<()> {
+@@ -2216,7 +2216,7 @@ fn dsp_eq_test_files(output: &Path) -> std::io::Result<()> {
+     let dir = output.join("dsp-eq-test");
+     let _ = std::fs::remove_dir_all(&dir);
+     std::fs::create_dir_all(&dir)?;
+-    let tool = dir.join("openmmi-dsp");
++    let tool = dir.join("openp2000-dsp");
+     std::fs::write(
+         &tool,
+         "#!/bin/sh\necho \"$@\" >> \"$0.calls\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --file ] && f=$2; shift; done\ngrep '^EQ ' \"$f\" >> \"$0.calls\"\n",
+@@ -2224,10 +2224,10 @@ fn dsp_eq_test_files(output: &Path) -> std::io::Result<()> {
+     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))?;
+     // SAFETY: before any other thread exists (called from main, before the UI is built).
+     unsafe {
+-        std::env::set_var("OPENMMI_DSP_TOOL", &tool);
+-        std::env::set_var("OPENMMI_DSP_FILE", dir.join("state/dsp-eq.conf"));
+-        std::env::set_var("OPENMMI_DSP_ENABLE", dir.join("dsp-eq.enable"));
+-        std::env::set_var("OPENMMI_DSP_DEBOUNCE_MS", "100");
++        std::env::set_var("OPENP2000_DSP_TOOL", &tool);
++        std::env::set_var("OPENP2000_DSP_FILE", dir.join("state/dsp-eq.conf"));
++        std::env::set_var("OPENP2000_DSP_ENABLE", dir.join("dsp-eq.enable"));
++        std::env::set_var("OPENP2000_DSP_DEBOUNCE_MS", "100");
+     }
+     Ok(())
+ }
+@@ -2241,10 +2241,10 @@ fn dsp_eq_checks(
+     capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+ ) -> Result<(), Box<dyn std::error::Error>> {
+     use livi_ui_model::settings::dsp_eq;
+-    let tool = std::env::var_os("OPENMMI_DSP_TOOL").map(PathBuf::from).ok_or("no equalizer test files")?;
++    let tool = std::env::var_os("OPENP2000_DSP_TOOL").map(PathBuf::from).ok_or("no equalizer test files")?;
+     let dir = tool.parent().map(Path::to_path_buf).ok_or("no equalizer test dir")?;
+     let file = dir.join("state/dsp-eq.conf");
+-    let calls = || std::fs::read_to_string(dir.join("openmmi-dsp.calls")).unwrap_or_default();
++    let calls = || std::fs::read_to_string(dir.join("openp2000-dsp.calls")).unwrap_or_default();
+     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+     let value_of = |label: &str| c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.value.clone());
+     let title = || ui.global::<SettingsState>().get_title().to_string();
+@@ -2567,7 +2567,7 @@ fn artwork_checks(
+ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let mut width = 1280;
+     let mut height = 480;
+-    let mut output = PathBuf::from("/tmp/openmmi-ui");
++    let mut output = PathBuf::from("/tmp/openp2000-ui");
+     let mut interactive = false;
+     let mut checking = false;
+     let mut partial = false;
+@@ -2582,7 +2582,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let mut telemetry = night_wire::TELEMETRY.to_string();
+     let mut reverse_cfg = reverse::Config::default();
+     trace::init(
+-        std::env::var_os("OPENMMI_STARTUP_TRACE").is_some()
++        std::env::var_os("OPENP2000_STARTUP_TRACE").is_some()
+             || std::env::args().any(|a| a == "--startup-trace"),
+     );
+     let mut args = std::env::args().skip(1);
+@@ -2618,7 +2618,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             "--no-headlight-night" => headlight_night = false,
+             // Core's telemetry port for that.
+             "--telemetry" => telemetry = args.next().ok_or("--telemetry needs host:port")?,
+-            // Reverse view (`openmmi/reverse.rs`); the defaults are the
++            // Reverse view (`openp2000/reverse.rs`); the defaults are the
+             // unproven assumptions, each flipped by one of these.
+             // The MCU steering side that means left (default 0).
+             "--steering-left-side" => {
+@@ -2673,11 +2673,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+                 bake = Some(PathBuf::from(args.next().ok_or("--bake-art needs a directory")?))
+             }
+             // Print monotonic start-up phase timestamps to stderr
+-            // (also enabled by the environment variable OPENMMI_STARTUP_TRACE).
++            // (also enabled by the environment variable OPENP2000_STARTUP_TRACE).
+             "--startup-trace" => {}
+             "--help" => {
+                 println!(
+-                    "openmmi_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--reverse-see-through] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}"
++                    "openp2000_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black] [--no-headlight-night] [--telemetry HOST:PORT]] [--steering-left-side 0|1] [--radar-front-first|--radar-rear-first] [--radar-order A,B,C,D] [--radar-larger-closer] [--radar-max N] [--radar-step-cm N] [--reverse-see-through] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}, {{\"signal\":\"reverse\",\"on\":true}}, {{\"signal\":\"steering\",\"side\":0,\"step\":10}}, {{\"signal\":\"radar\",\"d\":[0,0,0,0,6,6,0,0]}}"
+                 );
+                 return Ok(());
+             }
+@@ -2739,8 +2739,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     use_prescaled_art(&ui);
+     trace::mark("use_prescaled_art total");
+     window.set_size(PhysicalSize::new(width, height));
+-    ui.set_product_name("OpenMMI".into());
+-    ui.set_app("OpenMMI".into());
++    ui.set_product_name("OpenP2000".into());
++    ui.set_app("OpenP2000".into());
+     ui.set_clock("11:05".into());
+     ui.set_phone(PhoneState::None);
+     ui.set_track_title("No media playing".into());
+@@ -3029,7 +3029,7 @@ fn run_with_core(
+             Some(left) => match rx.recv_timeout(left) {
+                 Ok(msg) => msg,
+                 Err(RecvTimeoutError::Timeout) => {
+-                    eprintln!("openmmi-ui: no state from core yet; showing the UI");
++                    eprintln!("openp2000-ui: no state from core yet; showing the UI");
+                     hold.release();
+                     HOLD.with(|h| h.set(false));
+                     let c = controller.borrow();
+@@ -3062,11 +3062,11 @@ fn run_with_core(
+                 connecting.tick(std::time::Instant::now());
+             }
+             Msg::InputClosed => {
+-                eprintln!("openmmi-ui: key input closed; running without keys");
++                eprintln!("openp2000-ui: key input closed; running without keys");
+                 continue;
+             }
+             Msg::Connected(c) => {
+-                eprintln!("openmmi-ui: connected to core");
++                eprintln!("openp2000-ui: connected to core");
+                 last_loss.clear();
+                 controller.borrow_mut().core = Some(c.clone());
+                 client = Some(c);
+@@ -3074,7 +3074,7 @@ fn run_with_core(
+             }
+             Msg::Gone(reason) => {
+                 if reason != last_loss {
+-                    eprintln!("openmmi-ui: core is gone: {reason}");
++                    eprintln!("openp2000-ui: core is gone: {reason}");
+                     last_loss = reason;
+                 }
+                 client = None;
+@@ -3135,7 +3135,7 @@ fn run_with_core(
+                         Route::Ui(_) if pressed && reversing.on() => continue,
+                         Route::Ui(key) => {
+                             if let Err(e) = dispatch(ui, key, pressed) {
+-                                eprintln!("openmmi-ui: {e}");
++                                eprintln!("openp2000-ui: {e}");
+                             }
+                         }
+                         Route::Leave => controller.borrow_mut().home(ui),
+@@ -3584,7 +3584,7 @@ mod framebuffer_tests {
+ 
+     #[test]
+     fn framebuffer_writes_honor_visible_offset_stride_and_rgb565_fields() {
+-        let path = std::env::temp_dir().join(format!("openmmi-fb-{}.bin", std::process::id()));
++        let path = std::env::temp_dir().join(format!("openp2000-fb-{}.bin", std::process::id()));
+         std::fs::write(&path, [0xcc; 64]).unwrap();
+         let fb = LinuxFramebuffer {
+             file: std::fs::OpenOptions::new()
+@@ -3657,7 +3657,7 @@ mod framebuffer_tests {
+ 
+     #[test]
+     fn with_core_untouched_pixels_are_holes_for_the_video_layer() {
+-        let path = std::env::temp_dir().join(format!("openmmi-fb-holes-{}.bin", std::process::id()));
++        let path = std::env::temp_dir().join(format!("openp2000-fb-holes-{}.bin", std::process::id()));
+         std::fs::write(&path, [0xcc; 8]).unwrap();
+         let field = |offset| FbBitfield {
+             offset,
+@@ -3815,7 +3815,7 @@ mod framebuffer_tests {
+ 
+     #[test]
+     fn a_raw_framebuffer_file_is_bgra_rows_and_keeps_what_was_there() {
+-        let name = format!("openmmi-fb-raw-{}.bin", std::process::id());
++        let name = format!("openp2000-fb-raw-{}.bin", std::process::id());
+         let path = std::env::temp_dir().join(name);
+         std::fs::write(&path, [0xaa; 6]).unwrap();
+         let fb = LinuxFramebuffer::raw(&path, 2, 2).unwrap();
+diff --git a/native/crates/livi-ui/examples/p2000-art/prescale.py b/native/crates/livi-ui/examples/p2000-art/prescale.py
+index f9f2250d..772ba15f 100644
+--- a/native/crates/livi-ui/examples/p2000-art/prescale.py
++++ b/native/crates/livi-ui/examples/p2000-art/prescale.py
+@@ -90,7 +90,7 @@ def write_png(path, w, h, rgba):
+ def omart(w, h, rgba):
+     """The run-time file: the pixels the example used to get by decoding the PNG
+     and premultiplying (c * a + 127) // 255, laid out as documented in
+-    openmmi_simulator.rs (`OMA1`, width, height, format 1 = RGBA8 premultiplied, box width, box
++    openp2000_simulator.rs (`OMA1`, width, height, format 1 = RGBA8 premultiplied, box width, box
+     height, zero padding to 64 bytes, then the pixels)."""
+     out = bytearray(struct.pack("<4sIIIII", b"OMA1", w, h, 1, w, h)).ljust(64, b"\0")
+     for i in range(w * h):
+diff --git a/native/crates/livi-ui/src/main.rs b/native/crates/livi-ui/src/main.rs
+index edf5f74c..38b6f704 100644
+--- a/native/crates/livi-ui/src/main.rs
++++ b/native/crates/livi-ui/src/main.rs
+@@ -610,7 +610,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+ }
+ 
+ #[cfg(test)]
+-mod openmmi_tests {
++mod openp2000_tests {
+     use super::*;
+ 
+     #[test]
+diff --git a/native/crates/livi-ui/src/secondary.rs b/native/crates/livi-ui/src/secondary.rs
+index da94836a..78628478 100644
+--- a/native/crates/livi-ui/src/secondary.rs
++++ b/native/crates/livi-ui/src/secondary.rs
+@@ -31,7 +31,7 @@ fn title(screen: Screen) -> String {
+         match screen {
+             Screen::Cluster => "Cluster".into(),
+             Screen::Aux => "Auxiliary".into(),
+-            Screen::Main => "OpenMMI".into(),
++            Screen::Main => "OpenP2000".into(),
+         }
+     }
+ }
+diff --git a/native/crates/livi-ui/src/settings_ui.rs b/native/crates/livi-ui/src/settings_ui.rs
+index e2bda1ed..08092207 100644
+--- a/native/crates/livi-ui/src/settings_ui.rs
++++ b/native/crates/livi-ui/src/settings_ui.rs
+@@ -176,7 +176,7 @@ fn act(
+     let changes = livi_ui_model::settings::call_audio::take(changes);
+     // The Car Setting page's values are the vehicle's, not core's: saved and sent to the MCU here.
+     let changes = livi_ui_model::settings::car_setting::take(changes, redraw_later(weak, client));
+-    // OpenMMI SSH access: run by /bin/p2000-ssh outside the root, not core's configuration.
++    // OpenP2000 SSH access: run by /bin/p2000-ssh outside the root, not core's configuration.
+     let changes = ssh_access::take(changes, redraw_later(weak, client));
+     // The Equalizer page's values are the MCU's DSP's: saved here, sent only when sending is enabled.
+     let changes = livi_ui_model::settings::dsp_eq::take(changes, redraw_later(weak, client));
+diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
+index ad4f2f6a..25395565 100644
+--- a/native/crates/livi-ui/ui/app.slint
++++ b/native/crates/livi-ui/ui/app.slint
+@@ -21,7 +21,7 @@ import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.sl
+ export { Art, HomeTile, MapViewport, Theme, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, MediaText, Press, DabState, StationData, DashState, GaugeData, CapData, TrailData, LabelData, OverlayState, MaskData, ReverseState, ReversePath, ReverseShape }
+ 
+ export component AppWindow inherits Window {
+-    in property <string> product-name: "OpenMMI";
++    in property <string> product-name: "OpenP2000";
+     // Explicitly opt-in simulator surface; never represents a connected phone.
+     in-out property <bool> simulator-replay-active: false;
+     in property <image> simulator-replay-image;
+diff --git a/native/crates/livi-ui/ui/assets/README.md b/native/crates/livi-ui/ui/assets/README.md
+index ad202455..2c3367f4 100644
+--- a/native/crates/livi-ui/ui/assets/README.md
++++ b/native/crates/livi-ui/ui/assets/README.md
+@@ -1,4 +1,4 @@
+-# OpenMMI ID6 visual assets
++# OpenP2000 ID6 visual assets
+ 
+ ## BMW roundel
+ 
+@@ -64,6 +64,6 @@ with margin. No words, numbers, badges, UI frame or other objects. Intended as a
+ 
+ ## Native vector artwork
+ 
+-`id6-backdrop.svg`, `id6-note.svg` and `id6-flag.svg` are original OpenMMI vector artwork under
++`id6-backdrop.svg`, `id6-note.svg` and `id6-flag.svg` are original OpenP2000 vector artwork under
+ GPL-3.0-or-later. UI fonts and small category icons continue to use the existing
+ bundled LIVI assets. No proprietary BMW font or map dataset is included.
+diff --git a/native/crates/livi-ui/ui/assets/id6-backdrop.svg b/native/crates/livi-ui/ui/assets/id6-backdrop.svg
+index e82b4422..637d4607 100644
+--- a/native/crates/livi-ui/ui/assets/id6-backdrop.svg
++++ b/native/crates/livi-ui/ui/assets/id6-backdrop.svg
+@@ -1,2 +1,2 @@
+-<!-- Original OpenMMI artwork. SPDX-License-Identifier: GPL-3.0-or-later -->
++<!-- Original OpenP2000 artwork. SPDX-License-Identifier: GPL-3.0-or-later -->
+ <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 600" preserveAspectRatio="none"><defs><linearGradient id="base" x2="0" y2="1"><stop stop-color="#050507"/><stop offset=".48" stop-color="#0b0b10"/><stop offset=".72" stop-color="#27282e"/><stop offset=".8" stop-color="#08090c"/><stop offset="1" stop-color="#010103"/></linearGradient><linearGradient id="silver" x2="0" y2="1"><stop stop-color="#717780" stop-opacity=".04"/><stop offset=".85" stop-color="#858b93" stop-opacity=".08"/><stop offset="1" stop-color="#0a0b10" stop-opacity=".12"/></linearGradient></defs><path fill="url(#base)" d="M0 0h1600v600H0z"/><path fill="url(#silver)" d="M0 345C420 280 900 60 1600 70V154C870 150 470 370 0 465Z"/><path fill="#010105" fill-opacity=".25" d="M0 397C490 328 860 180 1600 110V198C940 234 438 400 0 474Z"/><path fill="none" stroke="#7b828b" stroke-opacity=".24" d="M0 409C540 358 1030 370 1600 451"/></svg>
+\ No newline at end of file
+diff --git a/native/crates/livi-ui/ui/assets/id6-flag.svg b/native/crates/livi-ui/ui/assets/id6-flag.svg
+index 231823ec..9ff3d25a 100644
+--- a/native/crates/livi-ui/ui/assets/id6-flag.svg
++++ b/native/crates/livi-ui/ui/assets/id6-flag.svg
+@@ -1,2 +1,2 @@
+-<!-- Original OpenMMI artwork. SPDX-License-Identifier: GPL-3.0-or-later -->
++<!-- Original OpenP2000 artwork. SPDX-License-Identifier: GPL-3.0-or-later -->
+ <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><g fill="white" transform="rotate(-13 16 16)"><path d="M6 3h2v27H6z"/><path d="M8 4h6v5H8zm12 0h6v5h-6zm-6 5h6v5h-6zm12 0h4v5h-4zM8 14h6v5H8zm12 0h6v5h-6z"/><path d="M8 3h23v17H8v-1h22V4H8z"/></g></svg>
+\ No newline at end of file
+diff --git a/native/crates/livi-ui/ui/assets/id6-note.svg b/native/crates/livi-ui/ui/assets/id6-note.svg
+index 15d422dc..4459c583 100644
+--- a/native/crates/livi-ui/ui/assets/id6-note.svg
++++ b/native/crates/livi-ui/ui/assets/id6-note.svg
+@@ -1,2 +1,2 @@
+-<!-- Original OpenMMI artwork. SPDX-License-Identifier: GPL-3.0-or-later -->
++<!-- Original OpenP2000 artwork. SPDX-License-Identifier: GPL-3.0-or-later -->
+ <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220"><defs><linearGradient id="metal" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#eff6ff"/><stop offset=".28" stop-color="#a3b3c2"/><stop offset=".46" stop-color="#344351"/><stop offset=".55" stop-color="#b8c8d3"/><stop offset="1" stop-color="#182731"/></linearGradient><path id="note" d="M78 60 173 38V158c0 20-45 30-49 11-4-17 19-29 34-23V82l-65 15v77c0 24-48 31-51 10-3-15 19-28 36-23Zm15 13v9l65-16v-9Z"/></defs><use href="#note" transform="translate(4 6)" fill="#020509" stroke="#020509" stroke-width="4"/><use href="#note" fill="url(#metal)" stroke="#9eacb7" stroke-width="1.3"/></svg>
+\ No newline at end of file
+diff --git a/native/crates/livi-ui/ui/home.slint b/native/crates/livi-ui/ui/home.slint
+index 1b8e72ca..0d4b0998 100644
+--- a/native/crates/livi-ui/ui/home.slint
++++ b/native/crates/livi-ui/ui/home.slint
+@@ -176,7 +176,7 @@ component Id6Tile inherits Rectangle {
+             x: 28px * root.s;
+             y: parent.height - 60px * root.s;
+             width: parent.width - 56px * root.s;
+-            text: "Configure your OpenMMI";
++            text: "Configure your OpenP2000";
+             color: Theme.text;
+             font-size: 25px * root.s;
+             overflow: elide;
+diff --git a/native/crates/livi-ui/ui/reverse.slint b/native/crates/livi-ui/ui/reverse.slint
+index 7c027021..84142558 100644
+--- a/native/crates/livi-ui/ui/reverse.slint
++++ b/native/crates/livi-ui/ui/reverse.slint
+@@ -9,7 +9,7 @@
+ // everything while reverse is engaged. No animations and no timers: it is
+ // redrawn only when one of these properties changes, and it does not exist
+ // while hidden. All the geometry except the car's drawing is computed by the
+-// platform (OpenMMI: examples/openmmi/reverse.rs) as path commands in tight
++// platform (OpenP2000: examples/openp2000/reverse.rs) as path commands in tight
+ // boxes: the software renderer rasterises a Path over its whole box, so a
+ // box is kept as small as its shape.
+ 
+diff --git a/native/crates/livi-ui/ui/theme.slint b/native/crates/livi-ui/ui/theme.slint
+index 079033f1..7ff944bd 100644
+--- a/native/crates/livi-ui/ui/theme.slint
++++ b/native/crates/livi-ui/ui/theme.slint
+@@ -30,7 +30,7 @@ export global Theme {
+ // Vector artwork drawn on the home screen. Slint's software renderer
+ // rasterises an SVG source again on every draw that touches it, so a software
+ // platform may replace these with bitmaps made once, at the sizes below
+-// (see examples/openmmi_simulator.rs). The defaults are the vector sources,
++// (see examples/openp2000_simulator.rs). The defaults are the vector sources,
+ // which the GPU desktop keeps.
+ //
+ // Every default is a binding on `sources` rather than a constant, on purpose.
+diff --git a/native/crates/livi-video-player/Cargo.toml b/native/crates/livi-video-player/Cargo.toml
+index 8e861848..24fb5ea4 100644
+--- a/native/crates/livi-video-player/Cargo.toml
++++ b/native/crates/livi-video-player/Cargo.toml
+@@ -20,11 +20,11 @@ gstreamer-video = { version = "0.25", features = ["v1_24"], optional = true }
+ # P2000: LIVI_GST_SINK=arkfb shows decoded dmabufs on the ARK LCD video layer.
+ [target.'cfg(target_os = "linux")'.dependencies]
+ gstreamer-video = { version = "0.25", features = ["v1_24"], optional = true }
+-openmmi-arkfb = { path = "../openmmi-arkfb", optional = true }
++openp2000-arkfb = { path = "../openp2000-arkfb", optional = true }
+ 
+ [features]
+ window-view = ["dep:gstreamer-video"]
+-arkfb-sink = ["dep:gstreamer-video", "dep:openmmi-arkfb"]
++arkfb-sink = ["dep:gstreamer-video", "dep:openp2000-arkfb"]
+ 
+ [[example]]
+ name = "arkfb_smoke"
+diff --git a/native/crates/livi-video-player/src/arkfb.rs b/native/crates/livi-video-player/src/arkfb.rs
+index 4fadae0c..33f293dc 100644
+--- a/native/crates/livi-video-player/src/arkfb.rs
++++ b/native/crates/livi-video-player/src/arkfb.rs
+@@ -20,9 +20,9 @@ use gstreamer as gst;
+ use gstreamer::prelude::*;
+ use gstreamer_app as gst_app;
+ use gstreamer_video as gst_video;
+-use openmmi_arkfb::device::FbLayer;
+-use openmmi_arkfb::format::{CapsFields, Geometry, PlaneInput, Planes, parse_caps, plane_layout};
+-use openmmi_arkfb::presenter::Presenter;
++use openp2000_arkfb::device::FbLayer;
++use openp2000_arkfb::format::{CapsFields, Geometry, PlaneInput, Planes, parse_caps, plane_layout};
++use openp2000_arkfb::presenter::Presenter;
+ use std::os::fd::RawFd;
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::{Arc, Mutex, Weak};
+diff --git a/native/crates/openmmi-ark-video/Cargo.toml b/native/crates/openp2000-ark-video/Cargo.toml
+similarity index 62%
+rename from native/crates/openmmi-ark-video/Cargo.toml
+rename to native/crates/openp2000-ark-video/Cargo.toml
+index ddb54d41..d16b58ae 100644
+--- a/native/crates/openmmi-ark-video/Cargo.toml
++++ b/native/crates/openp2000-ark-video/Cargo.toml
+@@ -1,5 +1,5 @@
+ [package]
+-name = "openmmi-ark-video"
++name = "openp2000-ark-video"
+ version = "0.1.0"
+ edition.workspace = true
+ license.workspace = true
+@@ -9,5 +9,5 @@ libc.workspace = true
+ sha2.workspace = true
+ 
+ [[bin]]
+-name = "openmmi-h264"
+-path = "src/bin/openmmi-h264.rs"
++name = "openp2000-h264"
++path = "src/bin/openp2000-h264.rs"
+diff --git a/native/crates/openmmi-ark-video/src/bin/openmmi-h264.rs b/native/crates/openp2000-ark-video/src/bin/openp2000-h264.rs
+similarity index 92%
+rename from native/crates/openmmi-ark-video/src/bin/openmmi-h264.rs
+rename to native/crates/openp2000-ark-video/src/bin/openp2000-h264.rs
+index 25a49aca..44bd6ecf 100644
+--- a/native/crates/openmmi-ark-video/src/bin/openmmi-h264.rs
++++ b/native/crates/openp2000-ark-video/src/bin/openp2000-h264.rs
+@@ -5,17 +5,17 @@
+ //! Prepare actual encoded CP/AA bytes for the common ARK decoder boundary.
+ //! `prepare` writes Annex-B for software replay, never claiming ASIC execution.
+ 
+-use openmmi_ark_video::legacy::{LIBMFC_SHA256, LegacyDecoder, verify_original_library};
+-use openmmi_ark_video::{H264Ingress, Source};
++use openp2000_ark_video::legacy::{LIBMFC_SHA256, LegacyDecoder, verify_original_library};
++use openp2000_ark_video::{H264Ingress, Source};
+ use std::io::Write;
+ use std::path::{Path, PathBuf};
+ 
+ const MAX_PACKET: usize = 16 * 1024 * 1024;
+ 
+ fn usage() -> &'static str {
+-    "openmmi-h264 prepare --source cp|aa --input FILE --output FILE [--config AVCC]\n\
+-     openmmi-h264 verify-library LIBMFC\n\
+-     openmmi-h264 hardware --source cp|aa --input FILE [--config AVCC] --library LIBMFC --allow-exclusive-hardware\n\
++    "openp2000-h264 prepare --source cp|aa --input FILE --output FILE [--config AVCC]\n\
++     openp2000-h264 verify-library LIBMFC\n\
++     openp2000-h264 hardware --source cp|aa --input FILE [--config AVCC] --library LIBMFC --allow-exclusive-hardware\n\
+      CP input uses the length width from avcC; AA input is Annex-B.\n\
+      Hardware mode requires ARM32 Linux and exclusive ownership of real ARK devices.\n\
+      It decodes but does not configure or qualify a framebuffer/display."
+@@ -143,7 +143,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
+ 
+ fn main() {
+     if let Err(error) = run() {
+-        eprintln!("openmmi-h264: {error}");
++        eprintln!("openp2000-h264: {error}");
+         std::process::exit(1);
+     }
+ }
+diff --git a/native/crates/openmmi-ark-video/src/framing.rs b/native/crates/openp2000-ark-video/src/framing.rs
+similarity index 100%
+rename from native/crates/openmmi-ark-video/src/framing.rs
+rename to native/crates/openp2000-ark-video/src/framing.rs
+diff --git a/native/crates/openmmi-ark-video/src/legacy.rs b/native/crates/openp2000-ark-video/src/legacy.rs
+similarity index 100%
+rename from native/crates/openmmi-ark-video/src/legacy.rs
+rename to native/crates/openp2000-ark-video/src/legacy.rs
+diff --git a/native/crates/openmmi-ark-video/src/lib.rs b/native/crates/openp2000-ark-video/src/lib.rs
+similarity index 100%
+rename from native/crates/openmmi-ark-video/src/lib.rs
+rename to native/crates/openp2000-ark-video/src/lib.rs
+diff --git a/native/crates/openmmi-ark-video/src/pool.rs b/native/crates/openp2000-ark-video/src/pool.rs
+similarity index 100%
+rename from native/crates/openmmi-ark-video/src/pool.rs
+rename to native/crates/openp2000-ark-video/src/pool.rs
+diff --git a/native/crates/openmmi-ark-video/src/presentation.rs b/native/crates/openp2000-ark-video/src/presentation.rs
+similarity index 100%
+rename from native/crates/openmmi-ark-video/src/presentation.rs
+rename to native/crates/openp2000-ark-video/src/presentation.rs
+diff --git a/native/crates/openmmi-ark-video/tests/cli.rs b/native/crates/openp2000-ark-video/tests/cli.rs
+similarity index 89%
+rename from native/crates/openmmi-ark-video/tests/cli.rs
+rename to native/crates/openp2000-ark-video/tests/cli.rs
+index c1d60b32..7c9add4a 100644
+--- a/native/crates/openmmi-ark-video/tests/cli.rs
++++ b/native/crates/openp2000-ark-video/tests/cli.rs
+@@ -13,7 +13,7 @@ impl Temp {
+     fn new() -> Self {
+         let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+         let path =
+-            std::env::temp_dir().join(format!("openmmi-video-{}-{serial}", std::process::id()));
++            std::env::temp_dir().join(format!("openp2000-video-{}-{serial}", std::process::id()));
+         std::fs::create_dir(&path).unwrap();
+         Self(path)
+     }
+@@ -39,7 +39,7 @@ fn both_cli_ingresses_emit_the_same_encoded_annex_b_and_never_claim_hardware() {
+     std::fs::write(temp.0.join("aa"), expected).unwrap();
+     for source in ["cp", "aa"] {
+         let output = temp.0.join(format!("{source}.h264"));
+-        let mut command = Command::new(env!("CARGO_BIN_EXE_openmmi-h264"));
++        let mut command = Command::new(env!("CARGO_BIN_EXE_openp2000-h264"));
+         command
+             .args(["prepare", "--source", source, "--input"])
+             .arg(temp.0.join(source))
+@@ -64,7 +64,7 @@ fn malformed_packets_never_publish_an_output_file() {
+     let temp = Temp::new();
+     std::fs::write(temp.0.join("bad"), [0, 0, 1]).unwrap();
+     let output = temp.0.join("bad.h264");
+-    let result = Command::new(env!("CARGO_BIN_EXE_openmmi-h264"))
++    let result = Command::new(env!("CARGO_BIN_EXE_openp2000-h264"))
+         .args(["prepare", "--source", "aa", "--input"])
+         .arg(temp.0.join("bad"))
+         .arg("--output")
+@@ -81,7 +81,7 @@ fn replay_refuses_to_overwrite_an_existing_output() {
+     std::fs::write(temp.0.join("aa"), [0, 0, 1, 0x65]).unwrap();
+     let output = temp.0.join("existing");
+     std::fs::write(&output, b"keep").unwrap();
+-    let result = Command::new(env!("CARGO_BIN_EXE_openmmi-h264"))
++    let result = Command::new(env!("CARGO_BIN_EXE_openp2000-h264"))
+         .args(["prepare", "--source", "aa", "--input"])
+         .arg(temp.0.join("aa"))
+         .arg("--output")
+diff --git a/native/crates/openmmi-arkfb/Cargo.toml b/native/crates/openp2000-arkfb/Cargo.toml
+similarity index 90%
+rename from native/crates/openmmi-arkfb/Cargo.toml
+rename to native/crates/openp2000-arkfb/Cargo.toml
+index 94893616..d0611fde 100644
+--- a/native/crates/openmmi-arkfb/Cargo.toml
++++ b/native/crates/openp2000-arkfb/Cargo.toml
+@@ -1,5 +1,5 @@
+ [package]
+-name = "openmmi-arkfb"
++name = "openp2000-arkfb"
+ version = "0.1.0"
+ edition.workspace = true
+ license.workspace = true
+diff --git a/native/crates/openmmi-arkfb/src/abi.rs b/native/crates/openp2000-arkfb/src/abi.rs
+similarity index 100%
+rename from native/crates/openmmi-arkfb/src/abi.rs
+rename to native/crates/openp2000-arkfb/src/abi.rs
+diff --git a/native/crates/openmmi-arkfb/src/device.rs b/native/crates/openp2000-arkfb/src/device.rs
+similarity index 100%
+rename from native/crates/openmmi-arkfb/src/device.rs
+rename to native/crates/openp2000-arkfb/src/device.rs
+diff --git a/native/crates/openmmi-arkfb/src/format.rs b/native/crates/openp2000-arkfb/src/format.rs
+similarity index 100%
+rename from native/crates/openmmi-arkfb/src/format.rs
+rename to native/crates/openp2000-arkfb/src/format.rs
+diff --git a/native/crates/openmmi-arkfb/src/hold.rs b/native/crates/openp2000-arkfb/src/hold.rs
+similarity index 100%
+rename from native/crates/openmmi-arkfb/src/hold.rs
+rename to native/crates/openp2000-arkfb/src/hold.rs
+diff --git a/native/crates/openmmi-arkfb/src/lib.rs b/native/crates/openp2000-arkfb/src/lib.rs
+similarity index 100%
+rename from native/crates/openmmi-arkfb/src/lib.rs
+rename to native/crates/openp2000-arkfb/src/lib.rs
+diff --git a/native/crates/openmmi-arkfb/src/presenter.rs b/native/crates/openp2000-arkfb/src/presenter.rs
+similarity index 100%
+rename from native/crates/openmmi-arkfb/src/presenter.rs
+rename to native/crates/openp2000-arkfb/src/presenter.rs
+diff --git a/native/crates/openmmi-keys/Cargo.toml b/native/crates/openp2000-keys/Cargo.toml
+similarity index 92%
+rename from native/crates/openmmi-keys/Cargo.toml
+rename to native/crates/openp2000-keys/Cargo.toml
+index 497bfcc8..74d03912 100644
+--- a/native/crates/openmmi-keys/Cargo.toml
++++ b/native/crates/openp2000-keys/Cargo.toml
+@@ -1,5 +1,5 @@
+ [package]
+-name = "openmmi-keys"
++name = "openp2000-keys"
+ version = "0.1.0"
+ edition.workspace = true
+ license.workspace = true
+diff --git a/native/crates/openmmi-keys/src/keys.rs b/native/crates/openp2000-keys/src/keys.rs
+similarity index 100%
+rename from native/crates/openmmi-keys/src/keys.rs
+rename to native/crates/openp2000-keys/src/keys.rs
+diff --git a/native/crates/openmmi-keys/src/main.rs b/native/crates/openp2000-keys/src/main.rs
+similarity index 94%
+rename from native/crates/openmmi-keys/src/main.rs
+rename to native/crates/openp2000-keys/src/main.rs
+index 5c99b139..9e778866 100644
+--- a/native/crates/openmmi-keys/src/main.rs
++++ b/native/crates/openp2000-keys/src/main.rs
+@@ -2,7 +2,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Additional terms: see NOTICE
+ 
+-//! `openmmi-keys`: forwards the iDrive controller's key events to `livi-core`.
++//! `openp2000-keys`: forwards the iDrive controller's key events to `livi-core`.
+ //!
+ //! The MCU listener writes `{"key":"Name","pressed":bool}` lines to a FIFO
+ //! (default `/run/p2000-keys`). This process reads them and sends
+@@ -108,9 +108,9 @@ impl Limiter {
+ fn log(limiter: &mut Limiter, text: String) {
+     if let Some(skipped) = limiter.allow() {
+         if skipped > 0 {
+-            eprintln!("openmmi-keys: ({skipped} log lines suppressed)");
++            eprintln!("openp2000-keys: ({skipped} log lines suppressed)");
+         }
+-        eprintln!("openmmi-keys: {text}");
++        eprintln!("openp2000-keys: {text}");
+     }
+ }
+ 
+@@ -158,7 +158,7 @@ fn read_fifo(path: PathBuf, tx: Sender<Msg>) {
+ fn connect(o: &Options, generation: u64, tx: &Sender<Msg>) -> std::io::Result<Client> {
+     let stream = UnixStream::connect(&o.socket)?;
+     let tx = tx.clone();
+-    Client::start(stream, "openmmi-keys", move |event, state| {
++    Client::start(stream, "openp2000-keys", move |event, state| {
+         let _ = tx.send(match event {
+             Event::Welcome { version } => Msg::Welcome {
+                 generation,
+@@ -362,7 +362,7 @@ pub fn run(o: &Options, stop: &AtomicBool) -> Result<(), Exit> {
+     Ok(())
+ }
+ 
+-const USAGE: &str = "usage: openmmi-keys [--fifo PATH] [--socket PATH] [--bind-rotation] [--headlight-night]\n  --headlight-night  tell core nightMode from the listener's headlight signal (lights on = night)\n  --telemetry ADDR  core's telemetry port for that (default 127.0.0.1:4000)\n  --fifo PATH       key FIFO written by p2000-mculisten (default /run/p2000-keys)\n  --socket PATH    core socket (default $LIVI_CORE_SOCKET or $XDG_RUNTIME_DIR/livi/core.sock)\n  --bind-rotation   if core's knobLeft/knobRight are unbound, set them (BracketLeft/BracketRight);\n                    otherwise rotation is sent as the left/right binding";
++const USAGE: &str = "usage: openp2000-keys [--fifo PATH] [--socket PATH] [--bind-rotation] [--headlight-night]\n  --headlight-night  tell core nightMode from the listener's headlight signal (lights on = night)\n  --telemetry ADDR  core's telemetry port for that (default 127.0.0.1:4000)\n  --fifo PATH       key FIFO written by p2000-mculisten (default /run/p2000-keys)\n  --socket PATH    core socket (default $LIVI_CORE_SOCKET or $XDG_RUNTIME_DIR/livi/core.sock)\n  --bind-rotation   if core's knobLeft/knobRight are unbound, set them (BracketLeft/BracketRight);\n                    otherwise rotation is sent as the left/right binding";
+ 
+ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
+     let mut o = Options {
+@@ -393,14 +393,14 @@ fn main() -> ExitCode {
+         Ok(o) => o,
+         Err(e) => {
+             if !e.is_empty() {
+-                eprintln!("openmmi-keys: {e}");
++                eprintln!("openp2000-keys: {e}");
+             }
+             eprintln!("{USAGE}");
+             return ExitCode::from(2);
+         }
+     };
+     eprintln!(
+-        "openmmi-keys: fifo {} socket {}",
++        "openp2000-keys: fifo {} socket {}",
+         o.fifo.display(),
+         o.socket.display()
+     );
+@@ -408,13 +408,13 @@ fn main() -> ExitCode {
+         Ok(()) => ExitCode::SUCCESS,
+         Err(Exit::Protocol(reason)) => {
+             eprintln!(
+-                "openmmi-keys: protocol mismatch: {reason} (this build speaks {}); rebuild openmmi-keys from the same tree as livi-core",
++                "openp2000-keys: protocol mismatch: {reason} (this build speaks {}); rebuild openp2000-keys from the same tree as livi-core",
+                 livi_core_proto::PROTOCOL
+             );
+             ExitCode::from(3)
+         }
+         Err(Exit::Fifo(e)) => {
+-            eprintln!("openmmi-keys: {e}");
++            eprintln!("openp2000-keys: {e}");
+             ExitCode::FAILURE
+         }
+     }
+@@ -433,7 +433,7 @@ mod tests {
+     use super::*;
+ 
+     fn tmp(tag: &str) -> PathBuf {
+-        let d = std::env::temp_dir().join(format!("openmmi-keys-{}-{tag}", std::process::id()));
++        let d = std::env::temp_dir().join(format!("openp2000-keys-{}-{tag}", std::process::id()));
+         let _ = std::fs::remove_dir_all(&d);
+         std::fs::create_dir_all(&d).unwrap();
+         d
+diff --git a/native/crates/openmmi-keys/src/night.rs b/native/crates/openp2000-keys/src/night.rs
+similarity index 95%
+rename from native/crates/openmmi-keys/src/night.rs
+rename to native/crates/openp2000-keys/src/night.rs
+index 506dffec..08d257c3 100644
+--- a/native/crates/openmmi-keys/src/night.rs
++++ b/native/crates/openp2000-keys/src/night.rs
+@@ -4,9 +4,9 @@
+ 
+ //! Day or night for core, from the car's headlights.
+ //!
+-//! Shared source: `openmmi-keys` uses it as a module, and the framebuffer UI
+-//! (`livi-ui/examples/openmmi_simulator.rs`, `--core`) includes this same
+-//! file, because it reads the listener's FIFO in place of `openmmi-keys`.
++//! Shared source: `openp2000-keys` uses it as a module, and the framebuffer UI
++//! (`livi-ui/examples/openp2000_simulator.rs`, `--core`) includes this same
++//! file, because it reads the listener's FIFO in place of `openp2000-keys`.
+ 
+ use std::io::{Read, Write};
+ use std::net::{TcpStream, ToSocketAddrs};
+diff --git a/native/xtask/src/package_linux.rs b/native/xtask/src/package_linux.rs
+index 354fce5e..9f90e5ff 100644
+--- a/native/xtask/src/package_linux.rs
++++ b/native/xtask/src/package_linux.rs
+@@ -17,7 +17,7 @@ exec "$HERE/resources/core/livi-core"
+ "#;
+ 
+ const DESKTOP: &str = "[Desktop Entry]
+-Name=OpenMMI
++Name=OpenP2000
+ Comment=BMW CIC infotainment
+ Exec=AppRun %U
+ Icon=livi
+diff --git a/native/xtask/src/package_mac.rs b/native/xtask/src/package_mac.rs
+index 42c002c2..d5e9af36 100644
+--- a/native/xtask/src/package_mac.rs
++++ b/native/xtask/src/package_mac.rs
+@@ -129,8 +129,8 @@ pub fn run(arch: Arch) -> Result<(), String> {
+         contents.join("Info.plist"),
+         plist(&[
+             ("CFBundleIdentifier", BUNDLE_ID),
+-            ("CFBundleName", "OpenMMI"),
+-            ("CFBundleDisplayName", "OpenMMI"),
++            ("CFBundleName", "OpenP2000"),
++            ("CFBundleDisplayName", "OpenP2000"),
+             ("CFBundleExecutable", "LIVI"),
+             ("CFBundleIconFile", "livi.icns"),
+             ("CFBundlePackageType", "APPL"),
+@@ -146,15 +146,15 @@ pub fn run(arch: Arch) -> Result<(), String> {
+             ),
+             (
+                 "NSCameraUsageDescription",
+-                "OpenMMI requires camera access for CarPlay.",
++                "OpenP2000 requires camera access for CarPlay.",
+             ),
+             (
+                 "NSMicrophoneUsageDescription",
+-                "OpenMMI requires microphone access for voice control.",
++                "OpenP2000 requires microphone access for voice control.",
+             ),
+             (
+                 "NSLocalNetworkUsageDescription",
+-                "OpenMMI talks to a LIVI Link dongle on the local network.",
++                "OpenP2000 talks to a LIVI Link dongle on the local network.",
+             ),
+         ]),
+     )
+diff --git a/platform/p2000/README.md b/platform/p2000/README.md
+index c859531b..e01a8f1f 100644
+--- a/platform/p2000/README.md
++++ b/platform/p2000/README.md
+@@ -1,4 +1,4 @@
+-# OpenMMI build and simulator tools
++# OpenP2000 build and simulator tools
+ 
+ This repository is an exploratory source fork, based on native Rust/Slint LIVI under
+ `/Users/yonigozman/Development/PiMost/LIVI`. Use the pinned
+@@ -31,13 +31,13 @@ the static musl process; these executables deliberately have separate roles.
+ ## Replay fixtures
+ 
+ Build the host-side CLI using the same container/cache with
+-`cargo build --manifest-path native/Cargo.toml -p openmmi-ark-video`.
++`cargo build --manifest-path native/Cargo.toml -p openp2000-ark-video`.
+ Then mount this repository at `/repo`, the Rust source at `/src`, its target
+ directory at `/target` and a fresh writable output directory at `/output`:
+ 
+ ```sh
+ python3 /port/verify_video.py \
+-  --binary /target/debug/openmmi-h264 --output /output/replay
++  --binary /target/debug/openp2000-h264 --output /output/replay
+ ```
+ 
+ This generates a synthetic twelve-frame H.264 stream, constructs CarPlay AVCC,
+@@ -62,7 +62,7 @@ directory records executable/rootfs identities, QEMU invocation and serial outpu
+ 
+ `build.sh tests` covers framing, buffer lifetimes, failure cleanup and framebuffer
+ conversion. Additional checks include strict Clippy on the two new targets,
+-native UI-model/protocol tests, `openmmi_preview check`, the ARM32 D-pad scenario
++native UI-model/protocol tests, `openp2000_preview check`, the ARM32 D-pad scenario
+ runner, original-loader execution and the app-local compatibility probe.
+ `platform/p2000/tests/test_tools.py` rejects wrong-architecture evidence and checks control
+ timeouts/readiness without starting QEMU.
+@@ -70,7 +70,7 @@ timeouts/readiness without starting QEMU.
+ These checks do not establish actual phone/vehicle connections or hardware
+ decoding. See [qualification limits](../../docs/P2000_SIMULATOR.md).
+ 
+-Set `OPENMMI_P2000_REPO` to the separate P2000 Research checkout when the fork
++Set `OPENP2000_P2000_REPO` to the separate P2000 Research checkout when the fork
+ is located elsewhere. The current `.local/mrlivi` layout discovers it automatically.
+ Mount this tool directory at `/port` for container-side commands.
+ 
+diff --git a/platform/p2000/activate_virtual_fb.c b/platform/p2000/activate_virtual_fb.c
+index 483d833d..3cabe487 100644
+--- a/platform/p2000/activate_virtual_fb.c
++++ b/platform/p2000/activate_virtual_fb.c
+@@ -22,6 +22,6 @@ int main(void)
+     if (ioctl(fd, FBIOPUT_VSCREENINFO, &var) < 0) return 6;
+     if (ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK) < 0) return 7;
+     close(fd);
+-    puts("OPENMMI_VIRTUAL_FRAMEBUFFER_ACTIVATED");
++    puts("OPENP2000_VIRTUAL_FRAMEBUFFER_ACTIVATED");
+     return 0;
+ }
+diff --git a/platform/p2000/build.sh b/platform/p2000/build.sh
+index 2b3c5318..5514c649 100644
+--- a/platform/p2000/build.sh
++++ b/platform/p2000/build.sh
+@@ -1,32 +1,32 @@
+ #!/bin/sh
+-# Isolated OpenMMI builds; never alter a firmware image or the working Rust fork.
++# Isolated OpenP2000 builds; never alter a firmware image or the working Rust fork.
+ set -eu
+ port=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+-source=${OPENMMI_SOURCE:-$(CDPATH= cd -- "$port/../.." && pwd)}
+-repo=${OPENMMI_P2000_REPO:-$(CDPATH= cd -- "$source/../.." && pwd)}
+-cache=${OPENMMI_BUILD:-$repo/.local/mrlivi-build}
++source=${OPENP2000_SOURCE:-$(CDPATH= cd -- "$port/../.." && pwd)}
++repo=${OPENP2000_P2000_REPO:-$(CDPATH= cd -- "$source/../.." && pwd)}
++cache=${OPENP2000_BUILD:-$repo/.local/mrlivi-build}
+ mode=${1:-ui}
+-test -f "$source/native/crates/livi-ui/examples/openmmi_simulator.rs"
++test -f "$source/native/crates/livi-ui/examples/openp2000_simulator.rs"
+ mkdir -p "$cache/target" "$cache/artifacts"
+ # Shown in Settings > System > About: the fork commit (with -dirty for uncommitted
+ # changes) and its date (the commit's, so equal sources give equal binaries).
+-# Set OPENMMI_BUILD_SHA / OPENMMI_BUILD_DATE to override; empty without git.
+-build_sha=${OPENMMI_BUILD_SHA:-$(git -C "$source" rev-parse --short=8 HEAD 2>/dev/null || true)}
+-if [ -z "${OPENMMI_BUILD_SHA:-}" ] && [ -n "$build_sha" ] && [ -n "$(git -C "$source" status --porcelain 2>/dev/null)" ]; then build_sha=$build_sha-dirty; fi
+-build_date=${OPENMMI_BUILD_DATE:-$(git -C "$source" log -1 --format=%cs 2>/dev/null || true)}
+-# OpenMMI's own version (LIVI's crate versions stay untouched for rebasing).
+-openmmi_version=${OPENMMI_VERSION:-0.1.0}
+-# Source address shown in About. PLACEHOLDER: OpenMMI's own repository does not
++# Set OPENP2000_BUILD_SHA / OPENP2000_BUILD_DATE to override; empty without git.
++build_sha=${OPENP2000_BUILD_SHA:-$(git -C "$source" rev-parse --short=8 HEAD 2>/dev/null || true)}
++if [ -z "${OPENP2000_BUILD_SHA:-}" ] && [ -n "$build_sha" ] && [ -n "$(git -C "$source" status --porcelain 2>/dev/null)" ]; then build_sha=$build_sha-dirty; fi
++build_date=${OPENP2000_BUILD_DATE:-$(git -C "$source" log -1 --format=%cs 2>/dev/null || true)}
++# OpenP2000's own version (LIVI's crate versions stay untouched for rebasing).
++openp2000_version=${OPENP2000_VERSION:-0.1.0}
++# Source address shown in About. PLACEHOLDER: OpenP2000's own repository does not
+ # exist yet; change this default (the one place besides the code fallback) then.
+-openmmi_source_url=${OPENMMI_SOURCE_URL:-https://github.com/gozmanyoni/OpenMMI}
++openp2000_source_url=${OPENP2000_SOURCE_URL:-https://github.com/gozmanyoni/OpenP2000}
+ set -- docker run --rm --network none \
+     -v "$source:/src" -v "$cache/cargo:/cargo" -v "$cache/rustup:/rustup" \
+     -v "$cache/target:/target" -v "$cache/artifacts:/artifacts" \
+     -v "$repo:/repo:ro" -v "$port:/port:ro" \
+     -v "$repo/firmware/extracted/rootfs/1659688843/rootfs:/vendor-root:ro" \
+     -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e CARGO_TARGET_DIR=/target \
+-    -e "OPENMMI_VERSION=$openmmi_version" -e "OPENMMI_BUILD_SHA=$build_sha" -e "OPENMMI_BUILD_DATE=$build_date" \
+-    -e "OPENMMI_SOURCE_URL=$openmmi_source_url" \
++    -e "OPENP2000_VERSION=$openp2000_version" -e "OPENP2000_BUILD_SHA=$build_sha" -e "OPENP2000_BUILD_DATE=$build_date" \
++    -e "OPENP2000_SOURCE_URL=$openp2000_source_url" \
+     -e SLINT_EMBED_RESOURCES=true -e RUST_FONTCONFIG_DLOPEN=1 -w /src
+ case "$mode" in
+     ui)
+@@ -34,9 +34,9 @@ case "$mode" in
+             -e CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=arm-linux-gnueabihf-gcc \
+             -e 'CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS=-C target-cpu=cortex-a5 -C link-self-contained=yes -C target-feature=+crt-static' \
+             mrlivi-builder:0.1 sh -c 'set -e
+-                cargo +beta-2026-10-18 build --offline --manifest-path native/Cargo.toml -p livi-ui --example openmmi_simulator --no-default-features --target armv7-unknown-linux-musleabihf --profile embedded
+-                cp /target/armv7-unknown-linux-musleabihf/embedded/examples/openmmi_simulator /artifacts/openmmi-ui-armv7
+-                gcc -static -Os -Wall -Wextra -Werror /port/activate_virtual_fb.c -o /artifacts/openmmi-activate-virtual-fb'
++                cargo +beta-2026-10-18 build --offline --manifest-path native/Cargo.toml -p livi-ui --example openp2000_simulator --no-default-features --target armv7-unknown-linux-musleabihf --profile embedded
++                cp /target/armv7-unknown-linux-musleabihf/embedded/examples/openp2000_simulator /artifacts/openp2000-ui-armv7
++                gcc -static -Os -Wall -Wextra -Werror /port/activate_virtual_fb.c -o /artifacts/openp2000-activate-virtual-fb'
+         ;;
+     art|art-check)
+         # Rasterise the home SVGs at the P2000 screen's sizes with the same code
+@@ -51,8 +51,8 @@ case "$mode" in
+             -e "ART_MODE=$mode" -e "ART_DEST=$dest" \
+             mrlivi-builder:0.1 sh -c 'set -e
+                 (cd native/crates/livi-ui && sha256sum -c examples/p2000-art/svg-sources.sha256)
+-                cargo +beta-2026-10-18 build --offline --manifest-path native/Cargo.toml -p livi-ui --example openmmi_simulator --no-default-features --target armv7-unknown-linux-musleabihf --profile embedded
+-                qemu-arm-static -cpu cortex-a7 /target/armv7-unknown-linux-musleabihf/embedded/examples/openmmi_simulator --bake-art "$ART_DEST" --output /tmp/openmmi-ui-bake
++                cargo +beta-2026-10-18 build --offline --manifest-path native/Cargo.toml -p livi-ui --example openp2000_simulator --no-default-features --target armv7-unknown-linux-musleabihf --profile embedded
++                qemu-arm-static -cpu cortex-a7 /target/armv7-unknown-linux-musleabihf/embedded/examples/openp2000_simulator --bake-art "$ART_DEST" --output /tmp/openp2000-ui-bake
+                 if [ "$ART_MODE" = art-check ]; then
+                     for f in "$ART_DEST"/*.omart; do
+                         if cmp -s "$f" "native/crates/livi-ui/examples/p2000-art/$(basename "$f")"; then echo "$(basename "$f"): ok"; else echo "$(basename "$f"): DIFFERS"; exit 1; fi
+@@ -63,16 +63,16 @@ case "$mode" in
+         "$@" -e CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=/port/vendor-linker.sh \
+             -e 'CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUSTFLAGS=-C target-cpu=cortex-a5' \
+             mrlivi-builder:0.1 sh -c 'set -e
+-                cargo +beta-2026-10-18 build --offline --manifest-path native/Cargo.toml -p openmmi-ark-video --bin openmmi-h264 --target armv7-unknown-linux-gnueabihf --profile embedded
+-                cp /target/armv7-unknown-linux-gnueabihf/embedded/openmmi-h264 /artifacts/openmmi-h264-armv7'
++                cargo +beta-2026-10-18 build --offline --manifest-path native/Cargo.toml -p openp2000-ark-video --bin openp2000-h264 --target armv7-unknown-linux-gnueabihf --profile embedded
++                cp /target/armv7-unknown-linux-gnueabihf/embedded/openp2000-h264 /artifacts/openp2000-h264-armv7'
+         ;;
+     app)
+         # The real application processes (core with the P2000 profile, the
+         # root helper, the GStreamer host), dynamically linked for the stick
+         # root's Debian trixie armhf userspace; see app-sysroot.sh. The UI
+         # stays `ui` (the LIVI binary needs Wayland and GL).
+-        sqsh=${OPENMMI_STICK_ROOT:-$repo/kernel-boot/build/k612/rootfs/p2000-root.sqsh}
+-        test -f "$sqsh" || { echo "no stick root image at $sqsh (set OPENMMI_STICK_ROOT)" >&2; exit 1; }
++        sqsh=${OPENP2000_STICK_ROOT:-$repo/kernel-boot/build/k612/rootfs/p2000-root.sqsh}
++        test -f "$sqsh" || { echo "no stick root image at $sqsh (set OPENP2000_STICK_ROOT)" >&2; exit 1; }
+         sum=$(shasum -a 256 "$sqsh" | cut -d' ' -f1)
+         if [ "$(cat "$cache/stickroot/.sqsh-sha256" 2>/dev/null)" != "$sum" ]; then
+             rm -rf "$cache/stickroot" && mkdir -p "$cache/stickroot"
+@@ -96,22 +96,22 @@ case "$mode" in
+                 sh /port/app-sysroot.sh
+                 cargo +beta-2026-10-18 build --offline --manifest-path native/Cargo.toml --target armv7-unknown-linux-gnueabihf --profile embedded \
+                     -p livi-core --features livi-core/p2000 -p livi-helperd -p livi-gst-host --features livi-gst-host/arkfb-sink \
+-                    -p openmmi-keys
++                    -p openp2000-keys
+                 # Video path alone, without a phone: clip -> Player -> ARK video layer.
+                 cargo +beta-2026-10-18 build --offline --manifest-path native/Cargo.toml --target armv7-unknown-linux-gnueabihf --profile embedded \
+                     -p livi-video-player --features arkfb-sink --example arkfb_smoke
+-                mkdir -p /artifacts/openmmi-app
+-                for b in livi-core livi-helperd livi-gst-host openmmi-keys examples/arkfb_smoke; do cp /target/armv7-unknown-linux-gnueabihf/embedded/$b /artifacts/openmmi-app/; done
+-                cd /artifacts/openmmi-app && sha256sum livi-core livi-helperd livi-gst-host openmmi-keys arkfb_smoke > SHA256SUMS && cat SHA256SUMS'
++                mkdir -p /artifacts/openp2000-app
++                for b in livi-core livi-helperd livi-gst-host openp2000-keys examples/arkfb_smoke; do cp /target/armv7-unknown-linux-gnueabihf/embedded/$b /artifacts/openp2000-app/; done
++                cd /artifacts/openp2000-app && sha256sum livi-core livi-helperd livi-gst-host openp2000-keys arkfb_smoke > SHA256SUMS && cat SHA256SUMS'
+         ;;
+     tests)
+         "$@" mrlivi-builder:0.1 sh -c 'set -e
+-            cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p openmmi-ark-video
+-            cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p openmmi-arkfb
+-            cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p openmmi-keys
++            cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p openp2000-ark-video
++            cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p openp2000-arkfb
++            cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p openp2000-keys
+             cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p livi-core-proto
+             cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p livi-video-player --features arkfb-sink --lib --examples
+-            cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p livi-ui --example openmmi_simulator --no-default-features'
++            cargo +beta-2026-10-18 test --offline --manifest-path native/Cargo.toml -p livi-ui --example openp2000_simulator --no-default-features'
+         ;;
+     *) echo "usage: $0 ui|art|art-check|video|app|tests" >&2; exit 2 ;;
+ esac
+diff --git a/platform/p2000/simulator.py b/platform/p2000/simulator.py
+index 69b9e4f2..c21801be 100644
+--- a/platform/p2000/simulator.py
++++ b/platform/p2000/simulator.py
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-"""Run the real OpenMMI Slint executable in a disposable P2000 rootfs VM."""
++"""Run the real OpenP2000 Slint executable in a disposable P2000 rootfs VM."""
+ 
+ from __future__ import annotations
+ 
+@@ -20,7 +20,7 @@ import time
+ 
+ PORT_ROOT = Path(__file__).resolve().parent
+ FORK_ROOT = PORT_ROOT.parent.parent
+-REPO = Path(os.environ.get("OPENMMI_P2000_REPO", str(FORK_ROOT.parent.parent))).resolve()
++REPO = Path(os.environ.get("OPENP2000_P2000_REPO", str(FORK_ROOT.parent.parent))).resolve()
+ sys.path.insert(0, str(REPO / "scripts"))
+ from rootfs_ui_live import ppm_to_png  # noqa: E402
+ 
+@@ -30,11 +30,11 @@ KEYS = {"Left", "Right", "Up", "Down", "Return", "Escape", "Home"}
+ def executable_identity(path: Path) -> dict:
+     data = path.read_bytes()
+     if len(data) < 52 or data[:6] != b"\x7fELF\x01\x01":
+-        raise ValueError("OpenMMI must be a little-endian ELF32 executable")
++        raise ValueError("OpenP2000 must be a little-endian ELF32 executable")
+     kind, machine = struct.unpack_from("<HH", data, 16)
+     flags = struct.unpack_from("<I", data, 36)[0]
+     if kind not in (2, 3) or machine != 40 or not flags & 0x400:
+-        raise ValueError("OpenMMI must target ARM32 hard-float")
++        raise ValueError("OpenP2000 must target ARM32 hard-float")
+     return {"binary_sha256": hashlib.sha256(data).hexdigest(), "binary_bytes": len(data),
+             "elf_class": 32, "machine": "ARM", "hard_float": True}
+ 
+@@ -51,14 +51,14 @@ def read_reply(stream, timeout: float) -> dict:
+     return reply
+ 
+ PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+-<title>OpenMMI · BMW CIC simulator</title><style>
++<title>OpenP2000 · BMW CIC simulator</title><style>
+ *{box-sizing:border-box}body{margin:0;background:#101114;color:#e6e7ea;font:15px system-ui}
+ main{max-width:1400px;margin:35px auto;padding:24px}header{display:flex;justify-content:space-between;align-items:center}
+ h1{font-weight:500;margin:0 0 8px}p,small{color:#a5a8ad}#screen{width:100%;aspect-ratio:8/3;object-fit:contain;background:#000;border:1px solid #42444a}
+ nav{display:flex;gap:8px;margin:20px 0;flex-wrap:wrap}button{background:#25272c;color:white;border:1px solid #52555e;padding:12px 22px;border-radius:5px;cursor:pointer}
+ button:focus{outline:2px solid #c83232}#status{margin:18px 0}kbd{color:#eee}</style>
+-<main><header><div><h1>OpenMMI</h1><p>Native Rust / Slint · BMW CIC · 1280 × 480</p></div><small>Disposable P2000 simulator</small></header>
+-<div id="status">Starting…</div><img id="screen" alt="Actual OpenMMI framebuffer" tabindex="0">
++<main><header><div><h1>OpenP2000</h1><p>Native Rust / Slint · BMW CIC · 1280 × 480</p></div><small>Disposable P2000 simulator</small></header>
++<div id="status">Starting…</div><img id="screen" alt="Actual OpenP2000 framebuffer" tabindex="0">
+ <nav><button data-key="Left">←</button><button data-key="Up">↑</button><button data-key="Return">Select</button><button data-key="Down">↓</button><button data-key="Right">→</button><button data-key="Escape">Back</button><button data-key="Home">Home</button><button data-replay="cp">CarPlay replay</button><button data-replay="aa">Android Auto replay</button></nav>
+ <p>Use the arrow keys, Enter, Escape and Home. The screen comes from the running Slint application in QEMU.</p>
+ <small>No phone or vehicle is connected. QEMU does not emulate the ARK Hantro accelerator. Hardware decoding is qualified separately.</small></main>
+@@ -75,20 +75,20 @@ def guest() -> None:
+ 
+     out = Path("/output")
+     additions = """modprobe virtio_gpu
+-cp /openmmi /newroot/emulation/openmmi
++cp /openp2000 /newroot/emulation/openp2000
+ cp /activate-virtual-fb /newroot/emulation/activate-virtual-fb
+-cp /openmmi-h264 /newroot/emulation/openmmi-h264
++cp /openp2000-h264 /newroot/emulation/openp2000-h264
+ for asset in source.h264 carplay.avcc config.avcc cp-replay.png aa-replay.png; do
+     cp /fixtures/$asset /newroot/emulation/$asset
+ done
+-chmod 755 /newroot/emulation/openmmi
++chmod 755 /newroot/emulation/openp2000
+ echo P2000_SWITCHING_TO_VENDOR_INIT"""
+     init = GUEST_INIT.replace("echo P2000_SWITCHING_TO_VENDOR_INIT", additions)
+     check = r'''#!/bin/sh
+ set -eu
+ export PATH=/emulation:/bin:/sbin:/usr/bin:/usr/sbin
+-echo OPENMMI_VENDOR_INIT_COMPLETED
+-mkdir -p /tmp/openmmi
++echo OPENP2000_VENDOR_INIT_COMPLETED
++mkdir -p /tmp/openp2000
+ port=
+ for p in /dev/vport*p1; do
+     [ -c "$p" ] && port=$p && break
+@@ -98,29 +98,29 @@ i=0
+ while [ ! -c /dev/fb0 ] && [ "$i" -lt 20 ]; do sleep 1; i=$((i+1)); done
+ test -c /dev/fb0
+ /emulation/activate-virtual-fb
+-mkdir -p /tmp/openmmi-video
+-/emulation/openmmi-h264 verify-library /usr/lib/libmfc.so
+-/emulation/openmmi-h264 prepare --source cp --input /emulation/carplay.avcc --config /emulation/config.avcc --output /tmp/openmmi-video/cp.h264
+-/emulation/openmmi-h264 prepare --source aa --input /emulation/source.h264 --output /tmp/openmmi-video/aa.h264
+-echo OPENMMI_ARM32_CP_AA_INGRESS_PASS
+-if /emulation/openmmi-h264 hardware --source aa --input /emulation/source.h264 --library /usr/lib/libmfc.so --allow-exclusive-hardware > /tmp/openmmi-video/hardware-check.txt 2>&1; then
+-    echo OPENMMI_UNEXPECTED_HARDWARE_SUCCESS
++mkdir -p /tmp/openp2000-video
++/emulation/openp2000-h264 verify-library /usr/lib/libmfc.so
++/emulation/openp2000-h264 prepare --source cp --input /emulation/carplay.avcc --config /emulation/config.avcc --output /tmp/openp2000-video/cp.h264
++/emulation/openp2000-h264 prepare --source aa --input /emulation/source.h264 --output /tmp/openp2000-video/aa.h264
++echo OPENP2000_ARM32_CP_AA_INGRESS_PASS
++if /emulation/openp2000-h264 hardware --source aa --input /emulation/source.h264 --library /usr/lib/libmfc.so --allow-exclusive-hardware > /tmp/openp2000-video/hardware-check.txt 2>&1; then
++    echo OPENP2000_UNEXPECTED_HARDWARE_SUCCESS
+     exit 1
+ fi
+-grep hx170dec /tmp/openmmi-video/hardware-check.txt
+-echo OPENMMI_NO_ASIC_CORRECTLY_REJECTED
+-echo OPENMMI_ARM_EXECUTABLE_STARTING
+-/emulation/openmmi --width 1280 --height 480 --output /tmp/openmmi --framebuffer /dev/fb0 --interactive < "$port"
+-echo OPENMMI_APPLICATION_EXITED
++grep hx170dec /tmp/openp2000-video/hardware-check.txt
++echo OPENP2000_NO_ASIC_CORRECTLY_REJECTED
++echo OPENP2000_ARM_EXECUTABLE_STARTING
++/emulation/openp2000 --width 1280 --height 480 --output /tmp/openp2000 --framebuffer /dev/fb0 --interactive < "$port"
++echo OPENP2000_APPLICATION_EXITED
+ '''
+-    with tempfile.TemporaryDirectory(prefix="openmmi-vm-") as temp:
++    with tempfile.TemporaryDirectory(prefix="openp2000-vm-") as temp:
+         initrd, version = build_initramfs(
+             Path("/input/rootfs.img"), out, Path(temp),
+             extra_modules=("virtio_gpu", "virtio_console"),
+             guest_init=init, guest_check=check,
+-            extra_files=((Path("/input/openmmi"), "openmmi"),
++            extra_files=((Path("/input/openp2000"), "openp2000"),
+                          (Path("/input/activate-virtual-fb"), "activate-virtual-fb"),
+-                         (Path("/input/openmmi-h264"), "openmmi-h264")) + tuple(
++                         (Path("/input/openp2000-h264"), "openp2000-h264")) + tuple(
+                              (Path("/fixtures") / name, "fixtures/" + name)
+                              for name in ("source.h264", "carplay.avcc", "config.avcc", "cp-replay.png", "aa-replay.png")),
+         )
+@@ -128,11 +128,11 @@ echo OPENMMI_APPLICATION_EXITED
+         "qemu-system-aarch64", "-machine", "virt", "-cpu", "cortex-a53",
+         "-accel", "tcg", "-m", "1536", "-smp", "1", "-display", "none",
+         "-serial", "stdio", "-monitor", "none", "-nic", "none", "-no-reboot",
+-        "-qmp", "unix:/tmp/openmmi-qmp.sock,server=on,wait=off",
++        "-qmp", "unix:/tmp/openp2000-qmp.sock,server=on,wait=off",
+         "-device", "virtio-gpu-pci,xres=1280,yres=480",
+         "-device", "virtio-serial-pci",
+-        "-chardev", "socket,id=input,path=/tmp/openmmi-input.sock,server=on,wait=off",
+-        "-device", "virtserialport,chardev=input,name=openmmi.input,nr=1",
++        "-chardev", "socket,id=input,path=/tmp/openp2000-input.sock,server=on,wait=off",
++        "-device", "virtserialport,chardev=input,name=openp2000.input,nr=1",
+         "-kernel", str(out / "test-kernel.Image"), "-initrd", str(initrd),
+         "-append", "console=ttyAMA0 rdinit=/init panic=-1",
+     ]
+@@ -155,7 +155,7 @@ def connect(path: str) -> socket.socket:
+ 
+ 
+ def bridge() -> None:
+-    qmp = connect("/tmp/openmmi-qmp.sock")
++    qmp = connect("/tmp/openp2000-qmp.sock")
+     stream = qmp.makefile("rwb", buffering=0)
+     stream.readline()
+ 
+@@ -167,7 +167,7 @@ def bridge() -> None:
+                 return reply
+ 
+     request({"execute": "qmp_capabilities"})
+-    inputs = connect("/tmp/openmmi-input.sock")
++    inputs = connect("/tmp/openp2000-input.sock")
+     print(json.dumps({"ready": True}), flush=True)
+     for line in sys.stdin:
+         try:
+@@ -185,7 +185,7 @@ def bridge() -> None:
+ class Session:
+     def __init__(self, image: Path, binary: Path, output: Path):
+         self.image, self.binary, self.output = image, binary, output
+-        self.name = f"openmmi-{time.time_ns()}"
++        self.name = f"openp2000-{time.time_ns()}"
+         self.status = "Starting the disposable VM…"
+         self.frame = b""
+         self.lock = threading.Lock()
+@@ -212,10 +212,10 @@ class Session:
+         command = ["docker", "run", "--rm", "--name", self.name, "--network", "none",
+                    "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
+                    "--tmpfs", "/tmp:rw,exec,size=2g", "-v", f"{REPO}:/repo:ro", "-v", f"{PORT_ROOT}:/port:ro",
+-                   "-e", "OPENMMI_P2000_REPO=/repo",
+-                   "-v", f"{self.image}:/input/rootfs.img:ro", "-v", f"{self.binary}:/input/openmmi:ro",
+-                   "-v", f"{self.binary.parent / 'openmmi-activate-virtual-fb'}:/input/activate-virtual-fb:ro",
+-                   "-v", f"{self.binary.parent / 'openmmi-h264-armv7'}:/input/openmmi-h264:ro",
++                   "-e", "OPENP2000_P2000_REPO=/repo",
++                   "-v", f"{self.image}:/input/rootfs.img:ro", "-v", f"{self.binary}:/input/openp2000:ro",
++                   "-v", f"{self.binary.parent / 'openp2000-activate-virtual-fb'}:/input/activate-virtual-fb:ro",
++                   "-v", f"{self.binary.parent / 'openp2000-h264-armv7'}:/input/openp2000-h264:ro",
+                    "-v", f"{self.binary.parent / 'replay'}:/fixtures:ro",
+                    "-v", f"{self.output}:/output", "p2000-emulation:0.1", "python3",
+                    "/port/simulator.py", "--guest"]
+@@ -249,9 +249,9 @@ class Session:
+                     temp.write_bytes(self.frame)
+                     temp.replace(self.output / "latest.png")
+                     serial = (self.output / "serial.log").read_text(errors="replace")
+-                    if "OPENMMI_APPLICATION_EXITED" in serial:
+-                        raise RuntimeError("OpenMMI exited; inspect serial.log")
+-                    self.status = ("OpenMMI running · use the D-pad or keyboard" if '"ready"' in serial
++                    if "OPENP2000_APPLICATION_EXITED" in serial:
++                        raise RuntimeError("OpenP2000 exited; inspect serial.log")
++                    self.status = ("OpenP2000 running · use the D-pad or keyboard" if '"ready"' in serial
+                                    else "Booting the P2000 userspace…")
+                     time.sleep(.2)
+         except Exception as error:
+@@ -286,7 +286,7 @@ def serve(args: argparse.Namespace) -> None:
+     image, binary, output = args.image.resolve(), args.binary.resolve(), args.output.resolve()
+     if not image.is_file() or not binary.is_file():
+         raise ValueError("A built executable and rootfs image are required")
+-    for name in ("openmmi-h264-armv7", "openmmi-activate-virtual-fb"):
++    for name in ("openp2000-h264-armv7", "openp2000-activate-virtual-fb"):
+         if not (binary.parent / name).is_file():
+             raise ValueError(f"Missing simulator component: {name}")
+     for name in ("source.h264", "carplay.avcc", "config.avcc", "cp-replay.png", "aa-replay.png"):
+@@ -350,7 +350,7 @@ def serve(args: argparse.Namespace) -> None:
+     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+     worker = threading.Thread(target=session.run, daemon=True)
+     worker.start()
+-    print(f"OpenMMI simulator: http://127.0.0.1:{args.port}", flush=True)
++    print(f"OpenP2000 simulator: http://127.0.0.1:{args.port}", flush=True)
+     try:
+         server.serve_forever()
+     finally:
+diff --git a/platform/p2000/tests/test_tools.py b/platform/p2000/tests/test_tools.py
+index a44b75e7..9fa58264 100644
+--- a/platform/p2000/tests/test_tools.py
++++ b/platform/p2000/tests/test_tools.py
+@@ -10,7 +10,7 @@ import unittest
+ 
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+-SPEC = importlib.util.spec_from_file_location("openmmi_simulator", ROOT / "simulator.py")
++SPEC = importlib.util.spec_from_file_location("openp2000_simulator", ROOT / "simulator.py")
+ SIMULATOR = importlib.util.module_from_spec(SPEC)
+ SPEC.loader.exec_module(SIMULATOR)
+ 
+@@ -36,7 +36,7 @@ class SimulatorEvidenceTests(unittest.TestCase):
+ 
+     def test_filename_cannot_disguise_wrong_architecture(self):
+         with tempfile.TemporaryDirectory() as temporary:
+-            path = Path(temporary) / "openmmi-ui-armv7"
++            path = Path(temporary) / "openp2000-ui-armv7"
+             for data in (b"not ELF", elf32(machine=183), elf32(flags=0)):
+                 path.write_bytes(data)
+                 with self.assertRaises(ValueError):
+diff --git a/platform/p2000/vendor-linker.sh b/platform/p2000/vendor-linker.sh
+index 18af867f..8fbe0cf6 100755
+--- a/platform/p2000/vendor-linker.sh
++++ b/platform/p2000/vendor-linker.sh
+@@ -1,8 +1,8 @@
+ #!/bin/sh
+ # Link ARM32 Rust binaries to the retained firmware glibc, without replacing it.
+ set -eu
+-vendor=${OPENMMI_VENDOR_ROOT:-/vendor-root}/lib
+-links=${OPENMMI_LINK_DIR:-/target/openmmi-vendor-link}
++vendor=${OPENP2000_VENDOR_ROOT:-/vendor-root}/lib
++links=${OPENP2000_LINK_DIR:-/target/openp2000-vendor-link}
+ mkdir -p "$links"
+ for name in c m pthread dl rt util; do
+     test -f "$vendor/lib$name-2.27.so"
+diff --git a/platform/p2000/verify_video.py b/platform/p2000/verify_video.py
+index 2e9a9ced..76ee3276 100644
+--- a/platform/p2000/verify_video.py
++++ b/platform/p2000/verify_video.py
+@@ -46,7 +46,7 @@ def verify(binary: Path, output: Path) -> dict:
+     original = output / "source.h264"
+     font = "/src/native/crates/livi-ui/ui/fonts/Roboto-500.ttf"
+     filters = ("testsrc2=size=1280x480:rate=30,"
+-               f"drawtext=fontfile={font}:text='OpenMMI H.264 simulator replay':fontcolor=white:fontsize=36:"
++               f"drawtext=fontfile={font}:text='OpenP2000 H.264 simulator replay':fontcolor=white:fontsize=36:"
+                "box=1:boxcolor=black@0.8:x=32:y=32")
+     run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", filters,
+          "-frames:v", "12", "-c:v", "libx264", "-preset", "ultrafast",
+-- 
+2.50.1 (Apple Git-155)
+

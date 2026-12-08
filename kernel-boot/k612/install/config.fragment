@@ -1,0 +1,67 @@
+# Kernel configuration of the INSTALL build: what a cold start from the vendor
+# U-Boot (bootnand = "nand read 0x1000000 <kernel> <kernel_size>; bootz
+# 0x1000000", ATAGs at 0x100, no FDT argument) needs on top of the spike's
+# configuration. Applied by install/inner.sh after the spike's .config.
+# Reasons and sources: research/cold-boot-contract.md (2026-12-06), section 1.
+# Format: one Kconfig line per setting; lines starting with "#" and a blank are
+# comments, except the Kconfig form for an option that must be off.
+
+# U-Boot passes ATAGs, not a device tree. With the compatibility code on, its
+# ATAG_MEM (64 MiB: uboot.bin 0x67cbc) would replace our 180 MiB memory node
+# and its ATAG_CMDLINE (the stock bootargs: console=ttyS0, root=ubi0:rootfs
+# rootwait, mtdparts=...) would replace /chosen/bootargs. Off: the decompressor
+# takes the appended device tree as it is and ignores r2. (This also means a
+# kboot rehearsal of this image gets no command line and no carry initrd from
+# kboot, exactly like a cold start.)
+# CONFIG_ARM_ATAG_DTB_COMPAT is not set
+
+# The appended device tree is the only one the kernel will ever see.
+CONFIG_ARM_APPENDED_DTB=y
+
+# The "command line type" choice below exists only with ATAGS; keep it.
+CONFIG_ATAGS=y
+
+# The whole command line is fixed in the image; nothing from a boot loader is
+# used or merged, whatever the option above says.
+# - console=tty0: the framebuffer console; stock's console=ttyS0 alone would
+#   leave the screen without kernel messages and init without /dev/console.
+# - loglevel=8: everything on the screen for the first boots (4 later, for speed).
+# - mem=180M: as stock; the firmware framebuffer starts at 0x0B400000. Equal to
+#   the device tree, repeated so that no memory description can widen it.
+# - rdinit=/init: the built-in initramfs; no root= at all.
+# - oops=panic: an oops stops with its text on the screen (PANIC_TIMEOUT 0).
+# - fbcon=font:VGA8x8: 160x60 characters, most log per photo.
+# - cfg80211.ieee80211_regdom=AU: THIS UNIT's country (the access point's
+#   channel 36 needs it; read-only after boot). Change it for another country.
+# - ark1668_lcdfb.boot=0: the console stays on the boot framebuffer until the
+#   autostart starts the LCD driver (the proven order; probing at boot is untested).
+CONFIG_CMDLINE="console=tty0 loglevel=8 mem=180M rdinit=/init oops=panic fbcon=font:VGA8x8 cfg80211.ieee80211_regdom=AU ark1668_lcdfb.boot=0"
+CONFIG_CMDLINE_FORCE=y
+# CONFIG_CMDLINE_FROM_BOOTLOADER is not set
+# CONFIG_CMDLINE_EXTEND is not set
+
+# Load address independent: bootz jumps to 0x1000000, RAM starts at 0.
+CONFIG_AUTO_ZRELADDR=y
+CONFIG_ARM_PATCH_PHYS_VIRT=y
+# U-Boot enters in ARM state.
+# CONFIG_THUMB2_KERNEL is not set
+
+# First-boot reporting with no serial console: the console on the boot
+# framebuffer from the first moment a framebuffer exists, and a panic that
+# stays on the screen instead of restarting into the same failure.
+CONFIG_FB_SIMPLE=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+# CONFIG_FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER is not set
+CONFIG_VT_CONSOLE=y
+CONFIG_FONT_8x8=y
+CONFIG_PRINTK_TIME=y
+CONFIG_PANIC_TIMEOUT=0
+CONFIG_SOFTLOCKUP_DETECTOR=y
+CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=y
+# The register log of src/ark1668-coldboot.c and the full boot log must fit
+# until init copies them to the stick (128 KiB, as the spike).
+CONFIG_LOG_BUF_SHIFT=17
+
+# Reading registers from user space (busybox devmem) for the comparison of the
+# cold state with the stock dumps.
+CONFIG_DEVMEM=y

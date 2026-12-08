@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+FROM p2000-rootfs-tools:0.1
+
+# Test tools only. This kernel never goes into a P2000 update package.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        qemu-system-arm qemu-user-static busybox-static cpio kmod \
+        binutils-arm-linux-gnueabihf \
+    && mkdir -p /opt/test-kernel /tmp/kernel-packages \
+    && cd /tmp/kernel-packages \
+    && kernel=$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9]/{print $2; exit}') \
+    && test -n "$kernel" \
+    && version=${kernel#linux-image-} \
+    && apt-get download "$kernel" "linux-modules-$version" "linux-modules-extra-$version" \
+    && for package in *.deb; do dpkg-deb -x "$package" /opt/test-kernel; done \
+    && rm -rf /tmp/kernel-packages /var/lib/apt/lists/*
+
+WORKDIR /work
+
+RUN for modules in /opt/test-kernel/lib/modules/*; do \
+        depmod -b /opt/test-kernel "${modules##*/}"; \
+    done

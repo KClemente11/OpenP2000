@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "date": "2026-11-15",
+  "status": "installed on the unit by live SSH update and run with both trials and both traces (2026-11-15); found the cause of the early-service failures; superseded by revision 7",
+  "why_the_early_service_failed_so_far": {
+    "found": "blueware's AT console (stdin_process, 0x19c88) loops on fgets(stdin) forever and does not stop at end of input. The r5 early instance had stdin=/dev/null, so that loop spun instead of blocking (the vendor instance inherits the UI's console). blueware's own log goes only to stdout (LOGCAT_TYPE=2), which both launches sent to /dev/null, so the r5 car boot left no record of why the early instance exited.",
+    "not_found": "Nothing in the vendor UI or scripts kills blueware. Why the early instance exited, and why the following vendor start needed four AT+BTEN=1 attempts, is still unknown.",
+    "correction": "Wrong in part: the vendor instance also has stdin on /dev/null (checked on the unit), and its console does not run with CONSOLE_ENABLE=0, so the stdin change made no difference."
+  },
+  "changes": {
+    "early_service_stdin": "The early instance's stdin is a pipe whose write end stays open in blueware itself, so its console blocks as on the vendor's.",
+    "bt-trace": "One-shot switch /data/p2000-tuning/bt-trace (renamed .used): early and vendor instances run with a copy of the properties whose LOGCAT_PATH is /tmp/p2000-bt/<early|vendor>/; blueware then writes a timestamped log.txt there, plus stdout.txt.",
+    "wifi-trace": "One-shot switch /data/p2000-tuning/wifi-trace (renamed .used): from the first access point request, the Wi-Fi wrapper logs every change in associated stations, complete ARP entries and established non-SSH TCP connections to 192.168.43.1, every 100 ms for 60 s, to /tmp/p2000-wifi-trace.log (shell builtins only, apart from usleep).",
+    "guard": "A trial whose boot requests the access point after 30 s uptime is renamed <name>.slow (off) instead of confirmed; the preload reports it."
+  },
+  "car_boot_2026_11_15": {
+    "switches": "bt-early-service, bt-early-window, bt-trace, wifi-trace",
+    "cause_found": "The unit runs BlueToothType=6 (live /msnprofile/MsnProductInfo.ini; the extracted image has 5), so the UI starts blueware with /etc/blueware-bw123.properties (BT825B module). Revisions 5 and 6 started the early instance with the BW121 properties; the UI's command then differed, and the preload stopped the early instance during its chip power-up and firmware download. In the r5 boot that left the chip needing four AT+BTEN=1 attempts.",
+    "early_instance_log": "With BT_ENABLE=1 in its properties blueware powers the chip by itself at start (EventBTChipsetPowerOn, gpio91 reset/set, realtek selected, bt_fw_download_thread, hci_ver 0a lmp_subver 8761), so the earlier conclusion that only the UI's AT+BTEN=1 powers the chip was wrong. The trace copy also changed LOGCAT_PATH, from which blueware derives its firmware directory (set:fwdir=...).",
+    "timeline_s_since_boot": {
+      "early blueware (BW121) started": 7.75,
+      "home shown": 11.34,
+      "onSecondInit": 12.41,
+      "early instance stopped, vendor start (BT825B)": 13.03,
+      "AT+DEVSTAT": 16.08,
+      "AT+BTEN=1 (single)": 16.16,
+      "AT+ADDR (chip ready)": 17.5,
+      "first enableHostApd": 17.54,
+      "phone Bluetooth connected": 21.89,
+      "requestCarplayWirelessHandler": 23.05,
+      "CarPlay session steps (63, 14, 62)": "29.94-30.06",
+      "CarPlay link up": 30.36
+    },
+    "wifi_trace": {
+      "phone associated (station 1)": 24.79,
+      "phone ARP complete (DHCP done)": 25.05,
+      "workstation associated": "25.95-26.10",
+      "note": "CarPlay TCP runs over link-local IPv6 (port 7000 in /proc/net/tcp6); the r6 trace counted only IPv4, so connection times were not captured."
+    },
+    "handshake_breakdown": "Bluetooth connected 21.89 -> wireless handler 23.05 (1.2 s) -> phone on Wi-Fi 24.79 (1.7 s) -> DHCP 25.05 (0.3 s) -> CarPlay session 29.94 (4.9 s, after the phone has its address) -> link 30.36. The largest part of the handshake is after DHCP: service discovery and session setup.",
+    "result": "CarPlay link 30.36 s, about 1 s sooner than the r4/r5 boots (31.0-31.4); the early service did not take part (stopped), so the gain came from the window trial and a quicker chip bring-up after the stopped early instance.",
+    "after": "bt-early-service disarmed by hand until revision 7; bt-early-window kept."
+  },
+  "note": "Recorded while the unit ran its original vendor firmware with experimental changes that have since been removed from this repository. Build identities, file hashes and local paths were removed; measurements and findings are kept as research."
+}

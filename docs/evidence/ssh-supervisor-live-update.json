@@ -1,0 +1,103 @@
+{
+  "format": 1,
+  "date": "2026-11-14",
+  "status": "installed_over_ssh_and_verified_after_hardware_restart",
+  "scope": "Live SSH update of the SSH2 owner unit: one rootfs script and one U-Boot environment variable. No firmware package was rebuilt or flashed; a full USB reflash restores the packaged script.",
+  "hardware_baseline_before_change": {
+    "uptime_seconds_at_sample": 1317,
+    "overall_cpu_busy_percent_60s_idle": 19.11,
+    "ssh_supervisor_cpu_percent_60s": 6.52,
+    "ssh_supervisor_lifetime_cpu_percent": 6.24,
+    "cause": "Full readiness verification every 2 seconds spawned about twenty short-lived processes per pass, including the seed-state helper.",
+    "dev_is_devtmpfs": true,
+    "kernel_log_buffer_bytes": 15664,
+    "kernel_log_wrapped_before_first_sample": true,
+    "boot_timeline_seconds_since_kernel_start": {
+      "ssh_supervisor_started_end_of_rcS": 2.3,
+      "dbus_daemon": 5.39,
+      "MsnCoreApp": 5.53,
+      "carplay": 16.07,
+      "dropbear_listener": 18.12,
+      "mcu_version_reply_file": 19.1
+    }
+  },
+  "change": {
+    "supervisor": {
+      "behaviour": [
+        "Before SSH is ready: unchanged 2-second full verification.",
+        "Once ready: a 5-second pass checks the owned dropbear PID with shell builtins (and the owner enable check on owner images).",
+        "Every 13th pass, and any pass after a failed quick check, repeats the full verification.",
+        "Steady-state waits are interruptible so a stop signal is handled at once."
+      ]
+    },
+    "u_boot_environment": {
+      "variable": "setbootargs",
+      "added": "loglevel=3 lpj=2285568",
+      "lpj_basis": "Arkmicro SDK preset for ARK1668; unit BogoMIPS 457.11 and measured tick rate of about 100 per second.",
+      "before": "setenv bootargs console=ttyS0,115200n8 mem=180M earlyprintk=serial ubi.mtd=6 root=ubi0:rootfs rootfstype=ubifs rootwait ro ${mtdparts} screen=${screen}",
+      "after": "setenv bootargs console=ttyS0,115200n8 mem=180M earlyprintk=serial loglevel=3 lpj=2285568 ubi.mtd=6 root=ubi0:rootfs rootfstype=ubifs rootwait ro ${mtdparts} screen=${screen}",
+      "environment_diff_limited_to_this_variable": true
+    }
+  },
+  "simulator_before_install": {
+    "harness": "Two-boot owner proof of the exact SSH2 archive (enrollment, password login, wrong-password rejection, reboot replay, one seed rotation), extended with a 30-second steady-state CPU sample and a killed-listener recovery check.",
+    "old_supervisor": {
+      "all_checks_passed": true,
+      "ticks_per_30s": [
+        558,
+        524
+      ],
+      "listener_restored_seconds": [
+        3,
+        1
+      ]
+    },
+    "new_supervisor": {
+      "all_checks_passed": true,
+      "ticks_per_30s": [
+        32,
+        36
+      ],
+      "listener_restored_seconds": [
+        2,
+        2
+      ]
+    },
+    "first_new_attempt_failure": "Teardown on boot 2 timed out because the 5-second sleep delayed the stop signal; fixed by making the wait interruptible before installation.",
+    "loglevel_3_console_bytes_per_boot": {
+      "without": 24398,
+      "with": 946
+    },
+    "loglevel_scope": "Generic simulator kernel; shows the parameter takes effect, not the vendor-kernel saving."
+  },
+  "host_tests": {
+    "supervisor_tests_passed": 7,
+    "new_tests": [
+      "quick passes between full verifications",
+      "lost server forces immediate full verification"
+    ],
+    "full_suite_errors_identical_to_unmodified_head": 10
+  },
+  "hardware_after_restart": {
+    "kernel_command_line_contains": "loglevel=3 lpj=2285568",
+    "bogomips_unchanged": 457.11,
+    "ssh_returned_without_intervention_seconds_after_reboot_command": 48,
+    "ssh_supervisor_cpu_percent_60s": 0.2,
+    "ssh_supervisor_lifetime_cpu_percent_at_290s": 0.86,
+    "overall_cpu_busy_percent_60s_idle": 1.43,
+    "owner_disable_and_reenable_during_test": "User-initiated; supervisor stopped and restarted the listener as designed.",
+    "boot_timeline_seconds_since_kernel_start": {
+      "ssh_supervisor_started_end_of_rcS": 2.18,
+      "dbus_daemon": 5.25,
+      "MsnCoreApp": 5.39,
+      "carplay": 15.93
+    }
+  },
+  "limits": [
+    "Kernel log had wrapped before both samples; the pre-userspace saving from loglevel=3 and lpj is unmeasured.",
+    "Measured milestones are relative to kernel start and moved only about 0.1 s; power-on to home-screen time was not stopwatch-timed.",
+    "Idle samples taken without an active CarPlay session; overall idle load differs between the two samples for reasons not limited to this change.",
+    "The packaged SSH2 image still contains the previous supervisor; a full reflash reverts this live change until a rebuilt image is produced."
+  ],
+  "note": "Recorded while the unit ran its original vendor firmware with experimental changes that have since been removed from this repository. Build identities, file hashes and local paths were removed; measurements and findings are kept as research."
+}

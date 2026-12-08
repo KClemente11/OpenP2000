@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# Reuse the already-audited ARM GNU compiler; no target GNU libc is linked.
+FROM p2000-launcher-qt474:0.1
+COPY build/sources/musl-1.2.6.tar.gz /tmp/musl.tar.gz
+RUN echo 'd585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a  /tmp/musl.tar.gz' | sha256sum -c - \
+    && mkdir /tmp/musl-src \
+    && tar -xzf /tmp/musl.tar.gz -C /tmp/musl-src --strip-components=1
+WORKDIR /tmp/musl-src
+RUN CC=arm-linux-gnueabihf-gcc CROSS_COMPILE=arm-linux-gnueabihf- \
+    ./configure --target=arm-linux-musleabihf --prefix=/opt/p2000-musl \
+      --disable-shared CFLAGS='-Os -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard' \
+    && make -j4 && make install \
+    && cp COPYRIGHT /opt/p2000-musl/COPYRIGHT \
+    && rm -rf /tmp/musl-src /tmp/musl.tar.gz
+WORKDIR /work

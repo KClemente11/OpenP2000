@@ -1,0 +1,128 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# p2000-autostart (NAND-ROOT install kernel) - the install autostart
+# (install/p2000-autostart, here /lib/p2000/p2000-autostart-install.sh, loaded
+# as a library on top of the shared one) with two changes for a kernel whose
+# root may come from NAND (research/install-nand-kernel.md):
+#
+#   modules    the module groups, Bluetooth firmware, hostapd and the MCU ready
+#              tool come from the ROOT image first: usr/lib/p2000-kmod/<id>/ of
+#              the mounted root (NAND or stick image), <id> = this kernel's
+#              /etc/p2000-kernel-id; bind-mounted at /run/p2000-modules. If the
+#              root has none, a stick file as in the install kernel:
+#              p2000-modules-nand.sqsh, then p2000-modules.sqsh. Every source
+#              must carry the same id and the same four SHA256SUMS as this
+#              initramfs, or it is refused (a kernel never loads another
+#              build's modules).
+#   settings   p2000-openmmi.conf from the stick if one is mounted with it,
+#              else etc/p2000-openmmi.conf in the root image, else defaults.
+#
+# One more status line, "root <source>" (/run/p2000-root.src, written by init).
+# Everything else is the install autostart. Nothing is written to NAND.
+#
+# "p2000-autostart livi-late" (the Wi-Fi watcher, install/wifi-watch.sh, runs
+# it once the access point is up): LIVI's configuration and start, the
+# autostart's steps 7 and 9, when the finished autostart skipped them because
+# the carry (the access point's passphrase) was not there yet. Nothing else;
+# status lines "livi-late ...". research/wifi-recovery-and-diag.md.
+# P2000_NAND_LIB=1 only defines the functions (install/autostart-test.sh).
+set -u
+P2000_INSTALL_LIB=1
+. "${P2000_INSTALL_AUTOSTART:-/lib/p2000/p2000-autostart-install.sh}"
+
+ROOT_RO=${ROOT_RO:-/r/ro}
+KMOD_ROOT=usr/lib/p2000-kmod
+KMOD_IMGS="$STICK/p2000-modules-nand.sqsh $STICK/p2000-modules.sqsh"
+ROOT_SRC=${ROOT_SRC:-/run/p2000-root.src}
+ROOT_SETTINGS=etc/p2000-openmmi.conf
+
+# ---- primitives (install/autostart-test.sh replaces these) ----------------------
+kmod_bind() { mkdir -p "$KMOD_DIR" && mount -o bind "$1" "$KMOD_DIR"; }
+kmod_mount_img() { mkdir -p "$KMOD_DIR" && mount -t squashfs -o loop,ro "$1" "$KMOD_DIR"; }
+
+# kmod_ok: the attached source is this build's (id and every group's SHA256SUMS).
+kmod_ok() {
+	bad=
+	cmp -s "$KMOD_DIR/p2000-kernel-id" "$KERNEL_ID" || bad=" id"
+	for g in $EARLY_GROUPS $AUDIO_GROUP $LATE_GROUPS; do
+		cmp -s "$KMOD_DIR/$g/SHA256SUMS" "$MODS/$g/SHA256SUMS" || bad="$bad $g"
+	done
+	[ -z "$bad" ]
+}
+
+kmod_attach() {
+	id=$(cat "$KERNEL_ID" 2>/dev/null)
+	tried=
+	if kmod_mounted; then
+		kmod_ok && { kmod_done "already attached"; return 0; }
+		kmod_umount
+	fi
+	d=$ROOT_RO/$KMOD_ROOT/$id
+	if [ -n "$id" ] && [ -d "$d" ]; then
+		if ! kmod_bind "$d"; then tried="$tried; root: cannot bind"
+		elif kmod_ok; then kmod_done "from the root image ($KMOD_ROOT/$id)"; return 0
+		else kmod_umount; tried="$tried; root:$bad"; fi
+	else
+		tried="$tried; root: no $KMOD_ROOT/${id:-?}"
+	fi
+	for img in $KMOD_IMGS; do
+		[ -f "$img" ] || continue
+		if ! kmod_mount_img "$img"; then tried="$tried; ${img##*/}: cannot mount"
+		elif kmod_ok; then kmod_done "from ${img##*/} ($id)"; return 0
+		else kmod_umount; tried="$tried; ${img##*/} built for another kernel:$bad"; fi
+	done
+	mark modules "failed (${tried#; })"
+	return 1
+}
+kmod_done() {
+	fw_path_set "$KMOD_DIR/firmware" || mark firmware "failed (cannot set the firmware path)"
+	mark modules "$1"
+}
+
+# Settings: the stick's file wins; the root image's is the default.
+settings_pick() {
+	if [ ! -f "$SETTINGS" ] && [ -f "$ROOT/$ROOT_SETTINGS" ]; then SETTINGS=$ROOT/$ROOT_SETTINGS; fi
+}
+
+# The install autostart's mark() (its splash hook too) with the root line and the settings choice
+# added to its hook (which runs right after "start").
+mark() {
+	echo "$(now) $1 $2" >> "$STATUS"
+	{ echo "$(now) autostart $1 $2" >> "${TIMES:-$ROOT/run/p2000-boot-times}"; } 2>/dev/null
+	say "$1: $2"
+	case $2 in failed*) failed=$((failed + 1)) ;; esac
+	splash_failed "$1" "$2"
+	if [ "$1" = start ] && [ -z "${install_steps_done:-}" ]; then
+		install_steps_done=1
+		mark root "$(cat "$ROOT_SRC" 2>/dev/null || echo unknown)"
+		update_step
+		kmod_attach
+		mcu_ready_step
+		settings_pick
+	fi
+	return 0
+}
+
+# livi-late: steps 7 and 9 of the shared main, once, after a late network.
+livi_late() {
+	grep -q '^[0-9.]* done ' "$STATUS" 2>/dev/null || { say "livi-late: the autostart has not finished"; return 1; }
+	grep -q -E '^[0-9.]* (config skipped|livi not started)' "$STATUS" || { say "livi-late: LIVI was not skipped"; return 0; }
+	grep -q '^[0-9.]* livi-late ' "$STATUS" && { say "livi-late: already done"; return 0; }
+	if livi_running; then mark livi-late "not needed (livi-core running)"; return 0; fi
+	have_passphrase_source || { mark livi-late "failed (still no access point configuration)"; return 1; }
+	settings_pick
+	settings > /dev/null 2>&1
+	if ! config_present || ! grep -q '^[0-9.]* config written' "$STATUS"; then
+		write_config > /dev/null 2>&1 || { mark livi-late "failed (config)"; return 1; }
+	fi
+	if in_root openp2000-carplay start > /dev/null 2>&1; then mark livi-late "started (config written late)"
+	else mark livi-late "failed (openp2000-carplay start)"; return 1; fi
+}
+
+if [ "${P2000_NAND_LIB:-0}" != 1 ]; then
+	case ${1:-} in
+	livi-late) livi_late ;;
+	*) main "$@" ;;
+	esac
+fi

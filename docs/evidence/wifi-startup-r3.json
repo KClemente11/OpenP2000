@@ -1,0 +1,70 @@
+{
+  "format": 1,
+  "date": "2026-11-14",
+  "status": "flashed_by_user, reported working with smoother CarPlay, and 80 MHz confirmed over SSH on 2026-11-15",
+  "recovered_vendor_behaviour": {
+    "driver_chain": "MsnCoreApp::onSecondInit -> loadDriver starts /etc/all.sh (QProcess); onLoadDriverFinished links /tmp/wlan.ko by product tag 0x11021 (4 = RTL8821CU) and runs /etc/hostapd.sh [rtw_vht_enable=2]",
+    "marker": "/tmp/msnloaddriver skips all.sh on a UI restart and starts Wi-Fi at once",
+    "access_point": "enableHostApd writes /tmp/hostapd.conf from /etc/hostapd/hostapd.conf: 2.4 GHz ch 11 or 5 GHz ch 36, 802.11n, 20 MHz; starts hostapd /tmp/hostapd.conf in the foreground",
+    "hostapd": "v2.3 with 802.11ac support (ieee80211ac, vht_oper_chwidth, [HT40+])",
+    "consumers": {
+      "carplay": "/var/run/hostapd/wlan0 control socket",
+      "libiap2link.so": "reads /tmp/hostapd.conf"
+    }
+  },
+  "changes": {
+    "hostapd_80mhz": {
+      "default": "on",
+      "disable_marker": "/data/p2000-tuning/wifi-narrow",
+      "rule": "only the reviewed 5 GHz channel 36 setup is widened, in a copy; fallback to the unchanged vendor configuration if hostapd does not stay up 8 s; other setups pass through",
+      "log": "/tmp/p2000-wifi.log"
+    },
+    "all_sh_scan_guard": {
+      "default": "on",
+      "rule": "vendor /etc/all.sh with only /sbin/mdev -s guarded by the reviewed rcS devtmpfs check"
+    },
+    "early_driver_start": {
+      "default": "off",
+      "enable_marker": "/data/p2000-tuning/early-drivers",
+      "rule": "runs /etc/all.sh once from the top of /etc/profile; the UI's later call waits up to 60 s"
+    }
+  },
+  "hardware_user_report": {
+    "date": "2026-11-14",
+    "status": "user_confirmed_working",
+    "report": "User flashed revision 3 in the car: it works and wireless CarPlay felt smoother. Subjective; not measured.",
+    "ssh_readback_2026_11_15": {
+      "method": "read-only commands over SSH, host key verified by the user against Settings > SSH Access",
+      "kernel_cmdline": "contains loglevel=3 lpj=2285568 (packaged U-Boot environment confirmed after a full USB flash)",
+      "access_point": "/tmp/hostapd.conf is the vendor 5 GHz setup (hw_mode=a, channel 36); /tmp/p2000-wifi.log: 80 MHz access point running; hostapd.vendor runs /tmp/hostapd-wide.conf",
+      "hostapd_status": "state ENABLED, freq 5180, secondary_channel 1, ieee80211ac=1, vht_oper_chwidth=1, centre index 42",
+      "driver": "rtl8821cu ap_info: cur_bwmode=2 (80MHz), wireless_mode A/AC, vht_sgi_80m=1",
+      "client_link": "one associated client (probably the workstation) at VHT 80 MHz, tx 325 / rx 390 Mbit/s, RSSI 61",
+      "tuning_markers": "none (/data/p2000-tuning absent): 80 MHz on, early driver start off as intended",
+      "ui_timeline_s_since_boot": {
+        "MsnCoreApp start": 7.75,
+        "home shown": 11.0,
+        "second init": 12.22,
+        "drivers finished (Wi-Fi allowed)": 15.15,
+        "CarPlay service registered": 16.78,
+        "Bluetooth service started": 36.1,
+        "hostapd first start": 38.66,
+        "hostapd stopped and restarted by the UI around Bluetooth auto-connect": "40.79-42.17",
+        "phone Bluetooth connected, CarPlay window shown": "42.84-43.07"
+      },
+      "finding": "On hardware the access point does not start when drivers finish; the UI starts it only after the Bluetooth service, about 21 s after its init ends. The drivers-finished step is therefore not the bottleneck for wireless CarPlay."
+    },
+    "pending": [
+      "find what delays the Bluetooth service start (~36 s after boot) and whether it can start sooner",
+      "no hardware baseline of the same log on revision 2, so the drivers-finished gain is not measured on the unit"
+    ]
+  },
+  "limits": [
+    "Throughput and video latency are unmeasured; the smoother feel is the user's report.",
+    "The unit uses the 5 GHz setup and it runs at 80 MHz (read back 2026-11-15); the 2.4 GHz setup remains unchanged and untested.",
+    "Skipping mdev -s in all.sh relies on devtmpfs, confirmed active on the unit; device-node permissions differ from mdev defaults, and all consumers run as root.",
+    "Early driver start was not tested with a USB stick inserted at power-on; it is off by default.",
+    "The full vendor USB update resets userdata."
+  ],
+  "note": "Recorded while the unit ran its original vendor firmware with experimental changes that have since been removed from this repository. Build identities, file hashes and local paths were removed; measurements and findings are kept as research."
+}

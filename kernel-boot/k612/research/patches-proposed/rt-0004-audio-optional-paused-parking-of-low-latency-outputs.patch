@@ -1,0 +1,82 @@
+From 2b2a18db9cb1c39034c13ad4bf34f053b7e138c9 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 10:28:04 +1100
+Subject: [PATCH 4/4] audio: optional paused parking of low-latency outputs
+
+LIVI_AUDIO_WARM_PARK=paused parks a low-latency output paused instead of
+playing silence between streams. Its sink corks the server stream: the
+stream leaves the audio graph, costs nothing while parked, no longer pins
+the graph's period to its own latency, and collects no xruns (each xrun
+sets a running stream's server clock back by a whole period; two parked
+outputs of a slow host had collected about 135 each). The server stream
+stays open, so taking the output is an uncork and a flush, not a new
+stream. Where nothing else plays the server may suspend the device in
+between, and the next stream then waits for it to resume. Unset, outputs
+are parked playing, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ native/crates/livi-audio/src/player.rs | 26 ++++++++++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/native/crates/livi-audio/src/player.rs b/native/crates/livi-audio/src/player.rs
+index b5c8026a..5e74bbb0 100644
+--- a/native/crates/livi-audio/src/player.rs
++++ b/native/crates/livi-audio/src/player.rs
+@@ -485,6 +485,18 @@ fn flush_on_reuse(wanted: Option<&str>) -> bool {
+     !wanted.is_some_and(|v| v.trim() == "0")
+ }
+ 
++/// Whether a parked output waits paused, `LIVI_AUDIO_WARM_PARK=paused`
++/// (unset: it keeps playing silence, as before). Paused, its sink corks the
++/// server stream: the stream leaves the audio graph, costs nothing between
++/// streams, does not pin the graph's period to its own latency and collects
++/// no xruns (each one sets a running stream's server clock back by a whole
++/// period). The stream itself stays open, so taking the output is still
++/// only an uncork. Where nothing else plays, the server may suspend the
++/// device in between, and the next stream then waits for it to resume.
++fn park_paused(wanted: Option<&str>) -> bool {
++    wanted.is_some_and(|v| v.trim().eq_ignore_ascii_case("paused"))
++}
++
+ fn take_warm(key: &str) -> Option<Player> {
+     let mut warm = WARM.lock().ok()?;
+     let at = warm
+@@ -510,6 +522,8 @@ impl Player {
+             if flush {
+                 player.flush();
+             }
++            // Parked paused: playing again before the first packet arrives.
++            player.start();
+             if let Ok(mut series) = player.series.lock() {
+                 series.rebase = true;
+             }
+@@ -841,6 +855,9 @@ impl Drop for Player {
+                 warm_key: Some(key),
+                 series: self.series.clone(),
+             };
++            if park_paused(std::env::var("LIVI_AUDIO_WARM_PARK").ok().as_deref()) {
++                let _ = parked.pipeline.set_state(gst::State::Paused);
++            }
+             let mut evicted = match WARM.lock() {
+                 Ok(mut warm) => {
+                     warm.push(parked);
+@@ -1060,6 +1077,15 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn an_output_is_parked_paused_only_when_asked() {
++        assert!(!park_paused(None));
++        assert!(!park_paused(Some("")));
++        assert!(!park_paused(Some("playing")));
++        assert!(park_paused(Some("paused")));
++        assert!(park_paused(Some(" Paused ")));
++    }
++
+     #[test]
+     fn a_reused_output_is_flushed_unless_turned_off() {
+         assert!(flush_on_reuse(None));
+-- 
+2.50.1 (Apple Git-155)
+

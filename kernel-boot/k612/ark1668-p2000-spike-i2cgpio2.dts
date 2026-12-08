@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-2.0
+// Copyright (C) 2026 Yoni Gozman
+/*
+ * Opt-in variant of the P2000 6.12 device tree: identical to
+ * ark1668-p2000-spike.dts except that the stock bit-banged I2C bus of the
+ * BD37033 (SDA gpio0 line 9, SCL gpio3 line 25, /dev/i2c-2) is enabled.
+ * Built into zImage-spike-i2cgpio2 (same zImage, this DTB appended); jump
+ * to that image only to try the sound-processor steps of
+ * research/audio-port.md. Loading i2c-gpio.ko then drives those two lines.
+ */
+#include "ark1668-p2000-spike.dts"
+
+&i2c_gpio2 {
+	status = "okay";
+};

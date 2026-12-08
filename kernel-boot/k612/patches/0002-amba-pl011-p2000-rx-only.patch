@@ -1,0 +1,48 @@
+amba-pl011: P2000 receive-only option for a fixed-configuration (SBSA) port.
+
+The unit's UARTs are register-compatible PL011s. As "arm,sbsa-uart" the driver
+never programs baud rate or line control, so the vehicle MCU link keeps the
+setup the stock system left (115200 8N1). With "p2000,rx-only" everything
+queued for transmission is discarded in start_tx, so neither tty echo nor a
+stray write can send a byte to the MCU. Applies to Linux 6.12.118.
+
+--- a/drivers/tty/serial/amba-pl011.c	2026-11-22 09:29:40
++++ b/drivers/tty/serial/amba-pl011.c	2026-11-22 09:29:42
+@@ -253,6 +253,7 @@
+  */
+ struct uart_amba_port {
+ 	struct uart_port	port;
++	bool			rx_only;	/* p2000,rx-only: nothing is ever transmitted */
+ 	const u16		*reg_offset;
+ 	struct clk		*clk;
+ 	const struct vendor_data *vendor;
+@@ -1354,6 +1355,19 @@
+ 	struct uart_amba_port *uap =
+ 	    container_of(port, struct uart_amba_port, port);
+ 
++	/*
++	 * P2000: a receive-only port (the vehicle MCU link) drops everything
++	 * queued for transmission, including tty echo and flow-control
++	 * characters, so no byte can reach the other side.
++	 */
++	if (uap->rx_only) {
++		struct tty_port *tport = &port->state->port;
++
++		port->x_char = 0;
++		uart_xmit_advance(port, kfifo_len(&tport->xmit_fifo));
++		return;
++	}
++
+ 	if ((uap->port.rs485.flags & SER_RS485_ENABLED) &&
+ 	    !uap->rs485_tx_started)
+ 		pl011_rs485_tx_start(uap);
+@@ -2930,6 +2944,9 @@
+ 	uap->port.iotype = uap->vendor->access_32b ? UPIO_MEM32 : UPIO_MEM;
+ 	uap->port.ops	= &sbsa_uart_pops;
+ 	uap->fixed_baud = baudrate;
++	uap->rx_only = device_property_read_bool(&pdev->dev, "p2000,rx-only");
++	if (uap->rx_only)
++		dev_info(&pdev->dev, "receive-only: transmit data is discarded\n");
+ 
+ 	snprintf(uap->type, sizeof(uap->type), "SBSA");
+ 

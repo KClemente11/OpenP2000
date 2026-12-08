@@ -1,0 +1,112 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# p2000-state (NAND-ROOT install kernel, /bin/p2000-state): persistence of a
+# read-only root. The root (NAND or stick image) runs under a RAM overlay.
+# Kept across starts automatically: the flash state (nand-root.sh
+# state_flash_up, research/persistent-state.md), the UBIFS volume in the NAND
+# partition p2000-state with NAND_STATE_BIND bound into the root and
+# NAND_STATE_COPY copied in. On request only, a copy on the STICK:
+#
+#   p2000-state save   tar of NAND_STATE_PATHS (nand-root.sh) from /newroot to
+#                      /mnt/p2000-state.tar (written as .new, then renamed; a
+#                      read-only stick is opened for the write and closed again)
+#   p2000-state show   what is saved and what would be saved, and the flash state
+#   p2000-state flash-sync       (started by init) every NAND_STATE_SYNC_S s:
+#                      NAND_STATE_COPY files that changed in the root are copied
+#                      to the flash state (.new, then renamed; removed there
+#                      when removed in the root)
+#   p2000-state flash-sync-once  one such pass
+#
+# init restores the file at the next start before the autostart (nand-root.sh
+# state_restore). Only on request: nothing saves automatically. The saved
+# paths include the Bluetooth bonds (link keys for the paired phones): the
+# stick then holds them; delete p2000-state.tar to forget them. Never the
+# carry archive, SSH material or LIVI's config.
+set -u
+. "${P2000_NAND_ROOT_LIB:-/lib/p2000/nand-root.sh}"
+. "${P2000_HYGIENE_LIB:-/lib/p2000/stick-hygiene.sh}"
+NEWROOT=${NEWROOT:-/newroot}
+TMP=${TMPDIR:-/tmp}/p2000-state.tar
+die() { echo "p2000-state: $*" >&2; rm -f "$TMP"; exit 1; }
+
+FLASH=${NAND_STATE_FLASH_DIR:-/r/state}
+flash_mounted() { grep -q " $FLASH ubifs rw" /proc/mounts 2>/dev/null; }
+
+# One pass of the file copy: root -> flash state. A file is removed from the
+# flash state only when this process saw it in the root before and its
+# directory is still there (so an unmounted or not yet populated root never
+# deletes anything); $seen lists such files.
+seen=
+flash_sync_once() {
+	flash_mounted || return 1
+	for f in $NAND_STATE_COPY; do
+		state_path_ok "$f" || continue
+		src=$NEWROOT/$f dst=$FLASH/root/$f
+		if [ -f "$src" ]; then
+			case " $seen " in *" $f "*) ;; *) seen="$seen $f" ;; esac
+			cmp -s "$src" "$dst" 2>/dev/null && continue
+			(umask 077; mkdir -p "${dst%/*}") && cp -p "$src" "$dst.new" && mv -f "$dst.new" "$dst" ||
+				{ rm -f "$dst.new"; echo "p2000-state: copying $f to the flash state FAILED" >&2; }
+		elif [ -f "$dst" ] && [ -d "${src%/*}" ]; then
+			case " $seen " in *" $f "*) rm -f "$dst" ;; esac
+		fi
+	done
+	return 0
+}
+
+paths() {
+	for p in $NAND_STATE_PATHS; do [ -e "$NEWROOT/$p" ] && echo "$p"; done
+}
+
+case ${1:-} in
+show)
+	echo "saved paths: $NAND_STATE_PATHS"
+	echo "present now: $(paths | tr '\n' ' ')"
+	if [ -f "$STICK/p2000-state.tar" ]; then
+		echo "on the stick: $(tar -tf "$STICK/p2000-state.tar" | grep -c .) entries, $(wc -c < "$STICK/p2000-state.tar") bytes"
+	else
+		echo "on the stick: none"
+	fi
+	echo "NAND write switch (p2000-state only): $(cat "${NAND_STATE_SWITCH:-/sys/module/ark_nand_ro/parameters/state_write}" 2>/dev/null || echo unavailable)"
+	if flash_mounted; then
+		echo "flash state: $(grep " $FLASH ubifs" /proc/mounts | cut -d' ' -f1) at $FLASH, $(du -sk "$FLASH" | cut -f1) KiB used, $(df -k "$FLASH" | sed -n '2p' | tr -s ' ' | cut -d' ' -f4) KiB free"
+		for p in $NAND_STATE_BIND; do
+			grep -q " $NEWROOT/$p " /proc/mounts && echo "  bound: $p" || echo "  NOT bound: $p"
+		done
+		for f in $NAND_STATE_COPY; do echo "  copied: $f $([ -f "$FLASH/root/$f" ] && echo "(saved)" || echo "(none yet)")"; done
+	else
+		echo "flash state: not in use (see the boot log: state: ...)"
+	fi ;;
+flash-sync)
+	while :; do
+		flash_sync_once || exit 0
+		sleep "$NAND_STATE_SYNC_S"
+	done ;;
+flash-sync-once)
+	# one pass; P2000_STATE_SEEN (tests) stands for files seen by an earlier pass
+	seen=${P2000_STATE_SEEN:-}
+	flash_sync_once || { echo "p2000-state: the flash state is not mounted" >&2; exit 1; } ;;
+save)
+	[ -f "$NEWROOT/etc/p2000-root" ] || die "no root mounted at $NEWROOT"
+	m=$(stick_mode)
+	[ "$m" != none ] || die "no stick mounted at $STICK"
+	p=$(paths)
+	[ -n "$p" ] || die "nothing to save"
+	# shellcheck disable=SC2086
+	tar -c -f "$TMP" -C "$NEWROOT" $p || die "tar failed"
+	n=$(wc -c < "$TMP"); n=$((n))
+	[ "$n" -le "$NAND_STATE_MAX" ] || die "state is $n bytes, over $NAND_STATE_MAX: not saved"
+	if [ "$m" = ro ]; then
+		fat_errors && die "stick read-only after FAT errors: not saved"
+		stick_remount rw || die "stick read-only (write-protected?): not saved"
+	fi
+	rc=0
+	{ cp "$TMP" "$STICK/p2000-state.tar.new" && sync && mv -f "$STICK/p2000-state.tar.new" "$STICK/p2000-state.tar" && sync; } || rc=1
+	[ "$m" = rw ] || stick_remount ro || echo "p2000-state: stick left read-write" >&2
+	rm -f "$TMP"
+	[ "$rc" = 0 ] || die "writing to the stick failed"
+	echo "saved $(echo "$p" | tr '\n' ' ')($n bytes) to $STICK/p2000-state.tar" ;;
+*)
+	echo "usage: p2000-state save|show|flash-sync|flash-sync-once" >&2; exit 2 ;;
+esac

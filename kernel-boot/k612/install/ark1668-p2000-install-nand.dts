@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-2.0
+// Copyright (C) 2026 Yoni Gozman
+/*
+ * P2000 Linux 6.12 INSTALL image, NAND-ROOT variant (zImage-install-nand,
+ * built only with NAND=1 in install/build.sh; research/install-nand-kernel.md).
+ * The install device tree plus the read-only NAND controller node
+ * (kernel-boot/k612/nand/ark-nand-ro.dtsi, the driver is built in). The
+ * driver takes nothing else from the device tree: its partition table and
+ * read-only state are fixed in its source. /chosen/bootargs is replaced at
+ * build time with this variant's forced command line (install/nand.fragment).
+ */
+#include "ark1668-p2000-install.dts"
+
+/ {
+	model = "P2000 Linux 6.12 install (NAND root)";
+#include "ark-nand-ro.dtsi"
+};

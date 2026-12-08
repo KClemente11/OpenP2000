@@ -1,0 +1,199 @@
+--- initramfs/init
++++ install/init (made by install/inner.sh)
+@@ -1,6 +1,24 @@
+ #!/bin/busybox sh
+ # P2000 Linux 6.12 spike init (second step: USB and Wi-Fi).
+ #
++# INSTALL kernel variant (made at build time from initramfs/init with
++# install/init.patch; research/install-kernel-size.md). In addition:
++# - loads the restart handler (ark-restart) so that reboot restarts;
++# - at every stick mount, before the stick root and whatever the autostart
++#   switches say: p2000-diag.on on the stick turns p2000.diag=1 on (the
++#   command line is fixed), the cold-boot register log goes to coldboot.txt
++#   next to kmsg.log, `update` -> `update.done` (install/stick-hygiene.sh,
++#   result in /run/p2000-update.status), and without a carry archive from
++#   kboot, p2000-carry.cpio from the stick's top directory is used as one
++#   (read only: unpacked to RAM, never logged, an archive with a seed refused);
++# - a plain banner on the screen while no stick root is found, and the
++#   cold-boot fixup result in the heartbeat;
++# - the boot splash (research/boot-branding.md): the kernel shows the OpenP2000
++#   picture and keeps this console drawn but hidden; splash_console shows it
++#   when p2000-diag.on is on the stick, the autostart is off, or there is
++#   still no root after about 18 s. Otherwise the autostart hands the screen
++#   from the picture to the UI.
++#
+ # - Shows on the panel what the kernel found, then a heartbeat every 6 s while
+ #   the system starts.
+ # - If kboot passed the unit's carry archive (initrd, unpacked to /carry), it
+@@ -121,6 +139,20 @@
+ 	say "SSH ready on $addr:22 at $(uptime_s) s (same host key as the stock system)"
+ }
+ 
++# The update hygiene rule (stick_hygiene) and the restart handler: without it
++# "reboot" ends in "System halted" (research/mcu-ready-and-restart.md).
++. /lib/p2000/stick-hygiene.sh
++# The boot splash: the console is drawn behind the kernel's OpenP2000 picture
++# (src/ark1668-coldboot.c); this shows it. No-op without the splash or once shown.
++splash_console() {
++	[ "$(cat /sys/module/coldboot/parameters/splash 2>/dev/null)" = splash ] || return 0
++	{ echo console > /sys/module/coldboot/parameters/splash; } 2>/dev/null && say "screen: text console shown ($1)"
++}
++if [ -f /lib/modules/p2000/extra/ark-restart.ko ]; then
++	if insmod /lib/modules/p2000/extra/ark-restart.ko; then say "restart handler loaded (ark-restart)"
++	else say "restart handler FAILED to load: reboot will halt"; fi
++fi
++
+ # Keep a reserve of free memory for atomic kernel allocations (the Wi-Fi
+ # driver's 32 KiB receive buffers): on 2026-11-22 the page cache from reading
+ # the stick left under 8 MiB free and Wi-Fi reception stopped.
+@@ -197,9 +229,9 @@
+ autostart() {
+ 	[ -f /newroot/etc/p2000-root ] || return 0
+ 	for a in $(cat /proc/cmdline); do
+-		case "$a" in p2000.autostart=0) say "autostart off (p2000.autostart=0)"; return 0;; esac
++		case "$a" in p2000.autostart=0) say "autostart off (p2000.autostart=0)"; splash_console "autostart off"; return 0;; esac
+ 	done
+-	[ -e /mnt/p2000-autostart.off ] && { say "autostart off (p2000-autostart.off on the stick)"; return 0; }
++	[ -e /mnt/p2000-autostart.off ] && { say "autostart off (p2000-autostart.off on the stick)"; splash_console "p2000-autostart.off"; return 0; }
+ 	say "autostart: starting at $(uptime_s) s (progress in /run/p2000-autostart.status)"
+ 	(p2000-autostart >> /var/log/p2000-autostart.log 2>&1 < /dev/null &)
+ }
+@@ -218,13 +250,62 @@
+ 	say "init goes quiet once the stick root and the network are up (p2000.diag=1 keeps the diagnostics)"
+ # /run/p2000-net.status: net_up's exit status once it has finished, or
+ # "none"; the main loop waits for it before going quiet.
+-if [ -d /carry ]; then
+-	say "carry archive present: bringing up Wi-Fi and SSH"
+-	(net_up; echo "$?" > /run/p2000-net.status) &
+-else
+-	say "no carry archive: no Wi-Fi or SSH this boot"
+-	echo none > /run/p2000-net.status
+-fi
++# A kboot jump passes the carry archive as an initrd (/carry exists now); a
++# cold start can only take one from the stick (carry_from_stick, at the mount).
++carry_start() {
++	if [ -d /carry ]; then
++		say "carry archive present: bringing up Wi-Fi and SSH"
++		(net_up; echo "$?" > /run/p2000-net.status) &
++	else
++		say "no carry archive: no Wi-Fi or SSH this boot"
++		echo none > /run/p2000-net.status
++	fi
++}
++[ -d /carry ] && carry_start
++# p2000-carry.cpio in the stick's top directory: the same newc archive kboot
++# passes (carry/hostapd.conf, hostkey, ...; k419/carry.sh) but without the
++# single-use seed. Per-unit private material: unpacked into RAM only (0700),
++# its contents never printed. Refused: more than 4 MiB, any name other than
++# carry or carry/<plain name>, a seed, or a missing piece net_up needs.
++carry_from_stick() {
++	f=/mnt/p2000-carry.cpio
++	[ -f "$f" ] || return 0
++	n=$(wc -c < "$f"); n=$((n))
++	[ "$n" -le 4194304 ] || { say "p2000-carry.cpio is over 4 MiB: ignored"; return 0; }
++	if cpio -t < "$f" 2>/dev/null | grep -qvE '^carry(/[A-Za-z0-9._-]+)?$'; then
++		say "p2000-carry.cpio holds names outside carry/: ignored"; return 0
++	fi
++	rm -rf /carry.tmp
++	(umask 077; mkdir -p /carry.tmp && cd /carry.tmp && cpio -i -d < "$f") > /dev/null 2>&1
++	c=/carry.tmp/carry
++	if [ -e "$c/seed" ]; then
++		say "p2000-carry.cpio holds a seed (single use, never from a stick): ignored"
++	elif [ -s "$c/hostapd.conf" ] && [ -s "$c/hostkey" ] && [ -s "$c/wlan0.addr" ] && [ -s "$c/udhcpd.conf" ] &&
++	     [ -s "$c/dropbear" ] && { [ -s "$c/authorized_keys" ] || [ -s "$c/owner.credential" ]; }; then
++		mv "$c" /carry && chmod 700 /carry && chmod 600 /carry/* && chmod 700 /carry/dropbear &&
++			{ [ ! -f /carry/p2000-seed ] || chmod 700 /carry/p2000-seed; }
++		say "carry archive taken from the stick (p2000-carry.cpio)"
++	else
++		say "p2000-carry.cpio is incomplete: ignored"
++	fi
++	rm -rf /carry.tmp
++}
++# The plain message while no stick root is found (first heartbeat, every
++# fifth after it, when init goes quiet, then once a minute).
++no_root_banner() {
++	echo
++	echo "################################################################################"
++	echo "####"
++	echo "####   OpenP2000 (Linux $(uname -r)) is running from the unit's flash, but the"
++	echo "####   USB stick with p2000-root.sqsh was not found (stick: ${dir:-not mounted})."
++	echo "####"
++	echo "####   Insert the OpenP2000 stick: it is picked up within a minute."
++	echo "####   Back to the stock system: switch off, insert the RECOVERY stick,"
++	echo "####   switch on."
++	echo "####"
++	echo "################################################################################"
++	echo
++}
+ dir=
+ dev=
+ disk=sda
+@@ -240,6 +321,13 @@
+ 		# sync: a crash after this point still leaves what was written.
+ 		if mount -t vfat -o sync "$d" /mnt 2>/dev/null; then
+ 			dev=$d
++			# The command line is fixed in this kernel: a file on the stick
++			# turns the full diagnostics on instead of p2000.diag=1.
++			if [ "$diag" = 0 ] && [ -e /mnt/p2000-diag.on ]; then
++				diag=1
++				say "p2000-diag.on on the stick: full diagnostics for the whole run"
++				splash_console "p2000-diag.on on the stick"
++			fi
+ 			disk=${d##*/}
+ 			disk=${disk%%[0-9]*}
+ 			i=1
+@@ -255,6 +343,9 @@
+ 			# here depends on a large transfer.
+ 			dmesg | while IFS= read -r l; do echo "$l" >> "$dir/kmsg.log"; done; sync
+ 			say "stick: kernel log saved ($(wc -c < "$dir/kmsg.log") bytes)"
++			: >> "$dir/coldboot.txt"
++			dmesg | grep 'p2000-coldboot' | while IFS= read -r l; do echo "$l" >> "$dir/coldboot.txt"; done; sync
++			say "stick: cold-boot register log saved ($(($(wc -l < "$dir/coldboot.txt"))) lines)"
+ 			if [ "$diag" = 1 ]; then
+ 				# Stop at the first failed write or when the stick leaves the
+ 				# "running" state: on 2026-11-22 every storage error line was
+@@ -266,6 +357,14 @@
+ 				echo "p2000-612: stick logging stopped (write failed or stick not running)" > /dev/kmsg) 2>/dev/null &
+ 			fi
+ 			say "logging to $d as p2000-diag/run$i"
++			# update -> update.done, whatever the autostart switches say.
++			r=$(stick_hygiene)
++			echo "$r" > /run/p2000-update.status
++			say "stick: update $r"
++			if [ ! -f /run/p2000-net.status ] && [ ! -d /carry ]; then
++				carry_from_stick
++				carry_start
++			fi
+ 			root_up && autostart
+ 			return 0
+ 		fi
+@@ -310,13 +409,16 @@
+ 		read -r net 2>/dev/null < /run/p2000-net.status || net="not finished"
+ 		say "init quiet at $(uptime_s) s (network status $net, stick ${dir:-not mounted}); p2000.diag=1 keeps the diagnostics"
+ 		echo "init quiet at $(uptime_s) s: network status $net, stick ${dir:-not mounted}"
++		[ -f /newroot/etc/p2000-root ] || { splash_console "no root"; no_root_banner; }
+ 		mirror
+ 	fi
+ 	if [ "$quiet" = 1 ]; then
+ 		# Quiet: no children but sleep. The loop stays (rather than an
+ 		# exec) because PID 1 must keep reaping orphaned processes, which
+ 		# the shell does while it waits for sleep, and to notice a late
+-		# stick.
++		# stick. Without a stick root the banner stays the last thing on
++		# the screen.
++		[ -f /newroot/etc/p2000-root ] || no_root_banner
+ 		sleep 60
+ 		continue
+ 	fi
+@@ -328,6 +430,11 @@
+ 		echo "  net: $(tail -n 1 /var/log/net.log 2>/dev/null)"
+ 		tail -n 3 /var/log/hostapd.log 2>/dev/null | sed 's/^/  ap: /'
+ 		dmesg | grep -iE 'usb|musb|sd[a-z]|rtw' | tail -n 3 | sed 's/^/  k: /'
++		# The cold-boot fixups' result stays on the screen for a photo.
++		dmesg | grep 'p2000-coldboot' | grep -e '->' -e 'as after stock' -e 'already set up' | tail -n 12 | sed 's/^/  cold: /'
++		# no root ~18 s after init (beyond the longest stick wait): the console
++		[ -f /newroot/etc/p2000-root ] || [ "$n" -lt 9 ] || splash_console "no root after $(uptime_s) s"
++		if [ ! -f /newroot/etc/p2000-root ] && [ $((n % 15)) -eq 3 ]; then no_root_banner; fi
+ 		mirror
+ 	fi
+ 	sleep 2

@@ -1,0 +1,54 @@
+# Documentation
+
+This is the index of the OpenP2000 documentation. Results confirmed on the
+tested unit are kept apart from offline checks and from open questions. The
+tested unit is one Box-P2000 in a right-hand-drive BMW with CIC.
+
+## OpenP2000
+
+| Document | Scope |
+| --- | --- |
+| [Linux 6.12 and the OpenP2000 system](KERNEL_612.md) | What runs on the unit, the dated results from each session on the unit, the plan and the open points. It is a log: later sections supersede earlier ones. |
+| [Linux 4.19](KERNEL_419.md) | The earlier stage: the 4.19 diagnostic kernel and why 6.12 was chosen. |
+| [SSH access](SSH.md) | The SSH access page, the Dropbear build, operator keys and host key pinning. |
+| [Installer stick](../kernel-boot/k612/install/README-stick.md) | How to install on a unit and how to go back to the original system. |
+| [The operating system tree](../kernel-boot/README.md) | Kernel, initramfs, root images, OTA tool, web interface, branding. |
+| [NAND driver and root image](../kernel-boot/k612/nand/README.md) | The NAND driver, its write guards and the root image in flash. |
+| [Call echo cancellation](../audio/aec3-spa/README.md) | The PipeWire echo cancellation module used in calls. |
+
+Dated research notes, one per topic, are in `kernel-boot/k612/research/`.
+Each note says at its top whether it was run on the unit or offline only.
+
+## Research on the original system
+
+[docs/vendor-system/](vendor-system/README.md) describes the unit's original
+firmware as it was examined: the platform, the MCU protocol, settings,
+screens, applications, vehicle configuration and the update format. It is
+kept for reference. It does not describe OpenP2000, which contains no vendor
+software. The MCU protocol still applies, because OpenP2000 talks to the same
+MCU firmware.
+
+| Document | Scope |
+| --- | --- |
+| [System](vendor-system/SYSTEM.md) | Platform, start-up, persistence and application boundaries. |
+| [MCU](vendor-system/MCU.md) | Serial protocol between SoC and MCU, package decoding, CAN and MOST findings. |
+| [Firmware and update format](vendor-system/FIRMWARE.md) | Flash layout, UBI geometry and what the vendor updater does. |
+| [Settings](vendor-system/SETTINGS.md) | Settings, factory and admin controls, keys and side effects. |
+| [Screen map](vendor-system/SCREENS.md) | Entry routes, navigation and control surfaces. |
+| [Applications](vendor-system/APPLICATIONS.md) | Media, Bluetooth, projection and camera applications. |
+| [Vehicle and MCU screens](vendor-system/VEHICLE.md) | Vehicle choices and MCU-backed rows. |
+| [Core and recorder](vendor-system/CORE_RECORDER.md) | Core dialogs and the recorder screens. |
+| [Launcher contract](vendor-system/LAUNCHER_CONTRACT.md) | Events, models and plugin interfaces of the original launcher. |
+| [Start-up notes](vendor-system/STARTUP_NOTES.md) | What paced start-up and the CarPlay connection on the original system. |
+
+## Evidence records
+
+`docs/evidence/` holds a few compact JSON records from the earlier work on
+the original system. They are kept as baselines and measurements: the MCU
+serial capture, the CarPlay handshake trace, start-up timings, and the CPU
+cost of the echo cancellation and noise suppression prototypes on this SoC.
+They do not describe OpenP2000 builds. Evidence for OpenP2000 itself is in
+[KERNEL_612.md](KERNEL_612.md) and the research notes.
+
+Do not turn an unknown into a confirmed feature by leaving its qualification
+out.

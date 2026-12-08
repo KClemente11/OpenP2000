@@ -1,0 +1,16 @@
+rtl8811cu: register the object under its own Kconfig symbol (CONFIG_RTL8821CU).
+The in-tree Makefile used CONFIG_RTL8821CS (the SDIO driver), so =y built nothing.
+
+diff --git a/linux/drivers/net/wireless/realtek/rtl8811cu/Makefile b/linux/drivers/net/wireless/realtek/rtl8811cu/Makefile
+index ec5bd5708..0d8452a29 100644
+--- a/linux/drivers/net/wireless/realtek/rtl8811cu/Makefile
++++ b/linux/drivers/net/wireless/realtek/rtl8811cu/Makefile
+@@ -2648,7 +2648,7 @@ ifeq ($(CONFIG_RTL8723B), y)
+ $(MODULE_NAME)-$(CONFIG_MP_INCLUDED)+= core/rtw_bt_mp.o
+ endif
+ 
+-obj-$(CONFIG_RTL8821CS) := $(MODULE_NAME).o
++obj-$(CONFIG_RTL8821CU) := $(MODULE_NAME).o
+ 
+ else
+ 

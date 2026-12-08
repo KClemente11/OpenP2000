@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# Run a command inside the stick root filesystem (/newroot, mounted by init
+# from p2000-root.sqsh on the USB stick). Without arguments: a shell.
+[ -f /newroot/etc/p2000-root ] || { echo "p2000-root: the stick root is not mounted (is p2000-root.sqsh on the stick?)" >&2; exit 1; }
+[ $# -gt 0 ] || set -- /bin/sh
+exec chroot /newroot /usr/bin/env -i HOME=/root TERM=linux \
+	PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+	XDG_RUNTIME_DIR=/run "$@"

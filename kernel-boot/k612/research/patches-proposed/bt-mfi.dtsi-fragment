@@ -1,0 +1,102 @@
+/*
+ * Bluetooth (RTL8761B on the high-speed UART) and MFi (DesignWare I2C + reset
+ * line) for the P2000 Linux 6.12 spike. Append this text to
+ * ark1668-p2000-spike.dts after the root node: dtc merges the second "/ { }"
+ * block and the "&gpio2" reference. It uses the labels vicl and gpio2 of that
+ * file and needs no #include (GPIO flag 0 is GPIO_ACTIVE_HIGH).
+ *
+ * Everything here is inert at boot except the gpio2 hog at the end: the UART,
+ * the Bluetooth child and the I2C controller only act when their driver
+ * modules (imx.ko, hci_uart.ko, i2c-designware-platform.ko) are loaded by hand.
+ * Compile-checked with dtc 1.6.1 inside a copy of the current spike DTS.
+ *
+ * No pinctrl or clock-gate nodes (6.12 has no such drivers): the pad
+ * multiplexing and clock enables are whatever the vendor system left (UART5
+ * pads 123/124 = function 1, I2C0 pads 70/71 = function 0b1010, both live
+ * after the kboot jump; the 24 MHz gate registers 0x48/0x50 read 0xffffffff).
+ */
+/ {
+	aliases {
+		/* imx.c needs a "serial" alias (of_alias_get_id); the MCU PL011
+		 * is not an imx port and does not use it. */
+		serial1 = &hsuart1;
+		/* /dev/i2c-0 as on the stock system (CARPLAY_I2C_NUM=0). */
+		i2c0 = &i2c0;
+	};
+
+	/*
+	 * The 24 MHz crystal. Stock selects it for the UART (sys 0x6C bits
+	 * 17..8 cleared, live 0x6C = 0x00080000) and the stock I2C driver
+	 * computed its SCL counts from "i2c clk 24". Fixed: no clock driver.
+	 */
+	xtal24: clock-xtal24 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <24000000>;
+		clock-output-names = "xtal24";
+	};
+
+	/*
+	 * hsuart1 = uart5 = stock /dev/ttyHS1, wired to the RTL8761B (pads
+	 * 123/124 = RX/TX only, so no uart-has-rtscts). The i.MX21 register
+	 * map; "arkmicro,ark1668-uart" selects the quirks of patch 0004, the
+	 * fallback "fsl,imx21-uart" keeps an unpatched imx.c bindable.
+	 * No dmas property: PIO, as the 4.19 vendor driver ran it.
+	 */
+	hsuart1: serial@e4800000 {
+		compatible = "arkmicro,ark1668-uart", "fsl,imx21-uart";
+		reg = <0xe4800000 0x4000>;
+		interrupt-parent = <&vicl>;
+		interrupts = <28>;
+		clocks = <&xtal24>, <&xtal24>;
+		clock-names = "ipg", "per";
+
+		/*
+		 * serdev child: hci_uart (H5 three-wire) + btrtl, which switch
+		 * the UART from 115200 8E1 to the 1.5 Mbaud the firmware config
+		 * asks for. enable-gpios = gpio91 = gpio2 line 27, active high;
+		 * the driver pulses it low for 100 ms, then high for 500 ms when
+		 * it binds. The second compatible is what an unpatched hci_h5.c
+		 * matches (patch 0005 adds the first).
+		 */
+		bluetooth {
+			compatible = "realtek,rtl8761btv-bt", "realtek,rtl8723bs-bt";
+			enable-gpios = <&gpio2 27 0>;
+		};
+	};
+
+	/*
+	 * The MFi coprocessor's bus: Synopsys DesignWare APB I2C, 100 kHz.
+	 * The MFi chip answers at 7-bit 0x11 (LIVI also probes 0x10). Clock:
+	 * the crystal, as stock ("i2c clk 24") and as the 4.19 stage-2 image
+	 * that completed iAP2 (xtal24mhz, 100000).
+	 */
+	i2c0: i2c@e4300000 {
+		compatible = "snps,designware-i2c";
+		reg = <0xe4300000 0x1000>;
+		interrupt-parent = <&vicl>;
+		interrupts = <17>;
+		clocks = <&xtal24>;
+		clock-frequency = <100000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+	};
+};
+
+/*
+ * Reset line of the Apple authentication coprocessor ("apple_encpy_ic_rst"):
+ * stock drives gpio95 = gpio2 line 31 high in customer_gpio_init, and the
+ * 4.19 stage-2 image hogged it high at boot (log: "GPIO line 95
+ * (apple_encpy_ic_rst) hogged as output/high"). The hog is applied when the
+ * built-in GPIO driver registers, i.e. at boot. It is a no-op if the pin is
+ * still driven high after the kboot jump; check that read-only first (step 1
+ * of the test procedure) and drop this node if it is not.
+ */
+&gpio2 {
+	apple-encpy-ic-rst-hog {
+		gpio-hog;
+		gpios = <31 0>;
+		output-high;
+		line-name = "apple_encpy_ic_rst";
+	};
+};

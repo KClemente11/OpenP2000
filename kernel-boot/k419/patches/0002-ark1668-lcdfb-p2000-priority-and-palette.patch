@@ -1,0 +1,86 @@
+ark1668_lcdfb: keep firmware layer priorities and undocumented timing bits; add an opaque truecolor palette.
+
+Without lcd-priority the driver wrote fixed MODE_LCD_REG0/1 values; REG1 differs
+from the P2000's stock 1280x480 setup (0x00033001 vs 0x00003001). Its timing writes
+also cleared bits outside its fields; the stock setup has TIMING0 bit 30 set
+(0x40F0243B), meaning undocumented. The driver had no setcolreg or pseudo_palette,
+so the framebuffer console would dereference NULL on its first character.
+
+diff --git a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c
+index d2f44df30..94e6dc8b1 100755
+--- a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c
++++ b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c
+@@ -560,11 +560,15 @@ static int ark1668_lcdfb_set_par(struct fb_info *info)
+ 	value = (info->var.hsync_len - 1) << ARK1668_LCDC_HPW_OFFSET;
+ 	value |= (info->var.left_margin - 1) << ARK1668_LCDC_HBP_OFFSET;
+ 	value |= (info->var.right_margin - 1);
++	/* P2000: keep the bits outside the timing fields as the firmware set
++	 * them (the stock 1280x480 setup has bit 30 set: 0x40F0243B). */
++	value |= lcdc_readl(sinfo, ARK1668_LCDC_TIMING0) & 0xc0000000;
+ 	lcdc_writel(sinfo, ARK1668_LCDC_TIMING0, value);
+ 
+ 	value = info->var.lower_margin << ARK1668_LCDC_VFP_OFFSET;
+ 	value |= (info->var.vsync_len - 1) << ARK1668_LCDC_VPW_OFFSET;
+ 	value |= (info->var.xres - 1);
++	value |= lcdc_readl(sinfo, ARK1668_LCDC_TIMING1) & 0xe0000000;	/* P2000 */
+ 	lcdc_writel(sinfo, ARK1668_LCDC_TIMING1, value);
+ 
+ 	value = pdata->de_active_high << ARK1668_LCDC_IOE_OFFSET;
+@@ -572,6 +576,7 @@ static int ark1668_lcdfb_set_par(struct fb_info *info)
+ 	value |= !!(info->var.sync & FB_SYNC_VERT_HIGH_ACT) << ARK1668_LCDC_IVS_OFFSET;
+ 	value |= (info->var.yres - 1) << ARK1668_LCDC_LPS_OFFSET;
+ 	value |= info->var.upper_margin;
++	value |= lcdc_readl(sinfo, ARK1668_LCDC_TIMING2) & 0xff000000;	/* P2000 */
+ 	lcdc_writel(sinfo, ARK1668_LCDC_TIMING2, value);
+ 
+ 	/* Initialize specific screen type */
+@@ -752,7 +757,27 @@ static int ark1668_lcdfb_mmap(struct fb_info *info, struct vm_area_struct *vma)
+ 	return -EINVAL;
+ }
+ 
++/* P2000: truecolor palette for the kernel console. The driver had none, so
++ * fbcon on this framebuffer would dereference a NULL pseudo_palette. Entries
++ * are opaque (alpha 0xff): OSD1 blends with per-pixel alpha. */
++static u32 ark1668_pseudo_palette[16];
++
++static int ark1668_lcdfb_setcolreg(unsigned int regno, unsigned int red,
++				   unsigned int green, unsigned int blue,
++				   unsigned int transp, struct fb_info *info)
++{
++	u32 *pal = info->pseudo_palette;
++
++	if (regno >= 16 || !pal || info->var.bits_per_pixel != 32)
++		return -EINVAL;
++	pal[regno] = 0xff000000 | ((red >> 8) << info->var.red.offset) |
++		     ((green >> 8) << info->var.green.offset) |
++		     ((blue >> 8) << info->var.blue.offset);
++	return 0;
++}
++
+ static struct fb_ops ark1668_lcdfb_ops = {
++	.fb_setcolreg	= ark1668_lcdfb_setcolreg,
+ 	.owner		= THIS_MODULE,
+ 	.fb_check_var	= ark1668_lcdfb_check_var,
+ 	.fb_set_par	= ark1668_lcdfb_set_par,
+@@ -1198,10 +1223,9 @@ static int ark1668_lcdc_dev_init(struct ark1668_lcdfb_info *sinfo)
+ 		lcdc_writel(sinfo, ARK1668_LCDC_MODE_LCD_REG0, val);
+ 		lcdc_writel(sinfo, ARK1668_LCDC_MODE_LCD_REG1, 0x00003000 | (prio[4] & 0x7));
+ 	}
+-	else {
+-		lcdc_writel(sinfo, ARK1668_LCDC_MODE_LCD_REG0, 0x03000204);
+-		lcdc_writel(sinfo, ARK1668_LCDC_MODE_LCD_REG1, 0x00003001);
+-	}
++	/* P2000: without "lcd-priority", keep the layer priority registers as
++	 * the firmware left them (stock 1280x480 setup: REG1 = 0x00033001; this
++	 * driver's fixed default would clear bits 16-17). */
+ 
+ 	return 0;
+ }
+@@ -1314,6 +1338,7 @@ static int ark1668_lcdfb_probe(struct platform_device *pdev)
+ 
+ 	info->flags = ARK1668_LCDFB_FBINFO_DEFAULT;
+ 	info->fbops = &ark1668_lcdfb_ops;
++	info->pseudo_palette = ark1668_pseudo_palette;
+ 
+ 	info->fix = ark1668_lcdfb_fix;
+ 	strcpy(info->fix.id, sinfo->pdev->name);

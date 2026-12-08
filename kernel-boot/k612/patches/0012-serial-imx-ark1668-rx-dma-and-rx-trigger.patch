@@ -1,0 +1,628 @@
+serial: imx: ARK1668 receive DMA and a selectable receive trigger
+
+On top of patch 0004 (ARK1668 variant). Only ports with
+"arkmicro,ark1668-uart" are affected; real i.MX keeps mainline behaviour
+(the one shared line, the SDMA init at startup, is now skipped for ARK).
+
+Two module parameters, read at every port startup:
+
+ - ark_rxtl (1-31, default 1): RX FIFO trigger in interrupt mode. 16 was
+   the only value before (the vendor's); 1 lost fewer bytes in the
+   receive stress test on the unit (2026-11-22).
+ - ark_rx_dma (default 0): receive by DMA as the stock 3.4 kernel did on
+   this port: the device tree's "rx" channel (request 16), burst 8 at RX
+   trigger 16, the aging timer as an interrupt (no ATDMAEN, no RRDYEN).
+   One cyclic transfer over a 16 x 1 KiB coherent ring (dw_dmac ARK
+   variant, patch 0009, whose residue for a running cyclic transfer
+   comes from DAR and is byte exact). The period callback and a 20 ms
+   poll push the ring up to the DMA position; the aging interrupt
+   pauses the channel, turns the DMA request off, pushes the ring, reads
+   the FIFO remainder (< RXTL) by PIO and resumes. Without an "rx"
+   channel or a bound dw_dmac the port falls back to interrupt mode.
+   TX stays interrupt driven.
+
+One line at port startup says which mode is active. The platform device
+gets an "ark_rx_stats" attribute (DMA, PIO and poll bytes, receive and
+aging interrupts, period callbacks, overruns, line errors, tty drops,
+largest single service); any write clears it.
+
+Applies to Linux 6.12.118 after 0004 with "git apply". Built, not run on
+hardware (see k612/research/bt-uart-rx-loss.md section 8).
+
+diff --git a/drivers/tty/serial/imx.c b/drivers/tty/serial/imx.c
+index 5ec5d25..9ea8df9 100644
+--- a/drivers/tty/serial/imx.c
++++ b/drivers/tty/serial/imx.c
+@@ -188,6 +188,54 @@ enum imx_uart_type {
+ /* FIFO trigger level the vendor driver programs (UFCR reads back 0x4290) */
+ #define ARK1668_FIFO_TL		16
+ 
++/*
++ * ARK1668 receive mode. Both parameters are read at every port startup, so
++ * a change through /sys/module/imx/parameters/ takes effect the next time
++ * the port is opened (for Bluetooth: when hci_uart binds again).
++ *
++ *  ark_rx_dma=0 (default): an interrupt every ark_rxtl received bytes or
++ *     when the aging timer expires. ark_rxtl=16 is the vendor (and earlier
++ *     driver) setting, 1 the default (fewer overruns measured on the unit).
++ *  ark_rx_dma=1: receive DMA as the stock kernel did it: request line from
++ *     the device tree's "rx" channel, burst 8 at RX trigger 16, the aging
++ *     interrupt pushes what is in the ring and reads the rest of the FIFO
++ *     by PIO. Falls back to interrupt mode when the node names no "rx"
++ *     channel or the DMA driver is not bound. TX stays interrupt driven.
++ */
++static bool ark_rx_dma;
++module_param(ark_rx_dma, bool, 0644);
++MODULE_PARM_DESC(ark_rx_dma, "ARK1668: receive by DMA (needs dmas/dma-names \"rx\" and dw_dmac bound); default off");
++
++static unsigned int ark_rxtl = 1;
++module_param(ark_rxtl, uint, 0644);
++MODULE_PARM_DESC(ark_rxtl, "ARK1668: RX FIFO trigger level in interrupt mode, 1-31; default 1, vendor 16");
++
++/* Receive DMA: the stock values (burst = FIFO size / 4, trigger 16) */
++#define ARK1668_DMA_BURST	8
++#define ARK1668_DMA_RXTL	ARK1668_FIFO_TL
++/* Safety-net poll of the DMA ring, in jiffies (20 ms at HZ 100) */
++#define ARK1668_DMA_POLL	2
++
++enum imx_ark_rx_mode {
++	ARK_RX_CLOSED,
++	ARK_RX_IRQ,
++	ARK_RX_DMA,
++};
++
++/* Receive counters of an ARK1668 port (sysfs ark_rx_stats), port lock */
++struct imx_ark_rx_stats {
++	unsigned long	dma_bytes;	/* taken from the DMA ring */
++	unsigned long	pio_bytes;	/* read from the FIFO by the CPU */
++	unsigned long	poll_bytes;	/* of dma_bytes, first seen by the poll */
++	unsigned long	rx_irqs;	/* receive interrupts (RRDY or aging) */
++	unsigned long	aging;		/* of those, with the aging flag set */
++	unsigned long	periods;	/* DMA period callbacks */
++	unsigned long	overruns;	/* ORE interrupts */
++	unsigned long	line_errors;	/* frame/parity/break status (DMA mode) */
++	unsigned long	tty_drops;	/* bytes the tty buffer did not take */
++	unsigned int	max_service;	/* most bytes taken in one service */
++};
++
+ /* device type dependent stuff */
+ struct imx_uart_data {
+ 	unsigned uts_reg;
+@@ -240,6 +288,25 @@ struct imx_port {
+ 	struct hrtimer		trigger_start_tx;
+ 	struct hrtimer		trigger_stop_tx;
+ 	unsigned int		rxtl;
++
++	/*
++	 * ARK1668 receive DMA (RX only, separate from the i.MX SDMA fields
++	 * above so that none of the mainline DMA paths ever runs on it):
++	 * ark_dma_rx while the channel and ring are held (startup to
++	 * shutdown), ark_dma_running while UCR1.RXDMAEN is on and the ring
++	 * is being serviced. Both change only under the port lock.
++	 */
++	unsigned int		ark_dma_rx:1;
++	unsigned int		ark_dma_running:1;
++	enum imx_ark_rx_mode	ark_mode;
++	struct dma_chan		*ark_rx_chan;
++	u8			*ark_rx_ring;
++	dma_addr_t		ark_rx_ring_dma;
++	unsigned int		ark_rx_ring_size;
++	unsigned int		ark_rx_tail;	/* next ring byte to push */
++	dma_cookie_t		ark_rx_cookie;
++	struct timer_list	ark_rx_poll;
++	struct imx_ark_rx_stats	ark_stats;
+ };
+ 
+ struct imx_port_ucrs {
+@@ -417,6 +484,10 @@ static void imx_uart_start_rx(struct uart_port *port)
+ 
+ 	if (sport->dma_is_enabled) {
+ 		ucr1 |= UCR1_RXDMAEN | UCR1_ATDMAEN;
++	} else if (sport->ark_dma_running) {
++		/* ARK1668 RX DMA: DMA request at RXTL, aging as interrupt */
++		ucr1 |= UCR1_RXDMAEN;
++		ucr2 |= UCR2_ATEN;
+ 	} else {
+ 		ucr1 |= UCR1_RRDYEN;
+ 		ucr2 |= UCR2_ATEN;
+@@ -509,6 +580,9 @@ static void imx_uart_stop_rx_with_loopback_ctrl(struct uart_port *port, bool loo
+ 		ucr1 &= ~UCR1_RRDYEN;
+ 		ucr2 &= ~UCR2_ATEN;
+ 		ucr4 &= ~UCR4_OREN;
++		/* ARK1668 RX DMA: no further requests (the ring stays mapped) */
++		if (sport->ark_dma_running)
++			ucr1 &= ~UCR1_RXDMAEN;
+ 	}
+ 	imx_uart_writel(sport, ucr1, UCR1);
+ 	imx_uart_writel(sport, ucr4, UCR4);
+@@ -965,6 +1039,338 @@ static irqreturn_t imx_uart_rxint(int irq, void *dev_id)
+ 	return ret;
+ }
+ 
++/*
++ * ARK1668 receive DMA. Design (k612/research/bt-uart-rx-loss.md section 8):
++ *
++ * - One cyclic transfer over a coherent ring (dw_dmac ARK variant, patch
++ *   0009: one LLI per period, byte-wide on both sides, so the channel's
++ *   DAR, which dwc_tx_status() reports as the residue of a running cyclic
++ *   transfer, is exact to the byte).
++ * - The UART asks for a burst of ARK1668_DMA_BURST (8) whenever its FIFO
++ *   holds ARK1668_DMA_RXTL (16) or more, so a burst never reads an empty
++ *   FIFO, and at most 15 bytes stay in the FIFO when the line goes quiet.
++ *   Those raise the aging interrupt (i.MX: data idle for 8 characters
++ *   while the level is below RXTL); its handler pauses the channel (which
++ *   drains the channel FIFO to memory), turns the DMA request off, pushes
++ *   the ring up to DAR, reads the FIFO remainder by PIO, and resumes. The
++ *   ring bytes always precede the FIFO bytes, so the order is kept.
++ * - The period callback (dw tasklet, softirq) and a 20 ms poll only push
++ *   the ring up to DAR; they never touch the FIFO.
++ * - Everything runs under the port lock with interrupts off, so on this
++ *   single CPU the callback, the poll and the interrupt cannot interleave;
++ *   ark_rx_tail moves only forward, so whoever runs next pushes whatever
++ *   the previous one left.
++ */
++static void imx_uart_ark_note_service(struct imx_port *sport, unsigned int n)
++{
++	if (n > sport->ark_stats.max_service)
++		sport->ark_stats.max_service = n;
++}
++
++/* Push the ring from the tail up to the DMA position. Port lock held. */
++static unsigned int imx_uart_ark_dma_push(struct imx_port *sport)
++{
++	struct tty_port *port = &sport->port.state->port;
++	unsigned int size = sport->ark_rx_ring_size;
++	unsigned int tail = sport->ark_rx_tail;
++	unsigned int head, len, done, total = 0;
++	struct dma_tx_state state;
++	enum dma_status status;
++
++	status = dmaengine_tx_status(sport->ark_rx_chan, sport->ark_rx_cookie,
++				     &state);
++	if ((status != DMA_IN_PROGRESS && status != DMA_PAUSED) ||
++	    state.residue > size)
++		return 0;
++	head = size - state.residue;	/* residue 0: DAR at the ring's end */
++	if (head == size)
++		head = 0;
++
++	while (tail != head) {
++		len = (head > tail ? head : size) - tail;
++		if (!(sport->port.ignore_status_mask & URXD_DUMMY_READ)) {
++			done = tty_insert_flip_string(port,
++					sport->ark_rx_ring + tail, len);
++			if (done != len) {
++				sport->port.icount.buf_overrun++;
++				sport->ark_stats.tty_drops += len - done;
++			}
++		}
++		total += len;
++		tail += len;
++		if (tail == size)
++			tail = 0;
++	}
++
++	sport->ark_rx_tail = tail;
++	sport->port.icount.rx += total;
++	sport->ark_stats.dma_bytes += total;
++	return total;
++}
++
++/* Period callback, from the DMA driver's tasklet. */
++static void imx_uart_ark_dma_rx_callback(void *data)
++{
++	struct imx_port *sport = data;
++	unsigned long flags;
++	unsigned int n;
++
++	uart_port_lock_irqsave(&sport->port, &flags);
++	if (sport->ark_dma_running) {
++		sport->ark_stats.periods++;
++		n = imx_uart_ark_dma_push(sport);
++		imx_uart_ark_note_service(sport, n);
++		if (n)
++			tty_flip_buffer_push(&sport->port.state->port);
++	}
++	uart_port_unlock_irqrestore(&sport->port, flags);
++}
++
++/*
++ * Safety net: ring bytes that neither a period end nor an aging interrupt
++ * pushed (expected only if the UART's DMA request or aging timer behave
++ * differently from the i.MX description; poll_bytes counts them).
++ */
++static void imx_uart_ark_rx_poll(struct timer_list *t)
++{
++	struct imx_port *sport = from_timer(sport, t, ark_rx_poll);
++	unsigned long flags;
++	unsigned int n;
++
++	uart_port_lock_irqsave(&sport->port, &flags);
++	if (sport->ark_dma_running) {
++		n = imx_uart_ark_dma_push(sport);
++		if (n) {
++			sport->ark_stats.poll_bytes += n;
++			imx_uart_ark_note_service(sport, n);
++			tty_flip_buffer_push(&sport->port.state->port);
++		}
++		mod_timer(&sport->ark_rx_poll, jiffies + ARK1668_DMA_POLL);
++	}
++	uart_port_unlock_irqrestore(&sport->port, flags);
++}
++
++/*
++ * Aging interrupt in DMA mode: interrupt context, port lock held. The DMA
++ * request has been off (FIFO below RXTL) for at least 8 character times,
++ * so no burst is in flight when the channel is paused.
++ */
++static void imx_uart_ark_dma_aging(struct imx_port *sport)
++{
++	unsigned int n, pio, before;
++	u32 ucr1, usr1, usr2;
++
++	/* CH_SUSP, then wait (at most 40 us) for the channel FIFO to empty */
++	dmaengine_pause(sport->ark_rx_chan);
++
++	/* No DMA request while the CPU reads the FIFO */
++	ucr1 = imx_uart_readl(sport, UCR1);
++	imx_uart_writel(sport, ucr1 & ~UCR1_RXDMAEN, UCR1);
++
++	/* Ring first: those bytes came before anything left in the FIFO */
++	n = imx_uart_ark_dma_push(sport);
++
++	/* The remainder below the DMA trigger, with per-character flags */
++	before = sport->port.icount.rx;
++	__imx_uart_rxint(sport->port.irq, sport);
++	pio = sport->port.icount.rx - before;
++	sport->ark_stats.pio_bytes += pio;
++
++	/* DMA'd bytes carry no error flags: count the sticky status ones */
++	usr1 = imx_uart_readl(sport, USR1);
++	usr2 = imx_uart_readl(sport, USR2);
++	if (usr1 & USR1_FRAMERR) {
++		sport->port.icount.frame++;
++		sport->ark_stats.line_errors++;
++		imx_uart_writel(sport, USR1_FRAMERR, USR1);
++	}
++	if (usr1 & USR1_PARITYERR) {
++		sport->port.icount.parity++;
++		sport->ark_stats.line_errors++;
++		imx_uart_writel(sport, USR1_PARITYERR, USR1);
++	}
++	if (usr2 & USR2_BRCD) {
++		sport->port.icount.brk++;
++		sport->ark_stats.line_errors++;
++		imx_uart_writel(sport, USR2_BRCD, USR2);
++	}
++
++	imx_uart_writel(sport, ucr1 | UCR1_RXDMAEN, UCR1);
++	dmaengine_resume(sport->ark_rx_chan);
++
++	/* (__imx_uart_rxint() pushed the flip buffer, ring bytes included) */
++	imx_uart_ark_note_service(sport, n + pio);
++}
++
++static void imx_uart_ark_dma_release(struct imx_port *sport)
++{
++	if (sport->ark_rx_ring)
++		dma_free_coherent(sport->ark_rx_chan->device->dev,
++				  sport->ark_rx_ring_size, sport->ark_rx_ring,
++				  sport->ark_rx_ring_dma);
++	sport->ark_rx_ring = NULL;
++	if (sport->ark_rx_chan)
++		dma_release_channel(sport->ark_rx_chan);
++	sport->ark_rx_chan = NULL;
++	sport->ark_dma_rx = 0;
++}
++
++/*
++ * Get the "rx" channel, the ring and a started cyclic transfer (process
++ * context, may sleep). UCR1.RXDMAEN is still off, so nothing moves until
++ * startup turns it on. Returns 0 or a negative errno (port stays PIO).
++ */
++static int imx_uart_ark_dma_init(struct imx_port *sport)
++{
++	struct dma_slave_config cfg = {
++		.direction	= DMA_DEV_TO_MEM,
++		.src_addr	= sport->port.mapbase + URXD0,
++		.src_addr_width	= DMA_SLAVE_BUSWIDTH_1_BYTE,
++		.src_maxburst	= ARK1668_DMA_BURST,
++		.device_fc	= false,
++	};
++	struct device *dev = sport->port.dev;
++	struct dma_async_tx_descriptor *desc;
++	struct dma_chan *chan;
++	int ret;
++
++	chan = dma_request_chan(dev, "rx");
++	if (IS_ERR(chan))
++		return PTR_ERR(chan);
++	sport->ark_rx_chan = chan;
++
++	ret = dmaengine_slave_config(chan, &cfg);
++	if (ret)
++		goto err;
++
++	sport->ark_rx_ring_size = sport->rx_period_length * sport->rx_periods;
++	sport->ark_rx_ring = dma_alloc_coherent(chan->device->dev,
++						sport->ark_rx_ring_size,
++						&sport->ark_rx_ring_dma,
++						GFP_KERNEL);
++	if (!sport->ark_rx_ring) {
++		ret = -ENOMEM;
++		goto err;
++	}
++
++	desc = dmaengine_prep_dma_cyclic(chan, sport->ark_rx_ring_dma,
++					 sport->ark_rx_ring_size,
++					 sport->rx_period_length,
++					 DMA_DEV_TO_MEM, DMA_PREP_INTERRUPT);
++	if (!desc) {
++		ret = -EINVAL;
++		goto err;
++	}
++	desc->callback = imx_uart_ark_dma_rx_callback;
++	desc->callback_param = sport;
++	sport->ark_rx_tail = 0;
++	sport->ark_rx_cookie = dmaengine_submit(desc);
++	ret = dma_submit_error(sport->ark_rx_cookie);
++	if (ret) {
++		dmaengine_terminate_async(chan);
++		goto err;
++	}
++	dma_async_issue_pending(chan);
++	sport->ark_dma_rx = 1;
++	return 0;
++
++err:
++	imx_uart_ark_dma_release(sport);
++	return ret;
++}
++
++/* Port startup, before the port lock: choose and announce the mode. */
++static void imx_uart_ark_rx_setup(struct imx_port *sport)
++{
++	struct device *dev = sport->port.dev;
++	unsigned int rxtl = clamp(ark_rxtl, 1U, 31U);
++	int ret;
++
++	if (rxtl != ark_rxtl)
++		dev_warn(dev, "ark_rxtl=%u out of range, using %u\n", ark_rxtl, rxtl);
++
++	if (ark_rx_dma) {
++		ret = imx_uart_ark_dma_init(sport);
++		if (!ret) {
++			sport->rxtl = ARK1668_DMA_RXTL;
++			sport->ark_mode = ARK_RX_DMA;
++			dev_info(dev, "ARK1668 receive: DMA (%s), ring %u x %u bytes, burst %u at RX trigger %u, aging interrupt\n",
++				 dma_chan_name(sport->ark_rx_chan), sport->rx_periods,
++				 sport->rx_period_length, ARK1668_DMA_BURST,
++				 ARK1668_DMA_RXTL);
++			return;
++		}
++		dev_warn(dev, "ARK1668 receive: DMA requested but unavailable (%pe), interrupt mode, RX trigger %u\n",
++			 ERR_PTR(ret), rxtl);
++	} else {
++		dev_info(dev, "ARK1668 receive: interrupt mode, RX trigger %u\n", rxtl);
++	}
++	sport->rxtl = rxtl;
++	sport->ark_mode = ARK_RX_IRQ;
++}
++
++/* Port shutdown (process context): stop and give back the DMA side. */
++static void imx_uart_ark_dma_shutdown(struct imx_port *sport)
++{
++	unsigned long flags;
++	u32 ucr1;
++
++	uart_port_lock_irqsave(&sport->port, &flags);
++	sport->ark_dma_running = 0;
++	ucr1 = imx_uart_readl(sport, UCR1);
++	imx_uart_writel(sport, ucr1 & ~UCR1_RXDMAEN, UCR1);
++	uart_port_unlock_irqrestore(&sport->port, flags);
++
++	/* The poll re-arms only while running */
++	del_timer_sync(&sport->ark_rx_poll);
++	/*
++	 * Stop the channel and wait for a period callback in flight (which
++	 * would find ark_dma_running clear anyway) before the ring is freed.
++	 */
++	dmaengine_terminate_sync(sport->ark_rx_chan);
++	imx_uart_ark_dma_release(sport);
++}
++
++static ssize_t ark_rx_stats_show(struct device *dev,
++				 struct device_attribute *attr, char *buf)
++{
++	static const char * const mode[] = { "closed", "interrupt", "dma" };
++	struct imx_port *sport = dev_get_drvdata(dev);
++	struct imx_ark_rx_stats s;
++	unsigned long flags;
++	enum imx_ark_rx_mode m;
++	unsigned int rxtl;
++
++	uart_port_lock_irqsave(&sport->port, &flags);
++	s = sport->ark_stats;
++	m = sport->ark_mode;
++	rxtl = sport->rxtl;
++	uart_port_unlock_irqrestore(&sport->port, flags);
++
++	return sysfs_emit(buf,
++			  "mode %s\nrx_trigger %u\ndma_bytes %lu\npio_bytes %lu\npoll_bytes %lu\n"
++			  "rx_irqs %lu\naging %lu\nperiods %lu\noverruns %lu\nline_errors %lu\n"
++			  "tty_drops %lu\nmax_service %u\n",
++			  mode[m], m == ARK_RX_CLOSED ? 0 : rxtl, s.dma_bytes,
++			  s.pio_bytes, s.poll_bytes, s.rx_irqs, s.aging, s.periods,
++			  s.overruns, s.line_errors, s.tty_drops, s.max_service);
++}
++
++/* Any write clears the counters. */
++static ssize_t ark_rx_stats_store(struct device *dev,
++				  struct device_attribute *attr,
++				  const char *buf, size_t count)
++{
++	struct imx_port *sport = dev_get_drvdata(dev);
++	unsigned long flags;
++
++	uart_port_lock_irqsave(&sport->port, &flags);
++	memset(&sport->ark_stats, 0, sizeof(sport->ark_stats));
++	uart_port_unlock_irqrestore(&sport->port, flags);
++	return count;
++}
++static DEVICE_ATTR_RW(ark_rx_stats);
++
+ static void imx_uart_clear_rx_errors(struct imx_port *sport);
+ 
+ /*
+@@ -1060,7 +1466,25 @@ static irqreturn_t imx_uart_int(int irq, void *dev_id)
+ 	if (usr1 & (USR1_RRDY | USR1_AGTIM)) {
+ 		imx_uart_writel(sport, USR1_AGTIM, USR1);
+ 
+-		__imx_uart_rxint(irq, dev_id);
++		if (imx_uart_is_ark(sport)) {
++			sport->ark_stats.rx_irqs++;
++			if (usr1 & USR1_AGTIM)
++				sport->ark_stats.aging++;
++		}
++
++		if (sport->ark_dma_running) {
++			/* RRDYEN is off in DMA mode: this is the aging timer */
++			imx_uart_ark_dma_aging(sport);
++		} else if (imx_uart_is_ark(sport)) {
++			unsigned int before = sport->port.icount.rx;
++
++			__imx_uart_rxint(irq, dev_id);
++			sport->ark_stats.pio_bytes += sport->port.icount.rx - before;
++			imx_uart_ark_note_service(sport,
++						  sport->port.icount.rx - before);
++		} else {
++			__imx_uart_rxint(irq, dev_id);
++		}
+ 		ret = IRQ_HANDLED;
+ 	}
+ 
+@@ -1089,6 +1513,8 @@ static irqreturn_t imx_uart_int(int irq, void *dev_id)
+ 
+ 	if (usr2 & USR2_ORE) {
+ 		sport->port.icount.overrun++;
++		if (imx_uart_is_ark(sport))
++			sport->ark_stats.overruns++;
+ 		imx_uart_writel(sport, USR2_ORE, USR2);
+ 		ret = IRQ_HANDLED;
+ 	}
+@@ -1379,8 +1805,16 @@ static void imx_uart_setup_ufcr(struct imx_port *sport,
+ {
+ 	unsigned int val;
+ 
+-	if (imx_uart_is_ark(sport))
+-		txwl = rxwl = ARK1668_FIFO_TL;
++	/*
++	 * ARK1668: TX trigger as the vendor's; the RX trigger is chosen at
++	 * startup (sport->rxtl, imx_uart_ark_rx_setup()); the vendor's 16
++	 * where none has been chosen yet (rs485_config at probe).
++	 */
++	if (imx_uart_is_ark(sport)) {
++		txwl = ARK1668_FIFO_TL;
++		if (!rxwl)
++			rxwl = ARK1668_FIFO_TL;
++	}
+ 
+ 	/* set receiver / transmitter trigger level */
+ 	val = imx_uart_readl(sport, UFCR) & (UFCR_RFDIV | UFCR_DCEDTE);
+@@ -1521,6 +1955,10 @@ static int imx_uart_startup(struct uart_port *port)
+ 	else
+ 		sport->rxtl = RXTL_DEFAULT;
+ 
++	/* ARK1668: interrupt trigger or receive DMA (may sleep) */
++	if (imx_uart_is_ark(sport))
++		imx_uart_ark_rx_setup(sport);
++
+ 	imx_uart_setup_ufcr(sport, TXTL_DEFAULT, sport->rxtl);
+ 
+ 	/* disable the DREN bit (Data Ready interrupt enable) before
+@@ -1534,8 +1972,9 @@ static int imx_uart_startup(struct uart_port *port)
+ 
+ 	imx_uart_writel(sport, ucr4 & ~UCR4_DREN, UCR4);
+ 
+-	/* Can we enable the DMA support? */
+-	if (!uart_console(port) && imx_uart_dma_init(sport) == 0) {
++	/* Can we enable the DMA support? (Never the SDMA scheme on ARK1668) */
++	if (!imx_uart_is_ark(sport) && !uart_console(port) &&
++	    imx_uart_dma_init(sport) == 0) {
+ 		lockdep_set_subclass(&port->lock, 1);
+ 		dma_is_inited = 1;
+ 	}
+@@ -1601,6 +2040,24 @@ static int imx_uart_startup(struct uart_port *port)
+ 	if (dma_is_inited) {
+ 		imx_uart_enable_dma(sport);
+ 		imx_uart_start_rx_dma(sport);
++	} else if (sport->ark_dma_rx) {
++		/*
++		 * ARK1668: the cyclic transfer is already waiting for requests;
++		 * DMA request at RXTL, aging timer as interrupt (no ATDMAEN,
++		 * no RRDYEN), as the stock driver configured this port.
++		 */
++		sport->ark_rx_tail = 0;
++		sport->ark_dma_running = 1;
++
++		ucr1 = imx_uart_readl(sport, UCR1);
++		ucr1 |= UCR1_RXDMAEN;
++		imx_uart_writel(sport, ucr1, UCR1);
++
++		ucr2 = imx_uart_readl(sport, UCR2);
++		ucr2 |= UCR2_ATEN;
++		imx_uart_writel(sport, ucr2, UCR2);
++
++		mod_timer(&sport->ark_rx_poll, jiffies + ARK1668_DMA_POLL);
+ 	} else {
+ 		ucr1 = imx_uart_readl(sport, UCR1);
+ 		ucr1 |= UCR1_RRDYEN;
+@@ -1625,6 +2082,9 @@ static void imx_uart_shutdown(struct uart_port *port)
+ 	u32 ucr1, ucr2, ucr4, uts;
+ 	int loops;
+ 
++	if (sport->ark_dma_rx)
++		imx_uart_ark_dma_shutdown(sport);
++
+ 	if (sport->dma_is_enabled) {
+ 		dmaengine_terminate_sync(sport->dma_chan_tx);
+ 		if (sport->dma_is_txing) {
+@@ -1736,6 +2196,8 @@ static void imx_uart_shutdown(struct uart_port *port)
+ 		sport->tx_state = OFF;
+ 	}
+ 
++	sport->ark_mode = ARK_RX_CLOSED;
++
+ 	uart_port_unlock_irqrestore(&sport->port, flags);
+ 
+ 	clk_disable_unprepare(sport->clk_per);
+@@ -2448,6 +2910,7 @@ static int imx_uart_probe(struct platform_device *pdev)
+ 		sport->port.rs485_supported = imx_rs485_supported;
+ 	sport->port.flags = UPF_BOOT_AUTOCONF;
+ 	timer_setup(&sport->timer, imx_uart_timeout, 0);
++	timer_setup(&sport->ark_rx_poll, imx_uart_ark_rx_poll, 0);
+ 
+ 	sport->gpios = mctrl_gpio_init(&sport->port, 0);
+ 	if (IS_ERR(sport->gpios))
+@@ -2623,6 +3086,11 @@ static int imx_uart_probe(struct platform_device *pdev)
+ 		}
+ 	}
+ 
++	/* ARK1668 receive counters (failure only loses the diagnostics) */
++	if (!ret && imx_uart_is_ark(sport) &&
++	    device_create_file(&pdev->dev, &dev_attr_ark_rx_stats))
++		dev_warn(&pdev->dev, "no ark_rx_stats attribute\n");
++
+ err_clk:
+ 	clk_disable_unprepare(sport->clk_ipg);
+ 
+@@ -2633,6 +3101,9 @@ static void imx_uart_remove(struct platform_device *pdev)
+ {
+ 	struct imx_port *sport = platform_get_drvdata(pdev);
+ 
++	if (imx_uart_is_ark(sport))
++		device_remove_file(&pdev->dev, &dev_attr_ark_rx_stats);
++
+ 	guard(mutex)(&imx_uart_ports_lock);
+ 	uart_remove_one_port(&imx_uart_uart_driver, &sport->port);
+ 	imx_uart_ports[sport->port.line] = NULL;

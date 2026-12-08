@@ -1,0 +1,461 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 Yoni Gozman
+"""Host tests for openp2000-webui against the mock tree, mock core and mock DSP.
+usage: python3 -I tests/test_webui.py [-v]   (after `make`)"""
+import http.client
+import json
+import os
+import random
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOP = os.path.dirname(HERE)
+BIN = os.path.join(TOP, "build/host/openp2000-webui")
+DSP = os.path.join(TOP, "mock/openp2000-dsp")
+TONE = os.path.join(TOP, "mock/openp2000-testsignal")
+CODE = "246810"
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+class Unit:
+    """a server plus mock core in a fresh temporary tree"""
+
+    def __init__(self, write=True, core="ok", dsp=DSP, fixed_code=True, mdns=False, write_file=None):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+        subprocess.run([sys.executable, "-I", os.path.join(TOP, "mock/mktree.py"), self.dir + "/tree"], check=True,
+                       stdout=subprocess.DEVNULL)
+        self.port = free_port()
+        self.core = None
+        # relative socket path (macOS limits AF_UNIX paths to 104 bytes)
+        self.sock = "core.sock"
+        if core != "none":
+            args = [sys.executable, "-I", os.path.join(TOP, "mock/core.py"), self.sock]
+            if core == "refuse":
+                args.append("--refuse")
+            if core == "silent":
+                args.append("--silent")
+            self.core = subprocess.Popen(args, cwd=self.dir, stdout=subprocess.PIPE)
+            self.core.stdout.readline()
+        cmd = [BIN, "--listen", "127.0.0.1:%d" % self.port, "--prefix", self.dir + "/tree", "--core-sock", self.sock,
+               "--dsp", dsp, "--tone", TONE, "--pair-file", self.dir + "/run/pair-code", "--no-idle", "--host", "localhost"]
+        if fixed_code:
+            cmd += ["--pair-code", CODE]
+        if write:
+            cmd.append("--write")
+        if write_file:
+            cmd += ["--write-file", write_file]
+        if mdns:
+            self.mport = free_port()
+            cmd += ["--mdns", "openp2000", "--mdns-if", "lo0" if sys.platform == "darwin" else "lo", "--mdns-port", str(self.mport)]
+        env = dict(os.environ, OPENP2000_DSP_STATE=self.dir + "/dsp.json")
+        self.log = open(self.dir + "/server.log", "w")
+        self.proc = subprocess.Popen(cmd, cwd=self.dir, env=env, stderr=self.log)
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", self.port), 0.1).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        self.cookie = None
+        self.csrf = None
+
+    def close(self):
+        self.proc.kill()
+        self.proc.wait()
+        if self.core:
+            self.core.kill()
+            self.core.wait()
+            self.core.stdout.close()
+        self.log.close()
+        self.tmp.cleanup()
+
+    def req(self, method, path, body=None, headers=None, host=None, raw_body=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        h = {"Host": host or "127.0.0.1:%d" % self.port}
+        if self.cookie:
+            h["Cookie"] = self.cookie
+        data = raw_body
+        if body is not None:
+            data = json.dumps(body)
+            h["Content-Type"] = "application/json"
+            if self.csrf:
+                h["X-CSRF-Token"] = self.csrf
+        h.update(headers or {})
+        c.request(method, path, body=data, headers=h)
+        r = c.getresponse()
+        text = r.read()
+        c.close()
+        try:
+            j = json.loads(text)
+        except ValueError:
+            j = None
+        return r.status, dict((k.lower(), v) for k, v in r.getheaders()), j, text
+
+    def pair(self):
+        st, h, j, _ = self.req("POST", "/api/pair", {"code": CODE})
+        assert st == 200, (st, j)
+        self.cookie = h["set-cookie"].split(";")[0]
+        self.csrf = j["csrf"]
+        return h, j
+
+
+class Basic(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.u = Unit()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.u.close()
+
+    def setUp(self):
+        self.u.cookie = self.u.csrf = None
+
+    def test_page_self_contained_with_csp(self):
+        st, h, _, text = self.u.req("GET", "/")
+        self.assertEqual(st, 200)
+        csp = h["content-security-policy"]
+        self.assertIn("default-src 'none'", csp)
+        self.assertIn("script-src 'sha256-", csp)
+        self.assertNotIn("unsafe-inline", csp)
+        self.assertEqual(h["x-frame-options"], "DENY")
+        self.assertNotIn(b"https://", text)
+        self.assertNotIn(CODE.encode(), text)
+        self.assertLess(len(text), 64 * 1024)
+
+    def test_info_unpaired(self):
+        st, _, j, _ = self.u.req("GET", "/api/info")
+        self.assertEqual((st, j["paired"], j["write"]), (200, False, True))
+        self.assertNotIn("csrf", j)
+
+    def test_host_header_guard(self):
+        for host in ("evil.example", "192.168.43.1.evil.example", "[::1]"):
+            st, _, _, _ = self.u.req("GET", "/api/info", host=host)
+            self.assertEqual(st, 421, host)
+        st, _, _, _ = self.u.req("GET", "/", headers={"Host": "openp2000.local"})
+        self.assertEqual(st, 200)
+
+    def test_needs_pairing(self):
+        for p in ("/api/status", "/api/logs", "/api/logs/net", "/api/dsp"):
+            self.assertEqual(self.u.req("GET", p)[0], 401, p)
+        self.assertEqual(self.u.req("POST", "/api/dsp/reset", {})[0], 401)
+
+    def test_wrong_code(self):
+        st, _, j, _ = self.u.req("POST", "/api/pair", {"code": "000000"})
+        self.assertEqual(st, 403)
+
+    def test_pair_and_cookie_flags(self):
+        h, j = self.u.pair()
+        ck = h["set-cookie"]
+        for flag in ("HttpOnly", "SameSite=Strict", "Path=/"):
+            self.assertIn(flag, ck)
+        self.assertRegex(j["csrf"], "^[0-9a-f]{32}$")
+        st, _, info, _ = self.u.req("GET", "/api/info")
+        self.assertTrue(info["paired"])
+        self.assertEqual(info["csrf"], j["csrf"])
+
+    def test_status(self):
+        self.u.pair()
+        st, _, s, text = self.u.req("GET", "/api/status")
+        self.assertEqual(st, 200)
+        for k in ("uptime_s", "versions", "cpu", "memory_kib", "temperatures", "storage", "ubi", "wifi", "bluetooth",
+                  "mcu", "autostart", "processes", "carplay"):
+            self.assertIn(k, s)
+        self.assertEqual(s["versions"]["kernel"], "6.12.21-p2000")
+        self.assertEqual(s["versions"]["core"], "0.9.3-openp2000")
+        self.assertEqual(s["wifi"]["count"], 2)
+        self.assertTrue(all(c["mac"].startswith("xx:xx:xx:xx:") for c in s["wifi"]["clients"]))
+        self.assertEqual(s["mcu"]["reverse"], True)
+        self.assertEqual(s["mcu"]["version"], "NBT3.21")
+        self.assertEqual(s["bluetooth"], {"adapters": 1, "connections": 1})
+        st_ = {f["name"]: f for f in s["storage"]}
+        self.assertEqual((st_["flash state"]["type"], st_["flash state"]["rw"]), ("ubifs", True))
+        self.assertEqual({v["name"] for d in s["ubi"] for v in d["volumes"]}, {"p2000-state", "openp2000-root"})
+        cp = s["carplay"]
+        self.assertEqual(cp["sessions"]["active"], "carplay")
+        self.assertEqual(cp["now_playing"]["title"], "Midnight City")
+        self.assertNotIn(b"artwork", text)
+        self.assertNotIn(b"config", text.split(b'"carplay"')[1][:20000])
+        self.assertLess(len(text), 20000)
+        # the hello is the only thing sent to core
+        with open(os.path.join(self.u.dir, "core.sock.log")) as f:
+            hello = json.loads(f.readline())
+        self.assertEqual(hello, {"type": "hello", "protocol": 11, "client": "openp2000-webui"})
+        # CPU share appears from the second sample on
+        time.sleep(0.2)
+        self.assertIn("busy_pct", self.u.req("GET", "/api/status")[2]["cpu"])
+
+    def test_logs(self):
+        self.u.pair()
+        st, _, j, _ = self.u.req("GET", "/api/logs")
+        self.assertIn("net", [l["name"] for l in j["logs"]])
+        st, _, j, text = self.u.req("GET", "/api/logs/net")
+        self.assertEqual(st, 200)
+        self.assertNotIn(b"hunter2", text)
+        self.assertEqual(j["withheld"], 2)	# the passphrase line and "...network name and passphrase..."
+        st, _, j, text = self.u.req("GET", "/api/logs/hostapd")
+        self.assertNotIn(b"a4:83:e7:12", text)
+        st, _, j, _ = self.u.req("GET", "/api/logs/kernel?lines=2")
+        self.assertEqual(len(j["lines"]), 2)
+        self.assertEqual(j["lines"], ["[    0.001520] Linux version 6.12.21-p2000", "[    4.021000] rtw88: wlan0 ready"])
+        st, _, j, _ = self.u.req("GET", "/api/logs/core")
+        self.assertIn("[core] listening", j["lines"])
+        self.assertEqual(self.u.req("GET", "/api/logs/nope")[0], 404)
+        self.assertEqual(self.u.req("GET", "/api/logs/../../carry/hostapd.conf")[0], 400)
+        self.assertEqual(self.u.req("GET", "/api/logs/%2e%2e%2fcarry")[0], 400)
+
+    def test_post_guards(self):
+        self.u.pair()
+        csrf = self.u.csrf
+        self.u.csrf = None
+        self.assertEqual(self.u.req("POST", "/api/dsp/reset", {})[0], 403)	# no CSRF token
+        self.u.csrf = "0" * 32
+        self.assertEqual(self.u.req("POST", "/api/dsp/reset", {})[0], 403)	# wrong token
+        self.u.csrf = csrf
+        st = self.u.req("POST", "/api/dsp/reset", raw_body="{}", headers={"Content-Type": "text/plain", "X-CSRF-Token": csrf})[0]
+        self.assertEqual(st, 415)
+        st = self.u.req("POST", "/api/dsp/reset", {}, headers={"Origin": "http://evil.example"})[0]
+        self.assertEqual(st, 403)
+        st = self.u.req("POST", "/api/dsp/reset", raw_body="{nope", headers={"Content-Type": "application/json", "X-CSRF-Token": csrf})[0]
+        self.assertEqual(st, 400)
+        st = self.u.req("POST", "/api/dsp/reset", {}, headers={"Origin": "http://127.0.0.1:%d" % self.u.port})[0]
+        self.assertEqual(st, 200)
+        self.assertEqual(self.u.req("PUT", "/api/dsp")[0], 405)
+
+    def test_dsp_roundtrip(self):
+        """the openp2000-dsp contract (research/dsp-eq 2.3) through the server"""
+        self.u.pair()
+        st, _, j, _ = self.u.req("GET", "/api/dsp")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(j["default"]["bands"]), 16)
+        self.assertEqual(j["limits"]["bands"], 16)
+        bands = [{"freqHz": b["freqHz"], "q": b["q"], "gainDb": 0} for b in j["default"]["bands"]]
+        bands[1] = {"freqHz": 90, "q": 1.4, "gainDb": -6}
+        st, _, j, _ = self.u.req("POST", "/api/dsp/eq", {"eq": {"bands": bands, "preset": "autotune"}, "apply": True, "save": False})
+        self.assertEqual(st, 200, j)
+        self.assertEqual((j["applied"]["bands"][1]["freqHz"], j["applied"]["bands"][1]["gainIndex"]), (90, 9))
+        self.assertIsNone(j["saved"])
+        bands[2] = {"freqHz": 80, "q": 1, "gainDb": 20}
+        st, _, j, _ = self.u.req("POST", "/api/dsp/eq", {"eq": {"bands": bands}, "apply": True})
+        self.assertEqual(st, 400)	# refused by the backend before any I/O
+        self.assertEqual(j["error"]["code"], "invalid_value")
+        self.assertEqual(self.u.req("GET", "/api/dsp")[2]["applied"]["bands"][2]["gainIndex"], 18)	# unchanged
+        st, _, j, _ = self.u.req("POST", "/api/dsp/save", {})
+        self.assertEqual((st, j["saved"]["bands"][1]["gainIndex"]), (200, 9))
+        st, _, j, _ = self.u.req("POST", "/api/dsp/reset", {})
+        self.assertEqual(st, 200)
+        self.assertTrue(all(b["gainIndex"] == 18 for b in j["applied"]["bands"]))
+        self.assertEqual(j["saved"]["bands"][1]["gainIndex"], 9)	# reset --apply keeps the saved one
+
+    def test_test_signal_clamped(self):
+        self.u.pair()
+        st, _, j, _ = self.u.req("POST", "/api/dsp/test", {"signal": "pink", "level_dbfs": 0, "seconds": 999})
+        self.assertEqual(st, 200)
+        self.assertEqual(j["playing"]["level_dbfs"], -10)
+        self.assertLessEqual(j["playing"]["until"] - time.time(), 31)
+        self.assertEqual(self.u.req("POST", "/api/dsp/test", {"signal": "white"})[0], 400)
+        self.assertEqual(self.u.req("POST", "/api/dsp/test", {"signal": "pink; reboot"})[0], 400)
+        self.assertEqual(self.u.req("POST", "/api/dsp/test", {"signal": "stop"})[2]["playing"], None)
+
+    def test_limits(self):
+        c = socket.create_connection(("127.0.0.1", self.u.port))
+        c.sendall(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nX: " + b"a" * 5000 + b"\r\n\r\n")
+        self.assertIn(b" 413 ", c.recv(200))
+        c.close()
+        self.u.pair()
+        st = self.u.req("POST", "/api/dsp/eq", raw_body="{" + " " * 9000 + "}",
+                        headers={"Content-Type": "application/json", "X-CSRF-Token": self.u.csrf})[0]
+        self.assertEqual(st, 413)
+        c = socket.create_connection(("127.0.0.1", self.u.port))
+        c.sendall(b"POST /api/pair HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n")
+        self.assertIn(b" 400 ", c.recv(200))
+        c.close()
+
+    def test_slow_client_does_not_block(self):
+        slow = [socket.create_connection(("127.0.0.1", self.u.port)) for _ in range(3)]
+        for s in slow:
+            s.sendall(b"GET / HT")
+        t = time.time()
+        self.assertEqual(self.u.req("GET", "/api/info")[0], 200)
+        self.assertLess(time.time() - t, 1)
+        slow[0].settimeout(8)
+        self.assertIn(b" 408 ", slow[0].recv(200))	# after the 5 s request deadline
+        for s in slow:
+            s.close()
+
+    def test_zz_fuzz_survives(self):
+        rnd = random.Random(1)
+        pieces = [b"GET ", b"POST ", b"/api/", b"status", b"pair", b"\r\n", b"Host: 127.0.0.1", b"Content-Length: ",
+                  b"99999999", b"-1", b"{", b"}", b"\"", b"\\", b"\x00", b"\xff", b"%", b"..", b":", b"Cookie: omsid=", b" "]
+        for _ in range(300):
+            data = b"".join(rnd.choice(pieces) for _ in range(rnd.randint(1, 40)))
+            if rnd.random() < 0.3:
+                data += bytes(rnd.getrandbits(8) for _ in range(rnd.randint(0, 200)))
+            try:
+                c = socket.create_connection(("127.0.0.1", self.u.port), 2)
+                c.sendall(data + (b"\r\n\r\n" if rnd.random() < 0.7 else b""))
+                c.shutdown(socket.SHUT_WR)
+                c.settimeout(6)
+                c.recv(100)
+                c.close()
+            except OSError:
+                pass
+        self.assertIsNone(self.u.proc.poll())
+        self.assertEqual(self.u.req("GET", "/api/info")[0], 200)
+
+
+class Variants(unittest.TestCase):
+    def test_lockout_after_five_wrong_codes(self):
+        u = Unit()
+        try:
+            for _ in range(5):
+                self.assertEqual(u.req("POST", "/api/pair", {"code": "111111"})[0], 403)
+            st, _, j, _ = u.req("POST", "/api/pair", {"code": CODE})
+            self.assertEqual(st, 429)	# even the right code waits
+            self.assertGreater(j["retry_s"], 20)
+        finally:
+            u.close()
+
+    def test_read_only_unit(self):
+        u = Unit(write=False)
+        try:
+            u.pair()
+            self.assertEqual(u.req("GET", "/api/dsp")[0], 200)
+            st, _, j, _ = u.req("POST", "/api/dsp/eq", {"bands": []})
+            self.assertEqual(st, 403)
+            self.assertIn("off", j["error"])
+            self.assertFalse(u.req("GET", "/api/info")[2]["write"])
+        finally:
+            u.close()
+
+    def test_write_switch_file_is_checked_at_every_request(self):
+        # the unit's /etc/openp2000/dsp-eq.enable: no restart needed to turn writes on or off
+        flag = tempfile.mkdtemp() + "/dsp-eq.enable"
+        u = Unit(write=False, write_file=flag)
+        try:
+            u.pair()
+            self.assertFalse(u.req("GET", "/api/info")[2]["write"])
+            self.assertEqual(u.req("POST", "/api/dsp/eq", {"bands": []})[0], 403)
+            self.assertEqual(u.req("POST", "/api/dsp/reset", {})[0], 403)
+            self.assertEqual(u.req("POST", "/api/dsp/test", {"signal": "pink"})[0], 403)
+            open(flag, "w").close()
+            self.assertTrue(u.req("GET", "/api/info")[2]["write"])
+            self.assertNotEqual(u.req("POST", "/api/dsp/reset", {})[0], 403)
+            os.unlink(flag)
+            self.assertEqual(u.req("POST", "/api/dsp/reset", {})[0], 403)
+            self.assertFalse(u.req("GET", "/api/info")[2]["write"])
+        finally:
+            u.close()
+
+    def test_random_code_file(self):
+        u = Unit(fixed_code=False)
+        try:
+            p = u.dir + "/run/pair-code"
+            with open(p) as f:
+                code = f.read().strip()
+            self.assertRegex(code, r"^\d{6}$")
+            self.assertEqual(stat.S_IMODE(os.stat(p).st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(os.stat(u.dir + "/run").st_mode), 0o700)
+            self.assertEqual(u.req("POST", "/api/pair", {"code": code})[0], 200)
+        finally:
+            u.close()
+
+    def test_core_absent_refused_silent(self):
+        for mode, expect in (("none", "not running"), ("refuse", "refused"), ("silent", "time budget")):
+            u = Unit(core=mode)
+            try:
+                u.pair()
+                t = time.time()
+                st, _, s, _ = u.req("GET", "/api/status")
+                self.assertEqual(st, 200)
+                self.assertLess(time.time() - t, 1.5)
+                self.assertIn(expect, json.dumps(s["carplay"]), mode)
+                self.assertIsNone(s["versions"]["core"])
+            finally:
+                u.close()
+
+    def test_dsp_backend_missing_and_hanging(self):
+        u = Unit(dsp="/nonexistent/openp2000-dsp")
+        try:
+            u.pair()
+            self.assertEqual(u.req("GET", "/api/dsp")[0], 503)
+        finally:
+            u.close()
+        with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
+            f.write("#!/bin/sh\nsleep 20\n")
+        os.chmod(f.name, 0o755)
+        u = Unit(dsp=f.name)
+        try:
+            u.pair()
+            t = time.time()
+            self.assertEqual(u.req("GET", "/api/dsp")[0], 504)
+            self.assertLess(time.time() - t, 7.5)
+        finally:
+            u.close()
+            os.unlink(f.name)
+
+    def test_mdns_legacy_unicast(self):
+        u = Unit(mdns=True)
+        try:
+            time.sleep(1.3)	# joins on the first tick
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(1.5)
+
+            def ask(name, qtype=1, qid=0x1234):
+                q = struct.pack(">HHHHHH", qid, 0, 1, 0, 0, 0)
+                for label in name.split("."):
+                    q += bytes([len(label)]) + label.encode()
+                q += b"\x00" + struct.pack(">HH", qtype, 1)
+                s.sendto(q, ("127.0.0.1", u.mport))
+                try:
+                    return s.recv(512)
+                except socket.timeout:
+                    return None
+
+            a = ask("OpenP2000.local")
+            self.assertIsNotNone(a)
+            self.assertEqual(struct.unpack(">H", a[:2])[0], 0x1234)	# legacy: id echoed
+            self.assertEqual(a[2] & 0x80, 0x80)
+            self.assertEqual(struct.unpack(">HH", a[4:8]), (1, 1))	# question echoed, one answer
+            self.assertEqual(a[-4:], bytes([127, 0, 0, 1]))
+            self.assertEqual(struct.unpack(">I", a[-10:-6])[0], 10)	# legacy TTL
+            self.assertIsNone(ask("other.local"))
+            self.assertIsNone(ask("openp2000.local", qtype=28))
+            s.close()
+        finally:
+            u.close()
+
+    def test_idle_costs_nothing(self):
+        u = Unit()
+        try:
+            def cpu_ticks():
+                out = subprocess.run(["ps", "-o", "time=,rss=", "-p", str(u.proc.pid)], capture_output=True, text=True).stdout.split()
+                m, s = out[0].split(":")
+                return float(m) * 60 + float(s), int(out[1])
+            t0, _ = cpu_ticks()
+            time.sleep(3)
+            t1, rss = cpu_ticks()
+            print("\n  idle: %.2f s CPU in 3 s, RSS %d KiB (host build)" % (t1 - t0, rss), file=sys.stderr)
+            self.assertLess(t1 - t0, 0.05)
+        finally:
+            u.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

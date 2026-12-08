@@ -1,0 +1,192 @@
+From 53a31ea38c75140aeb1325d9f1a0b09f54837eeb Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 21:47:56 +1100
+Subject: [PATCH 1/3] audio: optional output caps and resampler quality
+
+LIVI_AUDIO_SINK_CAPS replaces the fixed output shape (S16LE, 48 kHz,
+stereo): with "audio/x-raw" every stream reaches the sink in the decoder's
+own format, rate and channel count and the audio server converts; a mono
+Opus stream is then declared mono to the depayloader, so the decoder does
+not write it into two channels. LIVI_AUDIO_RESAMPLE_QUALITY sets the
+quality of the audioresample elements of the speaker and microphone
+chains. Both are for hosts whose GStreamer resampler and converter are
+plain C (Debian armhf) while the audio server's are vectorised (PipeWire,
+NEON). Unset, the pipelines are unchanged.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ native/crates/livi-audio/src/player.rs        | 94 ++++++++++++++++++-
+ native/crates/livi-audio/src/player/uplink.rs | 13 ++-
+ 2 files changed, 101 insertions(+), 6 deletions(-)
+
+diff --git a/native/crates/livi-audio/src/player.rs b/native/crates/livi-audio/src/player.rs
+index 2c843e54..ec79a369 100644
+--- a/native/crates/livi-audio/src/player.rs
++++ b/native/crates/livi-audio/src/player.rs
+@@ -113,7 +113,57 @@ fn opus_sender_clock_rate(cfg: &Config) -> u32 {
+         .unwrap_or(cfg.clock_rate)
+ }
+ 
++/// What the chain hands the sink unless `LIVI_AUDIO_SINK_CAPS` says otherwise.
++const SINK_CAPS: &str = "audio/x-raw,format=S16LE,rate=48000,channels=2";
++
++/// The output shape. The default is one fixed shape, so `audioconvert` and
++/// `audioresample` bring every stream to it in this process.
++/// `LIVI_AUDIO_SINK_CAPS` replaces it, e.g. "audio/x-raw" to pass each stream
++/// on in the decoder's own format, rate and channel count and leave the
++/// conversion to the audio server (PulseAudio and pipewire-pulse take any of
++/// them). A value that is not raw audio caps is ignored.
++fn sink_caps(wanted: Option<&str>) -> String {
++    wanted
++        .map(str::trim)
++        .filter(|v| v.starts_with("audio/x-raw") && !v.contains(['!', ' ']))
++        .unwrap_or(SINK_CAPS)
++        .to_owned()
++}
++
++/// `audioresample`, with `quality=N` (0 to 10; the element's default is 4)
++/// when `LIVI_AUDIO_RESAMPLE_QUALITY` names one. On a host without a
++/// vectorised resampler the default costs several times what 1 does.
++pub(crate) fn resampler(quality: Option<&str>) -> String {
++    match quality
++        .and_then(|v| v.trim().parse::<u8>().ok())
++        .filter(|q| *q <= 10)
++    {
++        Some(quality) => format!("audioresample quality={quality}"),
++        None => "audioresample".to_owned(),
++    }
++}
++
++/// `rtpopusdepay` takes an Opus stream for stereo unless its caps say
++/// otherwise, and the decoder then writes a mono stream into two channels.
++/// Where the output shape leaves the channel count open, a mono stream is
++/// declared as one, so it stays mono up to the audio server.
++fn opus_stays_mono(cfg: &Config, sink_caps: &str) -> bool {
++    cfg.codec == Codec::Opus && cfg.channels == 1 && !sink_caps.contains("channels=")
++}
++
++fn sink_caps_from_env() -> String {
++    sink_caps(std::env::var("LIVI_AUDIO_SINK_CAPS").ok().as_deref())
++}
++
++pub(crate) fn resampler_from_env() -> String {
++    resampler(std::env::var("LIVI_AUDIO_RESAMPLE_QUALITY").ok().as_deref())
++}
++
+ pub fn pipeline_desc(cfg: &Config) -> String {
++    desc_with(cfg, &sink_caps_from_env(), &resampler_from_env())
++}
++
++fn desc_with(cfg: &Config, caps: &str, resample: &str) -> String {
+     let head = match decoder_chain(cfg.codec) {
+         Some(chain) => {
+             format!(
+@@ -131,7 +181,7 @@ pub fn pipeline_desc(cfg: &Config) -> String {
+     format!(
+         "appsrc name=src is-live=true format=time do-timestamp={stamp} ! \
+          {head}audioconvert ! {pace}volume name=vol ! \
+-         audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! \
++         audioconvert ! {resample} ! {caps} ! \
+          queue name=out ! {sink}",
+         stamp = cfg.codec != Codec::AacRaw,
+         sink = sink_chain(cfg),
+@@ -356,6 +406,11 @@ impl Player {
+             ),
+             _ => rtp_caps(cfg.codec, cfg.payload_type, cfg.clock_rate, cfg.channels),
+         };
++        let caps = if opus_stays_mono(cfg, &sink_caps_from_env()) {
++            format!("{caps},sprop-stereo=(string)0")
++        } else {
++            caps
++        };
+         let caps = gst::Caps::from_str(&caps).ok()?;
+         appsrc.set_caps(Some(&caps));
+ 
+@@ -674,6 +729,43 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn the_output_shape_and_the_resampler_quality_are_fixed_unless_set() {
++        assert_eq!(sink_caps(None), SINK_CAPS);
++        assert_eq!(sink_caps(Some(" audio/x-raw ")), "audio/x-raw");
++        assert_eq!(sink_caps(Some("fakesink ! audio/x-raw")), SINK_CAPS);
++        assert_eq!(sink_caps(Some("audio/x-raw ! fakesink")), SINK_CAPS);
++        assert_eq!(resampler(None), "audioresample");
++        assert_eq!(resampler(Some("1")), "audioresample quality=1");
++        assert_eq!(resampler(Some("11")), "audioresample");
++        assert_eq!(resampler(Some("1 ! fakesink")), "audioresample");
++
++        let media = cfg(Codec::AacLc, false);
++        let native = desc_with(&media, "audio/x-raw", "audioresample quality=1");
++        assert!(
++            native.contains("audioresample quality=1 ! audio/x-raw ! queue"),
++            "{native}"
++        );
++        // A mono Opus stream is declared mono only where nothing downstream
++        // asks for two channels (the converter would then widen it again).
++        let mut speech = cfg(Codec::Opus, true);
++        assert!(!opus_stays_mono(&speech, "audio/x-raw"), "two channels");
++        speech.channels = 1;
++        assert!(opus_stays_mono(&speech, "audio/x-raw"));
++        assert!(opus_stays_mono(&speech, "audio/x-raw,format=S16LE"));
++        assert!(!opus_stays_mono(&speech, SINK_CAPS));
++        let mut media = cfg(Codec::AacLc, false);
++        media.channels = 1;
++        assert!(!opus_stays_mono(&media, "audio/x-raw"));
++
++        // A parked output is only reused by a stream built the same way.
++        let speech = cfg(Codec::Opus, true);
++        assert_ne!(
++            warm_key(&speech, &desc_with(&speech, "audio/x-raw", "audioresample")),
++            warm_key(&speech, &pipeline_desc(&speech))
++        );
++    }
++
+     #[test]
+     fn the_sink_is_fed_the_same_way_on_both_systems() {
+         let buffered = sink_chain(&cfg(Codec::AacLc, false));
+diff --git a/native/crates/livi-audio/src/player/uplink.rs b/native/crates/livi-audio/src/player/uplink.rs
+index c8acec0e..5961236c 100644
+--- a/native/crates/livi-audio/src/player/uplink.rs
++++ b/native/crates/livi-audio/src/player/uplink.rs
+@@ -75,18 +75,20 @@ pub fn pipeline_desc(cfg: &UplinkConfig) -> String {
+     let channels = cfg.channels;
+     match cfg.codec {
+         UplinkCodec::Opus => format!(
+-            "{source} ! audioconvert ! audioresample ! \
++            "{source} ! audioconvert ! {resample} ! \
+              audio/x-raw,rate={rate},channels={channels} ! \
+              opusenc bitrate={bitrate} frame-size={frame}{extra} ! rtpopuspay ! \
+              appsink name=out sync=false",
+             bitrate = cfg.bitrate,
+             frame = cfg.frame_ms,
+             extra = opus_encoder_args(),
++            resample = super::resampler_from_env(),
+         ),
+         UplinkCodec::Pcm => format!(
+-            "{source} ! audioconvert ! audioresample ! \
++            "{source} ! audioconvert ! {resample} ! \
+              audio/x-raw,format=S16LE,layout=interleaved,rate={rate},channels={channels} ! \
+-             appsink name=out sync=false"
++             appsink name=out sync=false",
++            resample = super::resampler_from_env(),
+         ),
+     }
+ }
+@@ -211,9 +213,10 @@ pub fn capture_desc(sample_rate: u32, channels: u8) -> String {
+         format!("pulsesrc name={SOURCE_NAME}")
+     };
+     format!(
+-        "{source} ! audioconvert ! audioresample ! \
++        "{source} ! audioconvert ! {resample} ! \
+          audio/x-raw,format=S16LE,layout=interleaved,rate={sample_rate},channels={channels} ! \
+-         appsink name=out sync=false"
++         appsink name=out sync=false",
++        resample = super::resampler_from_env(),
+     )
+ }
+ 
+-- 
+2.50.1 (Apple Git-155)
+

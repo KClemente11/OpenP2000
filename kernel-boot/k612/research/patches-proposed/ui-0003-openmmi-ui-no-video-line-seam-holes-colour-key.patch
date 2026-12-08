@@ -1,0 +1,452 @@
+From fb04bc12532e063791ab03257dba840d5684178f Mon Sep 17 00:00:00 2001
+From: OpenMMI contributors <openmmi@localhost>
+Date: Mon, 23 Nov 2026 21:45:28 +1100
+Subject: [PATCH 2/5] openmmi UI: no line of video through the UI (seam row,
+ empty areas, colour key)
+
+Three ways the phone's video, which keeps playing on the layer below,
+showed through a UI page that is in front:
+
+- Seam. Slint's partial renderer clears the changed region rounded
+  outwards to whole pixels but redraws only items that reach into the
+  unrounded region. The top bar is 49.6 px high at 1280x480, so every
+  change of the page below it cleared pixel row 49 and did not draw the
+  bar again: one transparent line across the screen until the bar was
+  next redrawn. Compared with a full repaint of the same input this row
+  was the only difference in a 53-step walk through the pages. Rows and
+  columns a partial repaint leaves cleared are now drawn again as whole
+  pixels in the same frame (also in the stand-alone framebuffer mode,
+  where the line was black).
+
+- Empty areas. With --core every transparent pixel was written as a
+  hole. Now only the page that shows the phone has holes; any other page
+  is written opaque as a whole, and a change between the two rewrites
+  the whole frame.
+
+- Colour key. The ARK1668 UI layer keys on black besides its per-pixel
+  alpha, so opaque black UI pixels are holes too (the home page has two
+  187 px lines of #000000, the media tile's inner border). With --core
+  pixels with every channel below 4 are written as (4, 4, 4);
+  --keep-black writes them as rendered, for comparing on the unit.
+
+--full-repaint draws every frame as a whole: the reference a test
+compares the partial repaint with.
+---
+ .../livi-ui/examples/openmmi_simulator.rs     | 333 ++++++++++++++++--
+ 1 file changed, 308 insertions(+), 25 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openmmi_simulator.rs b/native/crates/livi-ui/examples/openmmi_simulator.rs
+index a9d90bf5..4853db0f 100644
+--- a/native/crates/livi-ui/examples/openmmi_simulator.rs
++++ b/native/crates/livi-ui/examples/openmmi_simulator.rs
+@@ -46,9 +46,13 @@ thread_local! {
+     // fingerprint folded over changed regions only.
+     static FAST: Cell<bool> = const { Cell::new(false) };
+     static LAST_FRAME_TIMING: Cell<(u32, u32, u32, u32)> = const { Cell::new((0, 0, 0, 0)) };
+-    // `--core`: pixels the UI leaves fully transparent are written as zeros,
+-    // so the video layer under the UI layer shows through them.
++    // `--core`, while the page that shows the phone is up: pixels the UI leaves
++    // fully transparent are written as zeros, so the video layer under the UI
++    // layer shows through them (`show_video_through`).
+     static HOLES: Cell<bool> = const { Cell::new(false) };
++    // `--core`: the UI layer lies over live video and has a black colour key;
++    // opaque pixels are kept off the key (`off_the_key`).
++    static OVER_VIDEO: Cell<bool> = const { Cell::new(false) };
+     // `--core` start-up: while set, frames are rendered but nothing is written
+     // to the display, so that the first frame written is the right one once
+     // core has said which side is in front (`core_link::Hold`).
+@@ -1060,6 +1064,31 @@ fn snapshot(
+         Some(_) => vec![(0, 0, width as usize, height as usize)],
+         None => Vec::new(),
+     };
++    // Partial repaint leaves a pixel row or column cleared but not redrawn
++    // where an item ends between two pixels (`seams`): draw those again as
++    // whole pixels and write them with this frame.
++    let mut rects = rects;
++    if fast && rendered && !HOLES.with(Cell::get) {
++        let strips = seams(&shadow, width as usize, height as usize, &rects);
++        if !strips.is_empty() {
++            use i_slint_core::lengths::{LogicalPoint, LogicalRect, LogicalSize};
++            use i_slint_core::renderer::RendererSealed;
++            let scale = window.scale_factor();
++            window.request_redraw();
++            window.draw_if_needed(|r| {
++                for &(x, y, w, h) in &strips {
++                    let rect = LogicalRect::new(
++                        LogicalPoint::new(x as f32 / scale, y as f32 / scale),
++                        LogicalSize::new(w as f32 / scale, h as f32 / scale),
++                    );
++                    r.mark_dirty_region(rect.into());
++                }
++                r.render(&mut shadow, width as usize);
++            });
++            rects.extend(strips);
++            trace::mark("snapshot: seams redrawn");
++        }
++    }
+     let pixels = &shadow;
+     let mut result: Result<(), Box<dyn std::error::Error>> = Ok(());
+     if rendered || flush {
+@@ -1293,6 +1322,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let mut with_core = false;
+     let mut raw_framebuffer = None;
+     let mut core_wait = core_link::CORE_WAIT;
++    let mut keep_black = false;
++    let mut full_repaint = false;
+     trace::init(
+         std::env::var_os("OPENMMI_STARTUP_TRACE").is_some()
+             || std::env::args().any(|a| a == "--startup-trace"),
+@@ -1325,6 +1356,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+                 let ms = args.next().ok_or("--core-wait needs milliseconds")?;
+                 core_wait = Duration::from_millis(ms.parse()?)
+             }
++            // `--core`: write near-black pixels as they are; by default they
++            // are kept off the UI layer's black colour key (`KEY_FLOOR`).
++            "--keep-black" => keep_black = true,
++            // Tests: draw every frame as a whole, as the reference for what
++            // the partial repaint of the same input must leave on the display.
++            "--full-repaint" => full_repaint = true,
+             // Tests: a plain file standing for a 32-bit BGRA framebuffer of
+             // the window's size, written exactly as the device would be.
+             "--raw-framebuffer" => {
+@@ -1341,7 +1378,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             "--startup-trace" => {}
+             "--help" => {
+                 println!(
+-                    "openmmi_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS]] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}"
++                    "openmmi_simulator --width 1280 --height 480 --output DIR [--check] [--interactive [--partial-repaint]] [--core [--core-wait MS] [--keep-black]] [--framebuffer /dev/fb0 | --raw-framebuffer FILE] [--startup-trace] | --bake-art DIR\nstdin JSON: {{\"key\":\"Right\",\"pressed\":true}}, {{\"snapshot\":\"home\"}}, {{\"advance_ms\":160}}, {{\"action\":\"home\"}}, {{\"action\":\"quit\"}}"
+                 );
+                 return Ok(());
+             }
+@@ -1369,9 +1406,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     );
+     HOLD.with(|h| h.set(hold.held()));
+     let fast = (interactive || with_core)
+-        && (framebuffer.is_some() || raw_framebuffer.is_some() || partial);
+-    HOLES.with(|h| h.set(with_core));
+-    DUMP_FRAMES.with(|dump| dump.set(!fast));
++        && (framebuffer.is_some() || raw_framebuffer.is_some() || partial)
++        && !full_repaint;
++    OVER_VIDEO.with(|o| o.set(with_core && !keep_black));
++    DUMP_FRAMES.with(|dump| dump.set(!fast && !full_repaint));
+     FAST.with(|f| f.set(fast));
+     if let Some(path) = framebuffer {
+         FRAMEBUFFER.with(|fb| -> Result<(), Box<dyn std::error::Error>> {
+@@ -1739,11 +1777,125 @@ fn run_with_core(
+             c.show(CoreScreen::Main, front);
+             shown = Some(front);
+         }
++        show_video_through(front == Front::Projection);
+         snapshot(ui, window, &controller.borrow(), output, width, height, None)?;
+     }
+     Ok(())
+ }
+ 
++/// Channel values below this are raised to it on the layer over the video.
++///
++/// The ARK1668 UI layer (OSD1) has a colour key besides its per-pixel alpha:
++/// limited-range YCbCr black (16, 128, 128), enabled by the driver whenever
++/// the mode is set. An opaque UI pixel that converts to that value is a hole
++/// like a transparent one, and the phone's video shows through it while a
++/// session runs behind the UI. Which RGB values convert to it depends on the
++/// controller's rounding: with the usual integer BT.601 matrix, (1, 1, 1)
++/// does when it truncates and (0, 0, 1) when it rounds. Every value with all
++/// channels below 4 is therefore written as (4, 4, 4), which that matrix
++/// turns into Y = 19 either way.
++const KEY_FLOOR: u8 = 4;
++
++/// The colour of one rendered pixel as the display shall show it, or `None`
++/// for a hole through which the video layer shows.
++///
++/// `holes`: a pixel nothing was drawn on (alpha 0) is a hole; otherwise it is
++/// what the frame buffer was cleared to, opaque black. `over_video`: opaque
++/// pixels are kept off the layer's colour key (`KEY_FLOOR`).
++fn visible(p: &PremultipliedRgbaColor, holes: bool, over_video: bool) -> Option<(u8, u8, u8)> {
++    if holes && p.alpha == 0 {
++        None
++    } else if over_video && (p.red | p.green | p.blue) < KEY_FLOOR {
++        Some((KEY_FLOOR, KEY_FLOOR, KEY_FLOOR))
++    } else {
++        Some((p.red, p.green, p.blue))
++    }
++}
++
++/// Runs of consecutive set flags that are at most `thin` long, as
++/// (start, length).
++fn thin_runs(flags: &[bool], thin: usize) -> Vec<(usize, usize)> {
++    let mut runs = Vec::new();
++    let mut start = None;
++    for (i, on) in flags.iter().copied().chain([false]).enumerate() {
++        match (on, start) {
++            (true, None) => start = Some(i),
++            (false, Some(s)) => {
++                if i - s <= thin {
++                    runs.push((s, i - s));
++                }
++                start = None;
++            }
++            _ => {}
++        }
++    }
++    runs
++}
++
++/// Pixel rows and columns that a partial repaint cleared and did not draw.
++///
++/// Slint's partial renderer clears the changed region rounded outwards to
++/// whole pixels, but redraws only the items that reach into the unrounded
++/// region. With a fractional scale an item can end between two pixels (the
++/// top bar is 49.6 px high on the P2000): when the page below it changes, the
++/// shared pixel row 49 is cleared and the bar is not drawn again. The row
++/// stayed transparent, a line of video across the whole screen while a
++/// session ran behind the UI (seen on the unit), black otherwise.
++///
++/// Returns the strips to draw again, each a seam at most two pixels thick
++/// with one pixel on either side, as (x, y, width, height). Areas a page
++/// really leaves empty are thicker and are left alone.
++fn seams(
++    pixels: &[PremultipliedRgbaColor],
++    width: usize,
++    height: usize,
++    rects: &[(usize, usize, usize, usize)],
++) -> Vec<(usize, usize, usize, usize)> {
++    let mut rows = vec![false; height];
++    let mut columns = vec![false; width];
++    for &(x, y, w, h) in rects {
++        for row in y..y + h {
++            let line = &pixels[row * width + x..row * width + x + w];
++            for (i, p) in line.iter().enumerate() {
++                if p.alpha == 0 {
++                    rows[row] = true;
++                    columns[x + i] = true;
++                }
++            }
++        }
++    }
++    let around = |start: usize, len: usize, limit: usize| {
++        let from = start.saturating_sub(1);
++        (from, (start + len + 1).min(limit) - from)
++    };
++    let mut strips = Vec::new();
++    for (start, len) in thin_runs(&rows, 2) {
++        let (y, h) = around(start, len, height);
++        strips.push((0, y, width, h));
++    }
++    for (start, len) in thin_runs(&columns, 2) {
++        let (x, w) = around(start, len, width);
++        strips.push((x, 0, w, height));
++    }
++    // The renderer keeps three rectangles; more would be merged into their
++    // bounding box, which is not worth a second pass.
++    if strips.len() > 3 {
++        strips.clear();
++    }
++    strips
++}
++
++/// `--core`: whether transparent pixels are holes for the video from now on.
++/// Only the page that shows the phone is one. Any other page is opaque as a
++/// whole, also where it draws nothing, or the video of a session running
++/// behind the UI would show there. A change rewrites the whole frame, since
++/// pixels that are transparent before and after are not redrawn.
++fn show_video_through(on: bool) {
++    if HOLES.with(|h| h.replace(on)) != on {
++        UNWRITTEN.with(|u| u.set(true));
++    }
++}
++
+ // Linux UAPI layouts from include/uapi/linux/fb.h. c_ulong deliberately follows
+ // the target ABI, so FBIOGET_FSCREENINFO works on both ARM32 and ARM64 guests.
+ #[derive(Clone, Copy, Default)]
+@@ -1963,31 +2115,28 @@ impl LinuxFramebuffer {
+         // transparent both by its alpha byte and by the black colour key, so
+         // the video layer under it shows.
+         let holes = HOLES.with(Cell::get);
++        let over_video = OVER_VIDEO.with(Cell::get);
+         let mut row = vec![0u8; w * bytes];
+         for line_y in y..y + h {
+             let line = &pixels[line_y * width + x..line_y * width + x + w];
+-            if bgrx && holes {
+-                for (out, p) in row.chunks_exact_mut(4).zip(line) {
+-                    out.copy_from_slice(&if p.alpha == 0 {
+-                        [0; 4]
+-                    } else {
+-                        [p.blue, p.green, p.red, 0xff]
+-                    });
+-                }
+-            } else if bgrx {
+-                for (out, p) in row.chunks_exact_mut(4).zip(line) {
+-                    out.copy_from_slice(&[p.blue, p.green, p.red, 0xff]);
++            if bgrx {
++                for (out, p) in row.as_chunks_mut::<4>().0.iter_mut().zip(line) {
++                    *out = match visible(p, holes, over_video) {
++                        Some((red, green, blue)) => [blue, green, red, 0xff],
++                        None => [0; 4],
++                    };
+                 }
+             } else {
+                 for (out, p) in row.chunks_exact_mut(bytes).zip(line) {
+-                    let value = if holes && p.alpha == 0 {
+-                        0
+-                    } else {
+-                        component(p.red, self.var.red)
+-                            | component(p.green, self.var.green)
+-                            | component(p.blue, self.var.blue)
+-                            | component(255, self.var.transp)
+-                            | padding
++                    let value = match visible(p, holes, over_video) {
++                        None => 0,
++                        Some((red, green, blue)) => {
++                            component(red, self.var.red)
++                                | component(green, self.var.green)
++                                | component(blue, self.var.blue)
++                                | component(255, self.var.transp)
++                                | padding
++                        }
+                     };
+                     out.copy_from_slice(&value.to_le_bytes()[..bytes]);
+                 }
+@@ -2137,6 +2286,140 @@ mod framebuffer_tests {
+         fb.write(&frame).unwrap();
+         HOLES.with(|h| h.set(false));
+         assert_eq!(std::fs::read(&path).unwrap(), [0, 0, 0, 0, 3, 2, 1, 0xff]);
++        // Over the video, opaque pixels on the colour key are raised off it;
++        // a hole stays a hole only while the phone's page is up.
++        OVER_VIDEO.with(|o| o.set(true));
++        fb.write(&frame).unwrap();
++        let written = std::fs::read(&path).unwrap();
++        assert_eq!(written, [4, 4, 4, 0xff, 4, 4, 4, 0xff]);
++        HOLES.with(|h| h.set(true));
++        fb.write(&frame).unwrap();
++        HOLES.with(|h| h.set(false));
++        OVER_VIDEO.with(|o| o.set(false));
++        assert_eq!(std::fs::read(&path).unwrap(), [0, 0, 0, 0, 4, 4, 4, 0xff]);
++        std::fs::remove_file(path).unwrap();
++    }
++
++    /// The integer BT.601 conversion a display controller typically uses,
++    /// with and without rounding.
++    fn ycbcr(r: u8, g: u8, b: u8, round: i32) -> (i32, i32, i32) {
++        let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
++        (
++            ((66 * r + 129 * g + 25 * b + round) >> 8) + 16,
++            ((-38 * r - 74 * g + 112 * b + round) >> 8) + 128,
++            ((112 * r - 94 * g - 18 * b + round) >> 8) + 128,
++        )
++    }
++
++    #[test]
++    fn opaque_pixels_over_the_video_stay_off_the_black_colour_key() {
++        let key = (16, 128, 128);
++        let px = |red, green, blue, alpha| PremultipliedRgbaColor {
++            red,
++            green,
++            blue,
++            alpha,
++        };
++        // Pure black and its neighbours do sit on the key as rendered.
++        assert_eq!(ycbcr(0, 0, 0, 128), key);
++        assert_eq!(ycbcr(1, 1, 1, 0), key);
++        assert_eq!(ycbcr(0, 0, 1, 128), key);
++        // No opaque pixel does once written, whatever was rendered.
++        for red in 0..=8 {
++            for green in 0..=8 {
++                for blue in 0..=8 {
++                    let (r, g, b) = visible(&px(red, green, blue, 255), true, true).unwrap();
++                    for round in [0, 128] {
++                        assert_ne!(ycbcr(r, g, b, round), key, "{red} {green} {blue}");
++                    }
++                    // Colours at or above the floor are written unchanged.
++                    if red >= KEY_FLOOR || green >= KEY_FLOOR || blue >= KEY_FLOOR {
++                        assert_eq!((r, g, b), (red, green, blue));
++                    }
++                }
++            }
++        }
++        // A transparent pixel is a hole only on the phone's page; elsewhere
++        // it is opaque, and off the key as well.
++        assert_eq!(visible(&px(0, 0, 0, 0), true, true), None);
++        assert_eq!(visible(&px(0, 0, 0, 0), false, true), Some((4, 4, 4)));
++        // Stand-alone (no video below): pixels are written as rendered.
++        assert_eq!(visible(&px(0, 0, 0, 255), false, false), Some((0, 0, 0)));
++        assert_eq!(visible(&px(0, 0, 0, 0), false, false), Some((0, 0, 0)));
++    }
++
++    #[test]
++    fn a_cleared_pixel_row_or_column_is_found_and_an_empty_area_is_not() {
++        let flags = [true, false, true, true, false, true, true, true];
++        assert_eq!(thin_runs(&flags, 2), [(0, 1), (2, 2)]);
++        assert_eq!(thin_runs(&[false, false, true], 2), [(2, 1)]);
++        assert_eq!(thin_runs(&[], 2), []);
++
++        let (width, height) = (8, 6);
++        let opaque = PremultipliedRgbaColor {
++            red: 9,
++            green: 9,
++            blue: 9,
++            alpha: 255,
++        };
++        let all = [(0, 0, width, height)];
++        let mut frame = vec![opaque; width * height];
++        assert_eq!(seams(&frame, width, height, &all), []);
++        // The seam under the top bar: one whole row, redrawn with its neighbours.
++        frame[3 * width..4 * width].fill(PremultipliedRgbaColor::default());
++        assert_eq!(seams(&frame, width, height, &all), [(0, 2, width, 3)]);
++        // Only what this frame repainted is looked at.
++        assert_eq!(seams(&frame, width, height, &[(0, 0, width, 3)]), []);
++        // At the edge of the frame the strip is clipped.
++        frame.fill(opaque);
++        frame[5 * width..].fill(PremultipliedRgbaColor::default());
++        assert_eq!(seams(&frame, width, height, &all), [(0, 4, width, 2)]);
++        // A column.
++        frame.fill(opaque);
++        for row in 0..height {
++            frame[row * width] = PremultipliedRgbaColor::default();
++        }
++        assert_eq!(seams(&frame, width, height, &all), [(0, 0, 2, height)]);
++        // An area a page leaves empty is no seam.
++        frame.fill(opaque);
++        frame[2 * width..5 * width].fill(PremultipliedRgbaColor::default());
++        assert_eq!(seams(&frame, width, height, &all), []);
++    }
++
++    #[test]
++    fn switching_holes_on_or_off_rewrites_the_whole_frame() {
++        UNWRITTEN.with(|u| u.set(false));
++        show_video_through(false);
++        assert!(!UNWRITTEN.with(Cell::get), "no change, nothing to rewrite");
++        show_video_through(true);
++        assert!(UNWRITTEN.with(|u| u.replace(false)));
++        show_video_through(true);
++        assert!(!UNWRITTEN.with(Cell::get));
++        show_video_through(false);
++        assert!(UNWRITTEN.with(|u| u.replace(false)));
++    }
++
++    #[test]
++    fn a_raw_framebuffer_file_is_bgra_rows_and_keeps_what_was_there() {
++        let name = format!("openmmi-fb-raw-{}.bin", std::process::id());
++        let path = std::env::temp_dir().join(name);
++        std::fs::write(&path, [0xaa; 6]).unwrap();
++        let fb = LinuxFramebuffer::raw(&path, 2, 2).unwrap();
++        let mut expected = vec![0u8; 16];
++        expected[..6].fill(0xaa);
++        // Grown to the frame's size, not cleared.
++        assert_eq!(std::fs::read(&path).unwrap(), expected);
++        let mut frame = [PremultipliedRgbaColor::default(); 4];
++        frame[3] = PremultipliedRgbaColor {
++            red: 1,
++            green: 2,
++            blue: 3,
++            alpha: 255,
++        };
++        // Only the rectangle asked for is written: the last pixel.
++        fb.write_rect(&frame, 1, 1, 1, 1).unwrap();
++        expected[12..].copy_from_slice(&[3, 2, 1, 0xff]);
++        assert_eq!(std::fs::read(&path).unwrap(), expected);
+         std::fs::remove_file(path).unwrap();
+     }
+ }
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,0 +1,1395 @@
+From 38d448c90b97c2bfc75cdf85138f098f01883691 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 13:50:03 +1100
+Subject: [PATCH 2/2] openp2000-ui: Equalizer page as a graphic EQ
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Settings > Audio > Equalizer was a Preset row, a Bands list of 16 number
+pages and a Reset row. It is now one graph (Screen::Equalizer, drawn by
+settings/equalizer.slint): the 16 bands side by side, each a bar from the
+0 dB line to its value with a dot on it, a smooth line through the dots
+(one Path, Catmull-Rom as cubic Béziers, computed by the model), dB lines
++12/+6/0/-6/-12, frequency labels under the bars; the selected band is
+highlighted in the accent with its value ("+4.7 dB at 63 Hz") at the top
+and next to its dot. "Preset: <name>" and "Reset to flat" sit above the
+graph and open the existing Preset and Reset pages (the Bands list is gone).
+
+Knob (dsp_eq::knob, pure and unit tested): stops are Back, Preset, Reset,
+then the bands; turning (Left/Right on the P2000) or tilting moves; a push
+on a band starts adjusting it (clockwise/up +2/3 dB, anticlockwise/down
+-2/3 dB, clamped -12..+12), a push or Back ends adjusting; Back elsewhere
+leaves; coming back from Preset/Reset the focus returns to that stop.
+Touch: a column selects its band, dragging in it sets the value drawn there
+(only a changed index is written). Drawn only on change, no animation.
+
+Unchanged: /var/lib/openp2000/dsp-eq.conf and its format, the mcuDsp.bandN
+/ preset / reset changes taken by dsp_eq::take, the 300 ms debounce and the
+`openp2000-dsp --send --only gains` helper thread, the title notes
+(sending..., sent, not sent: <reason>, preview, sending is off), 2/3 dB
+steps and clamping. The simulator redraws the graph when the send is done.
+livi-ui's desktop settings show the same graph (touch/mouse; Preset, Reset
+and drag), without knob handling.
+
+Tests: dsp_eq model (stops and knob navigation/adjust, step and set clamping
+and exact round trip through take, height <-> gain mapping, dB texts, the
+curve through every point inside its box, the graph data); the simulator
+--check walk for the Equalizer rewritten for the graph (flat, Bass preset in
+preview, a band selected and adjusted with the knob, clamp at +12 dB, touch
+select/drag, reset sent once with gains only, a refusing tool).
+Screens: dsp-eq-flat, -presets, -bass-preview, -band-selected, -adjust,
+-touch, -sent, -error.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../livi-ui-model/src/settings/dsp_eq.rs      | 409 ++++++++++++++++--
+ .../crates/livi-ui-model/src/settings/view.rs |  16 +
+ .../livi-ui/examples/openp2000_simulator.rs   | 303 ++++++++++---
+ native/crates/livi-ui/src/keys_ui.rs          |   3 +
+ native/crates/livi-ui/src/settings_ui.rs      |  37 ++
+ .../crates/livi-ui/src/settings_ui/render.rs  |  24 +
+ .../livi-ui/ui/settings/equalizer.slint       | 241 +++++++++++
+ native/crates/livi-ui/ui/settings/view.slint  |  28 +-
+ 8 files changed, 948 insertions(+), 113 deletions(-)
+ create mode 100644 native/crates/livi-ui/ui/settings/equalizer.slint
+
+diff --git a/native/crates/livi-ui-model/src/settings/dsp_eq.rs b/native/crates/livi-ui-model/src/settings/dsp_eq.rs
+index ace5d469..7d22ba66 100644
+--- a/native/crates/livi-ui-model/src/settings/dsp_eq.rs
++++ b/native/crates/livi-ui-model/src/settings/dsp_eq.rs
+@@ -42,7 +42,6 @@ pub const TOOL: &str = "/run/p2000-modules/bin/openp2000-dsp";
+ /// The config object the page's rows read and write (never sent to core).
+ pub const CONFIG_KEY: &str = "mcuDsp";
+ pub const ROUTE: &str = "dspEq";
+-pub const BANDS_ROUTE: &str = "dspBands";
+ const APPLY_TIMEOUT: Duration = Duration::from_secs(20);
+ const DEBOUNCE_MS: u64 = 300;
+ 
+@@ -59,23 +58,10 @@ const BAND_LABELS: [&str; BANDS] = [
+     "31 Hz", "63 Hz", "80 Hz", "160 Hz", "375 Hz", "600 Hz", "800 Hz", "1 kHz", "1.25 kHz",
+     "1.6 kHz", "2.2 kHz", "3.15 kHz", "4.4 kHz", "6.3 kHz", "8 kHz", "18 kHz",
+ ];
+-const BAND_PATHS: [&str; BANDS] = [
+-    "mcuDsp.band0",
+-    "mcuDsp.band1",
+-    "mcuDsp.band2",
+-    "mcuDsp.band3",
+-    "mcuDsp.band4",
+-    "mcuDsp.band5",
+-    "mcuDsp.band6",
+-    "mcuDsp.band7",
+-    "mcuDsp.band8",
+-    "mcuDsp.band9",
+-    "mcuDsp.band10",
+-    "mcuDsp.band11",
+-    "mcuDsp.band12",
+-    "mcuDsp.band13",
+-    "mcuDsp.band14",
+-    "mcuDsp.band15",
++/// The short labels under the graph's bars.
++pub const SHORT_LABELS: [&str; BANDS] = [
++    "31", "63", "80", "160", "375", "600", "800", "1k", "1.25k", "1.6k", "2.2k", "3.15k", "4.4k",
++    "6.3k", "8k", "18k",
+ ];
+ 
+ /// Preset id, label, gain index offset from flat per band (2/3 dB each).
+@@ -347,19 +333,9 @@ pub fn node() -> Option<Node> {
+     available().then(page)
+ }
+ 
++/// The page: drawn as a graph of the 16 bands (`Screen::Equalizer`, see
++/// `graph` and `knob`), with its two child pages, Preset and Reset to flat.
+ pub fn page() -> Node {
+-    let bands = BAND_LABELS
+-        .iter()
+-        .zip(BAND_PATHS)
+-        .map(|(label, path)| {
+-            Node::number(Label::plain(label), path)
+-                .range(Some(-12.0), Some(12.0), Some(2.0 / 3.0))
+-                .default_number(0.0)
+-                .shown(crate::settings::node::Shown::Suffix(" dB"))
+-                .display_value()
+-                .page(Label::plain(label))
+-        })
+-        .collect();
+     Node::route(
+         ROUTE,
+         Label::plain("Equalizer"),
+@@ -375,7 +351,6 @@ pub fn page() -> Node {
+             )
+             .display_value()
+             .page(Label::plain("Preset")),
+-            Node::route(BANDS_ROUTE, Label::plain("Bands"), bands),
+             Node::select(
+                 Label::plain("Reset to flat"),
+                 "mcuDsp.reset",
+@@ -390,11 +365,233 @@ pub fn page() -> Node {
+ /// Whether the node is the page or one of its rows (what needs the values).
+ pub fn is_page(node: &Node) -> bool {
+     match &node.kind {
+-        Kind::Route { route, .. } => *route == ROUTE || *route == BANDS_ROUTE,
++        Kind::Route { route, .. } => *route == ROUTE,
+         _ => node.path.starts_with("mcuDsp."),
+     }
+ }
+ 
++/// Whether the node is the page itself (drawn as the graph).
++pub fn is_graph(node: &Node) -> bool {
++    matches!(&node.kind, Kind::Route { route, .. } if *route == ROUTE)
++}
++
++// ---- The graph page ------------------------------------------------------
++//
++// Focus stops, in knob order: Back (the header), Preset, Reset to flat, then
++// the 16 bands left to right. Turning moves between stops; a push on a band
++// starts adjusting it (turning then changes its gain one 2/3 dB step per
++// detent), a push or Back ends that. A push on Preset / Reset opens its page.
++
++/// The page's child indexes (the pages the Preset and Reset stops open).
++pub const PRESET_CHILD: usize = 0;
++pub const RESET_CHILD: usize = 1;
++/// Focus stops: Back, Preset, Reset and the bands.
++pub const STOPS: usize = 3 + BANDS;
++/// The vertical margin of the curve's box above +12 dB and below -12 dB, as
++/// a fraction of its height (the dots and the line are not cut off).
++pub const MARGIN: f64 = 0.06;
++/// The curve's box (`curve`): 100 units per band, 400 units high.
++pub const VIEW_W: f64 = 100.0 * BANDS as f64;
++pub const VIEW_H: f64 = 400.0;
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Stop {
++    Back,
++    Preset,
++    Reset,
++    Band(usize),
++}
++
++pub fn stop(index: usize) -> Stop {
++    match index {
++        0 => Stop::Back,
++        1 => Stop::Preset,
++        2 => Stop::Reset,
++        i => Stop::Band((i - 3).min(BANDS - 1)),
++    }
++}
++
++pub fn stop_index(stop: Stop) -> usize {
++    match stop {
++        Stop::Back => 0,
++        Stop::Preset => 1,
++        Stop::Reset => 2,
++        Stop::Band(b) => 3 + b.min(BANDS - 1),
++    }
++}
++
++/// Where the knob is on the page: the focus stop and whether a band is being adjusted.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++pub struct Nav {
++    pub index: usize,
++    pub adjusting: bool,
++}
++
++/// The controller's inputs. On the P2000 turning is Left/Right
++/// (MCU listener map `03:Left,04:Right`), tilting Up/Down.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Knob {
++    /// Turn anticlockwise (Left).
++    Prev,
++    /// Turn clockwise (Right).
++    Next,
++    Up,
++    Down,
++    Press,
++    Back,
++}
++
++/// What a knob input does besides moving `Nav`.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Step {
++    Nothing,
++    /// The band's gain index changes by this many 2/3 dB steps.
++    Gain(usize, i8),
++    /// Open the Preset or the Reset page (a child index).
++    Open(usize),
++    /// Leave the page.
++    Leave,
++}
++
++/// The knob on the graph page (pure; unit tested).
++pub fn knob(nav: Nav, key: Knob) -> (Nav, Step) {
++    let index = nav.index.min(STOPS - 1);
++    if nav.adjusting
++        && let Stop::Band(b) = stop(index)
++    {
++        let adjusting = |step| (Nav { index, adjusting: true }, step);
++        return match key {
++            Knob::Next | Knob::Up => adjusting(Step::Gain(b, 1)),
++            Knob::Prev | Knob::Down => adjusting(Step::Gain(b, -1)),
++            Knob::Press | Knob::Back => (Nav { index, adjusting: false }, Step::Nothing),
++        };
++    }
++    let at = |index| Nav {
++        index,
++        adjusting: false,
++    };
++    match key {
++        Knob::Prev | Knob::Up => (at(index.saturating_sub(1)), Step::Nothing),
++        Knob::Next | Knob::Down => (at((index + 1).min(STOPS - 1)), Step::Nothing),
++        Knob::Back => (at(index), Step::Leave),
++        Knob::Press => match stop(index) {
++            Stop::Back => (at(index), Step::Leave),
++            Stop::Preset => (at(index), Step::Open(PRESET_CHILD)),
++            Stop::Reset => (at(index), Step::Open(RESET_CHILD)),
++            Stop::Band(_) => (
++                Nav {
++                    index,
++                    adjusting: true,
++                },
++                Step::Nothing,
++            ),
++        },
++    }
++}
++
++/// The change that sets a band to a gain index (clamped); `None` when it already has it.
++pub fn set_gain(gains: &[u8; BANDS], band: usize, gain: i32) -> Option<Change> {
++    let now = *gains.get(band)?;
++    let new = gain.clamp(0, i32::from(MAX_GAIN)) as u8;
++    (new != now)
++        .then(|| Change::Config(json!({ CONFIG_KEY: { format!("band{band}"): gain_db(new) } })))
++}
++
++/// The change for `Step::Gain`: one band some steps up or down, clamped.
++pub fn step_gain(gains: &[u8; BANDS], band: usize, steps: i8) -> Option<Change> {
++    let now = i32::from(*gains.get(band)?);
++    set_gain(gains, band, now + i32::from(steps))
++}
++
++/// Where a gain index is drawn: 0 at the top of the curve's box, 1 at its bottom.
++pub fn gain_y(gain: u8) -> f64 {
++    let g = f64::from(gain.min(MAX_GAIN));
++    MARGIN + (1.0 - g / f64::from(MAX_GAIN)) * (1.0 - 2.0 * MARGIN)
++}
++
++/// The gain index drawn nearest to a height in the box (touch: 0 top, 1 bottom).
++pub fn gain_at(y: f64) -> u8 {
++    if !y.is_finite() {
++        return FLAT_GAIN;
++    }
++    let g = (1.0 - (y - MARGIN) / (1.0 - 2.0 * MARGIN)) * f64::from(MAX_GAIN);
++    g.round().clamp(0.0, f64::from(MAX_GAIN)) as u8
++}
++
++/// A gain as the page writes it: "+4.7 dB", "0 dB", "-2 dB".
++pub fn db_text(gain: u8) -> String {
++    let db = (gain_db(gain) * 10.0).round() / 10.0;
++    if db == 0.0 {
++        return "0 dB".into();
++    }
++    let text = format!("{db:+.1}");
++    format!("{} dB", text.strip_suffix(".0").unwrap_or(&text))
++}
++
++/// The readout for a selected band: "+4.7 dB at 63 Hz".
++pub fn band_text(gains: &[u8; BANDS], band: usize) -> String {
++    let band = band.min(BANDS - 1);
++    format!("{} at {}", db_text(gains[band]), BAND_LABELS[band])
++}
++
++/// The smooth line through the bands' points, as Slint/SVG path commands in
++/// a `VIEW_W` x `VIEW_H` box (Catmull-Rom through the points, as cubic
++/// Béziers; the control points are kept inside the box).
++pub fn curve(gains: &[u8; BANDS]) -> String {
++    let pts: Vec<(f64, f64)> = gains
++        .iter()
++        .enumerate()
++        .map(|(i, g)| ((i as f64 + 0.5) * 100.0, gain_y(*g) * VIEW_H))
++        .collect();
++    let inside = |y: f64| y.clamp(0.0, VIEW_H);
++    let mut out = format!("M {:.1} {:.1}", pts[0].0, pts[0].1);
++    for i in 0..pts.len() - 1 {
++        let p0 = pts[i.saturating_sub(1)];
++        let (p1, p2) = (pts[i], pts[i + 1]);
++        let p3 = pts[(i + 2).min(pts.len() - 1)];
++        let c1 = (p1.0 + (p2.0 - p0.0) / 6.0, inside(p1.1 + (p2.1 - p0.1) / 6.0));
++        let c2 = (p2.0 - (p3.0 - p1.0) / 6.0, inside(p2.1 - (p3.1 - p1.1) / 6.0));
++        out += &format!(
++            " C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
++            c1.0, c1.1, c2.0, c2.1, p2.0, p2.1
++        );
++    }
++    out
++}
++
++/// What the graph page shows (`Screen::Equalizer`).
++#[derive(Debug, Clone, PartialEq)]
++pub struct Graph {
++    pub gains: [u8; BANDS],
++    /// Per band: "+4.7 dB".
++    pub texts: Vec<String>,
++    /// Per band: "63 Hz".
++    pub names: Vec<String>,
++    /// Per band: "63", "1.25k" (under the bars).
++    pub labels: Vec<String>,
++    /// `curve(gains)`.
++    pub curve: String,
++    /// The preset's label; "Custom" for none.
++    pub preset: String,
++}
++
++pub fn graph(eq: &Eq) -> Graph {
++    let gains = eq.gains();
++    let preset = eq
++        .preset
++        .as_deref()
++        .and_then(|p| PRESETS.iter().find(|(id, _, _)| *id == p))
++        .map_or("Custom", |(_, label, _)| *label);
++    Graph {
++        texts: gains.iter().map(|g| db_text(*g)).collect(),
++        names: BAND_LABELS.iter().map(|s| s.to_string()).collect(),
++        labels: SHORT_LABELS.iter().map(|s| s.to_string()).collect(),
++        curve: curve(&gains),
++        preset: preset.into(),
++        gains,
++    }
++}
++
+ /// `state` with the current values under `config.mcuDsp`: dB per band and the preset.
+ pub fn with_values(state: &Value) -> Value {
+     let mut out = state.clone();
+@@ -763,21 +960,145 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn the_page_has_a_preset_16_bands_and_a_reset() {
++    fn the_page_is_the_graph_with_a_preset_and_a_reset_page() {
+         let page = page();
+         let labels: Vec<_> = page.children().iter().map(|c| c.label.text).collect();
+-        assert_eq!(labels, ["Preset", "Bands", "Reset to flat"]);
+-        let bands = &page.children()[1];
+-        assert_eq!(bands.children().len(), 16);
+-        let paths: Vec<_> = bands.children().iter().map(|c| c.path).collect();
+-        assert_eq!(paths[0], "mcuDsp.band0");
+-        assert_eq!(paths[15], "mcuDsp.band15");
+-        let Kind::Number { min, max, step, .. } = &bands.children()[0].kind else {
+-            panic!("a number row");
++        assert_eq!(labels, ["Preset", "Reset to flat"]);
++        assert_eq!(page.children()[PRESET_CHILD].path, "mcuDsp.preset");
++        assert_eq!(page.children()[RESET_CHILD].path, "mcuDsp.reset");
++        assert!(is_page(&page) && is_graph(&page) && page.children().iter().all(is_page));
++        assert!(page.children().iter().all(|c| !is_graph(c)));
++    }
++
++    #[test]
++    fn the_knob_moves_between_stops_and_adjusts_a_band() {
++        let n = |index, adjusting| Nav { index, adjusting };
++        // stops: Back, Preset, Reset, 16 bands; turning stops at either end
++        assert_eq!(STOPS, 19);
++        assert_eq!(stop(0), Stop::Back);
++        assert_eq!(stop(1), Stop::Preset);
++        assert_eq!(stop(2), Stop::Reset);
++        assert_eq!(stop(3), Stop::Band(0));
++        assert_eq!(stop(18), Stop::Band(15));
++        for i in 0..STOPS {
++            assert_eq!(stop_index(stop(i)), i);
++        }
++        assert_eq!(knob(n(0, false), Knob::Prev), (n(0, false), Step::Nothing));
++        assert_eq!(knob(n(0, false), Knob::Next), (n(1, false), Step::Nothing));
++        assert_eq!(knob(n(2, false), Knob::Down), (n(3, false), Step::Nothing));
++        assert_eq!(knob(n(3, false), Knob::Up), (n(2, false), Step::Nothing));
++        assert_eq!(knob(n(18, false), Knob::Next), (n(18, false), Step::Nothing));
++        assert_eq!(knob(n(99, false), Knob::Next), (n(18, false), Step::Nothing));
++        // push: Back leaves, Preset/Reset open their pages, a band starts adjusting
++        assert_eq!(knob(n(0, false), Knob::Press).1, Step::Leave);
++        assert_eq!(knob(n(1, false), Knob::Press), (n(1, false), Step::Open(PRESET_CHILD)));
++        assert_eq!(knob(n(2, false), Knob::Press), (n(2, false), Step::Open(RESET_CHILD)));
++        assert_eq!(knob(n(4, false), Knob::Press), (n(4, true), Step::Nothing));
++        // adjusting: clockwise / up raise, anticlockwise / down lower, the focus stays
++        assert_eq!(knob(n(4, true), Knob::Next), (n(4, true), Step::Gain(1, 1)));
++        assert_eq!(knob(n(4, true), Knob::Up), (n(4, true), Step::Gain(1, 1)));
++        assert_eq!(knob(n(4, true), Knob::Prev), (n(4, true), Step::Gain(1, -1)));
++        assert_eq!(knob(n(4, true), Knob::Down), (n(4, true), Step::Gain(1, -1)));
++        // push or Back ends adjusting, without leaving the page
++        assert_eq!(knob(n(4, true), Knob::Press), (n(4, false), Step::Nothing));
++        assert_eq!(knob(n(4, true), Knob::Back), (n(4, false), Step::Nothing));
++        // Back elsewhere leaves; "adjusting" off a band is ignored
++        assert_eq!(knob(n(4, false), Knob::Back), (n(4, false), Step::Leave));
++        assert_eq!(knob(n(1, true), Knob::Next), (n(2, false), Step::Nothing));
++    }
++
++    #[test]
++    fn steps_are_two_thirds_of_a_db_clamped_and_taken_back_exactly() {
++        let flat = [FLAT_GAIN; BANDS];
++        let Some(Change::Config(up)) = step_gain(&flat, 4, 1) else {
++            panic!("a change");
++        };
++        assert_eq!(up, json!({"mcuDsp": {"band4": gain_db(19)}}));
++        assert_eq!(gain_index(up["mcuDsp"]["band4"].as_f64().unwrap()), 19);
++        let Some(Change::Config(down)) = step_gain(&flat, 0, -1) else {
++            panic!("a change");
+         };
+-        assert_eq!((*min, *max), (Some(-12.0), Some(12.0)));
+-        assert!((step.unwrap() - 2.0 / 3.0).abs() < 1e-9);
+-        assert!(is_page(&page) && is_page(bands) && bands.children().iter().all(is_page));
++        assert_eq!(gain_index(down["mcuDsp"]["band0"].as_f64().unwrap()), 17);
++        let mut top = flat;
++        top[2] = MAX_GAIN;
++        assert_eq!(step_gain(&top, 2, 1), None, "+12 dB is the top");
++        top[2] = 0;
++        assert_eq!(step_gain(&top, 2, -1), None, "-12 dB is the bottom");
++        assert_eq!(step_gain(&flat, 16, 1), None, "no band 16");
++        assert_eq!(set_gain(&flat, 3, FLAT_GAIN.into()), None, "unchanged");
++        let Some(Change::Config(far)) = set_gain(&flat, 3, 99) else {
++            panic!("a change");
++        };
++        assert_eq!(gain_index(far["mcuDsp"]["band3"].as_f64().unwrap()), MAX_GAIN);
++    }
++
++    #[test]
++    fn values_map_to_heights_and_back() {
++        assert!((gain_y(MAX_GAIN) - MARGIN).abs() < 1e-9, "+12 dB at the top");
++        assert!((gain_y(0) - (1.0 - MARGIN)).abs() < 1e-9, "-12 dB at the bottom");
++        assert!((gain_y(FLAT_GAIN) - 0.5).abs() < 1e-9, "0 dB in the middle");
++        for g in 0..=MAX_GAIN {
++            assert_eq!(gain_at(gain_y(g)), g);
++        }
++        assert_eq!(gain_at(-1.0), MAX_GAIN);
++        assert_eq!(gain_at(2.0), 0);
++        assert_eq!(gain_at(f64::NAN), FLAT_GAIN);
++        assert_eq!(db_text(FLAT_GAIN), "0 dB");
++        assert_eq!(db_text(25), "+4.7 dB");
++        assert_eq!(db_text(21), "+2 dB");
++        assert_eq!(db_text(17), "-0.7 dB");
++        assert_eq!(db_text(0), "-12 dB");
++        assert_eq!(db_text(MAX_GAIN), "+12 dB");
++        let bass = preset_gains("bass").unwrap();
++        assert_eq!(band_text(&bass, 1), "+4.7 dB at 63 Hz");
++        assert_eq!(band_text(&bass, 7), "0 dB at 1 kHz");
++    }
++
++    #[test]
++    fn the_curve_passes_through_every_band_and_stays_in_its_box() {
++        let bass = preset_gains("bass").unwrap();
++        let c = curve(&bass);
++        assert!(c.starts_with("M 50.0 "));
++        assert_eq!(c.matches(" C ").count(), BANDS - 1);
++        let numbers = |c: &str| -> Vec<f64> { c.split(' ').filter_map(|t| t.parse().ok()).collect() };
++        let in_box = |nums: &[f64]| {
++            nums.iter().enumerate().all(|(i, v)| {
++                let max = if i % 2 == 0 { VIEW_W } else { VIEW_H };
++                (0.0..=max).contains(v)
++            })
++        };
++        let nums = numbers(&c);
++        assert_eq!(nums.len(), 2 + 6 * (BANDS - 1));
++        // every segment ends on its band's point
++        for b in 1..BANDS {
++            let (x, y) = (nums[2 + 6 * (b - 1) + 4], nums[2 + 6 * (b - 1) + 5]);
++            assert!((x - (b as f64 + 0.5) * 100.0).abs() < 0.06);
++            assert!((y - gain_y(bass[b]) * VIEW_H).abs() < 0.06);
++        }
++        assert!(in_box(&nums));
++        // the extremes keep the line inside too
++        let mut zig = [0; BANDS];
++        for (i, g) in zig.iter_mut().enumerate() {
++            *g = if i % 2 == 0 { 0 } else { MAX_GAIN };
++        }
++        assert!(in_box(&numbers(&curve(&zig))));
++        // flat: a straight line on 0 dB
++        let flat = numbers(&curve(&[FLAT_GAIN; BANDS]));
++        assert!(flat.iter().skip(1).step_by(2).all(|y| *y == VIEW_H / 2.0));
++    }
++
++    #[test]
++    fn the_graph_carries_the_values_and_the_preset_name() {
++        let g = graph(&Eq::from_gains(&preset_gains("loudness").unwrap(), Some("loudness")));
++        assert_eq!(g.preset, "Bass and treble");
++        assert_eq!(g.texts.len(), BANDS);
++        assert_eq!(g.texts[0], "+4 dB");
++        assert_eq!(g.names[15], "18 kHz");
++        assert_eq!(g.labels[8], "1.25k");
++        assert_eq!(g.curve, curve(&g.gains));
++        assert_eq!(graph(&Eq::from_gains(&[20; BANDS], Some("custom"))).preset, "Custom");
++        assert_eq!(graph(&Eq::from_gains(&[20; BANDS], None)).preset, "Custom");
++        assert_eq!(graph(&Eq::flat()).preset, "Flat");
+     }
+ 
+     #[test]
+diff --git a/native/crates/livi-ui-model/src/settings/view.rs b/native/crates/livi-ui-model/src/settings/view.rs
+index a83063a9..d9cf620a 100644
+--- a/native/crates/livi-ui-model/src/settings/view.rs
++++ b/native/crates/livi-ui-model/src/settings/view.rs
+@@ -203,6 +203,12 @@ pub enum Screen {
+         title: String,
+         page: CustomPage,
+     },
++    /// OpenP2000 (fork only): the Equalizer page drawn as a graph of its
++    /// bands (`settings::dsp_eq`); its Preset and Reset pages are its children.
++    Equalizer {
++        title: String,
++        graph: dsp_eq::Graph,
++    },
+ }
+ 
+ #[derive(Debug, Clone, PartialEq)]
+@@ -477,6 +483,16 @@ impl Settings {
+         } else {
+             state
+         };
++        if dsp_eq::is_graph(node) {
++            let title = match dsp_eq::title_note() {
++                Some(note) => format!("{title} - {note}"),
++                None => title,
++            };
++            return Some(Screen::Equalizer {
++                title,
++                graph: dsp_eq::graph(&dsp_eq::load()),
++            });
++        }
+         let config = &state["config"];
+         let raw = get(config, node.path);
+         if let Some((pattern, knobs)) =
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 1cafbae4..a938c3a7 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -15,7 +15,7 @@ use std::time::Duration;
+ use livi_ui_model::i18n::Strings;
+ use livi_ui_model::keys::{Context, Focused, Outcome, Zone, decide};
+ use livi_ui_model::settings::profile::{self, Profile};
+-use livi_ui_model::settings::{raw_schema, schema, ssh_access};
++use livi_ui_model::settings::{dsp_eq, raw_schema, schema, ssh_access};
+ use livi_ui_model::settings::view::{
+     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
+ };
+@@ -720,9 +720,11 @@ impl Controller {
+         changed
+     }
+ 
+-    /// The Car Setting page's helper thread is done: draw the open list again.
++    /// A settings helper thread is done (Car Setting, Equalizer, Web
++    /// interface, SSH access): draw the open list or Equalizer graph again.
+     fn redraw_settings(&mut self, ui: &AppWindow) {
+-        if ui.get_page() == Page::Settings && ui.global::<SettingsState>().get_kind() == ScreenKind::List {
++        let kind = ui.global::<SettingsState>().get_kind();
++        if ui.get_page() == Page::Settings && (kind == ScreenKind::List || kind == ScreenKind::Equalizer) {
+             self.settings_screen(ui);
+             let f = ui.global::<Focus>();
+             let last = (self.target_count(ui) - 1).max(0);
+@@ -845,9 +847,85 @@ impl Controller {
+                 s.set_kind(ScreenKind::Pending);
+                 s.set_pending_name("No hardware service connected".into());
+             }
++            Screen::Equalizer { title, graph } => {
++                self.rows.clear();
++                s.set_title(title.into());
++                show_graph(&s, &graph);
++                s.set_kind(ScreenKind::Equalizer);
++            }
++        }
++    }
++
++    /// The knob on the Equalizer graph (`dsp_eq::knob`): turning moves
++    /// between Preset, Reset and the bands, or sets the band being adjusted.
++    fn equalizer_knob(&mut self, ui: &AppWindow, input: dsp_eq::Knob) {
++        let f = ui.global::<Focus>();
++        f.set_zone(FocusZone::Main);
++        let nav = dsp_eq::Nav {
++            index: f.get_main_index().max(0) as usize,
++            adjusting: f.get_editing(),
++        };
++        let (nav, step) = dsp_eq::knob(nav, input);
++        f.set_main_index(nav.index as i32);
++        f.set_editing(nav.adjusting);
++        match step {
++            dsp_eq::Step::Nothing => {}
++            dsp_eq::Step::Gain(band, steps) => {
++                if let Some(change) = dsp_eq::step_gain(&dsp_eq::load().gains(), band, steps) {
++                    self.change([change]);
++                    self.settings_screen(ui);
++                }
++            }
++            dsp_eq::Step::Open(child) => self.open_child(ui, child),
++            dsp_eq::Step::Leave => self.back(ui),
++        }
++    }
++
++    /// Touch on the Equalizer graph: a band touched (selected), dragged to a
++    /// height (0 top, 1 bottom: set to the value drawn there).
++    fn equalizer_touch(&mut self, ui: &AppWindow, band: usize, y: Option<f32>) {
++        if ui.global::<SettingsState>().get_kind() != ScreenKind::Equalizer || band >= dsp_eq::BANDS {
++            return;
++        }
++        let f = ui.global::<Focus>();
++        f.set_zone(FocusZone::Main);
++        f.set_editing(false);
++        f.set_main_index(dsp_eq::stop_index(dsp_eq::Stop::Band(band)) as i32);
++        if let Some(y) = y
++            && let Some(change) = dsp_eq::set_gain(
++                &dsp_eq::load().gains(),
++                band,
++                dsp_eq::gain_at(f64::from(y)).into(),
++            )
++        {
++            self.change([change]);
++            self.settings_screen(ui);
+         }
+     }
+ 
++    /// Opens a child page of the open page (the Equalizer's Preset and Reset).
++    fn open_child(&mut self, ui: &AppWindow, child: usize) {
++        if self.settings().opens(&self.route, child) {
++            self.route.push(child);
++            self.settings_screen(ui);
++            self.enter_main(ui);
++        }
++    }
++
++    /// Back on the Equalizer graph from its Preset or Reset page: the focus
++    /// returns to the stop that opened it (other pages start on Back).
++    fn refocus(&self, ui: &AppWindow, popped: Option<usize>) {
++        if ui.global::<SettingsState>().get_kind() != ScreenKind::Equalizer {
++            return;
++        }
++        let stop = match popped {
++            Some(dsp_eq::PRESET_CHILD) => dsp_eq::Stop::Preset,
++            Some(dsp_eq::RESET_CHILD) => dsp_eq::Stop::Reset,
++            _ => return,
++        };
++        ui.global::<Focus>().set_main_index(dsp_eq::stop_index(stop) as i32);
++    }
++
+     /// A row with a change of its own (a button, e.g. SSH access's Generate
+     /// and Show/Hide) was pushed or touched: the change is made in place,
+     /// the page drawn again and the focus kept.
+@@ -907,6 +985,8 @@ impl Controller {
+                     ScreenKind::Select => s.get_picks().row_count() as i32,
+                     ScreenKind::Number => 3,
+                     ScreenKind::Text | ScreenKind::Color | ScreenKind::Slider => 1,
++                    // Preset, Reset and the bands (Back is the base).
++                    ScreenKind::Equalizer => dsp_eq::STOPS as i32 - 1,
+                     _ => 0,
+                 }
+             }
+@@ -916,9 +996,10 @@ impl Controller {
+ 
+     fn back(&mut self, ui: &AppWindow) {
+         if ui.get_page() == Page::Settings && !self.route.is_empty() {
+-            self.route.pop();
++            let popped = self.route.pop();
+             self.settings_screen(ui);
+             self.enter_main(ui);
++            self.refocus(ui, popped);
+         } else if ui.get_page() != Page::Home {
+             self.home(ui);
+         }
+@@ -972,9 +1053,10 @@ impl Controller {
+                             &self.state,
+                             &Strings::new("en"),
+                         ));
+-                        self.route.pop();
++                        let popped = self.route.pop();
+                         self.settings_screen(ui);
+                         self.enter_main(ui);
++                        self.refocus(ui, popped);
+                     }
+                     ScreenKind::Number if index == 0 || index == 2 => {
+                         self.adjust(ui, if index == 0 { -1 } else { 1 });
+@@ -1061,6 +1143,23 @@ impl Controller {
+         if repeat && code == "Enter" {
+             return true;
+         }
++        // The Equalizer graph has its own knob handling (`dsp_eq::knob`):
++        // turning (Left/Right on the P2000) or tilting moves or adjusts.
++        if ui.get_page() == Page::Settings
++            && ui.global::<SettingsState>().get_kind() == ScreenKind::Equalizer
++        {
++            let input = match code {
++                "ArrowLeft" => dsp_eq::Knob::Prev,
++                "ArrowRight" => dsp_eq::Knob::Next,
++                "ArrowUp" => dsp_eq::Knob::Up,
++                "ArrowDown" => dsp_eq::Knob::Down,
++                "Enter" => dsp_eq::Knob::Press,
++                "Escape" => dsp_eq::Knob::Back,
++                _ => return true,
++            };
++            self.equalizer_knob(ui, input);
++            return true;
++        }
+         let f = ui.global::<Focus>();
+         let zone = match f.get_zone() {
+             FocusZone::None => Zone::None,
+@@ -1121,6 +1220,26 @@ fn redraw_later() -> impl Fn() + Send + Clone + 'static {
+     }
+ }
+ 
++/// The Equalizer graph's values for the Slint view (settings/equalizer.slint).
++fn show_graph(s: &SettingsState, g: &dsp_eq::Graph) {
++    let strings = |v: &[String]| {
++        ModelRc::from(Rc::new(VecModel::from(
++            v.iter().map(|t| slint::SharedString::from(t.as_str())).collect::<Vec<_>>(),
++        )))
++    };
++    // The labels never change: set once.
++    if s.get_eq_labels().row_count() != g.labels.len() {
++        s.set_eq_labels(strings(&g.labels));
++        s.set_eq_names(strings(&g.names));
++    }
++    s.set_eq_gains(ModelRc::from(Rc::new(VecModel::from(
++        g.gains.iter().map(|v| i32::from(*v)).collect::<Vec<_>>(),
++    ))));
++    s.set_eq_texts(strings(&g.texts));
++    s.set_eq_curve(g.curve.as_str().into());
++    s.set_eq_preset(g.preset.as_str().into());
++}
++
+ /// One row of a settings list for the Slint view. A paired phone is drawn
+ /// as the desktop UI draws it (`livi-ui/src/settings_ui/render.rs`), without
+ /// its "delete" tool: forgetting a phone is left to the pairing itself.
+@@ -2283,117 +2402,140 @@ fn dsp_eq_test_files(output: &Path) -> std::io::Result<()> {
+     Ok(())
+ }
+ 
+-/// Settings > Audio > Equalizer: preview mode first (a preset is saved, nothing
+-/// sent, the title says so), then with sending enabled the reset sends once,
+-/// then a failing tool is shown. Screens: dsp-eq*.png.
++/// Settings > Audio > Equalizer, the graph: flat; a preset (Bass) with sending
++/// off (saved, nothing sent, the title says so); a band adjusted with the knob
++/// (push, turn, push) and clamped at +12 dB; a band set by touch; then with
++/// sending enabled the reset sends once, gains only; then a failing tool is
++/// shown. Screens: dsp-eq*.png.
+ fn dsp_eq_checks(
+     ui: &AppWindow,
+     c: &Rc<RefCell<Controller>>,
+     capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
+ ) -> Result<(), Box<dyn std::error::Error>> {
+-    use livi_ui_model::settings::dsp_eq;
+     let tool = std::env::var_os("OPENP2000_DSP_TOOL").map(PathBuf::from).ok_or("no equalizer test files")?;
+     let dir = tool.parent().map(Path::to_path_buf).ok_or("no equalizer test dir")?;
+     let file = dir.join("state/dsp-eq.conf");
+     let calls = || std::fs::read_to_string(dir.join("openp2000-dsp.calls")).unwrap_or_default();
++    let saved = || std::fs::read_to_string(&file).unwrap_or_default();
+     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+-    let value_of = |label: &str| c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.value.clone());
++    let s = ui.global::<SettingsState>();
++    let f = ui.global::<Focus>();
+     let title = || ui.global::<SettingsState>().get_title().to_string();
+-    let to_top = |ui: &AppWindow| -> Result<(), String> {
+-        for _ in 0..20 {
+-            tap(ui, "Up")?;
+-        }
+-        Ok(())
+-    };
+-    let down = |ui: &AppWindow, n: usize| -> Result<(), String> {
++    let gains = || ui.global::<SettingsState>().get_eq_gains().iter().collect::<Vec<i32>>();
++    let text = |band: usize| ui.global::<SettingsState>().get_eq_texts().row_data(band).unwrap_or_default().to_string();
++    let preset = || ui.global::<SettingsState>().get_eq_preset().to_string();
++    let keys = |ui: &AppWindow, key: &str, n: usize| -> Result<(), String> {
+         for _ in 0..n {
+-            tap(ui, "Down")?;
++            tap(ui, key)?;
+         }
+         Ok(())
+     };
++    let band_stop = |b: usize| dsp_eq::stop_index(dsp_eq::Stop::Band(b)) as i32;
+     // root -> Audio -> Equalizer
+-    let audio = index_of("Audio").ok_or("no Audio row")?;
+-    down(ui, audio)?;
+-    tap(ui, "Enter")?;
++    down_enter(ui, index_of("Audio").ok_or("no Audio row")?)?;
+     assert_eq!(title(), "Audio");
+-    let page = index_of("Equalizer").ok_or("no Equalizer row (the tool is there)")?;
+-    down(ui, page + 1)?; // Back is focus stop 0
+-    tap(ui, "Enter")?;
++    down_enter(ui, 1 + index_of("Equalizer").ok_or("no Equalizer row (the tool is there)")?)?;
+     assert_eq!(title(), "Equalizer");
+-    let labels: Vec<String> = c.borrow().rows.iter().filter(|r| r.kind != ModelRowKind::Info).map(|r| r.label.clone()).collect();
+-    assert_eq!(labels, ["Preset", "Bands", "Reset to flat"]);
+-    assert_eq!(value_of("Preset").as_deref(), Some("Flat"));
++    assert_eq!(s.get_kind(), ScreenKind::Equalizer, "drawn as the graph");
++    assert_eq!(gains(), vec![18; 16]);
++    assert_eq!(preset(), "Flat");
++    assert_eq!(s.get_eq_labels().row_count(), 16);
++    assert_eq!(s.get_eq_curve().as_str(), dsp_eq::curve(&[dsp_eq::FLAT_GAIN; dsp_eq::BANDS]));
++    assert_eq!(c.borrow().target_count(ui), dsp_eq::STOPS as i32, "Back, Preset, Reset, 16 bands");
+     assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
+-    capture("dsp-eq")?;
+-    // Preset > Bass, with sending off: saved, not sent
+-    down(ui, 1)?;
++    assert_eq!(f.get_main_index(), 0, "on Back, as every page starts");
++    capture("dsp-eq-flat")?;
++    // Preset > Bass, with sending off: saved, not sent; back on the Preset stop
++    tap(ui, "Right")?;
++    assert_eq!(f.get_main_index(), 1);
+     tap(ui, "Enter")?;
+     assert_eq!(title(), "Preset");
+     capture("dsp-eq-presets")?;
+-    down(ui, 2)?;
+-    tap(ui, "Enter")?;
++    down_enter(ui, 2)?; // Back, Flat, Bass
+     c.borrow_mut().redraw_settings(ui);
++    assert_eq!(s.get_kind(), ScreenKind::Equalizer);
+     assert_eq!(title(), "Equalizer - preview, sending is off");
+-    assert_eq!(value_of("Preset").as_deref(), Some("Bass"));
+-    assert!(std::fs::read_to_string(&file)?.contains("preset=bass\nEQ 31,81,25 63,81,25 80,81,23 "));
++    assert_eq!(f.get_main_index(), 1, "the focus returns to Preset");
++    assert_eq!(preset(), "Bass");
++    assert_eq!(gains()[..6], [25, 25, 23, 21, 19, 18]);
++    assert_eq!(text(1), "+4.7 dB");
++    assert!(saved().contains("preset=bass\nEQ 31,81,25 63,81,25 80,81,23 "));
+     std::thread::sleep(Duration::from_millis(400));
+     assert!(calls().is_empty(), "the tool is not run while sending is off");
+-    capture("dsp-eq-preview")?;
+-    // Bands: the 16 rows with their dB; 63 Hz up one step with the controller
+-    to_top(ui)?;
+-    down(ui, 2)?;
++    capture("dsp-eq-bass-preview")?;
++    // 63 Hz with the knob: turn to it, push, turn clockwise twice and back once, push
++    keys(ui, "Right", 3)?;
++    assert_eq!((f.get_main_index(), f.get_editing()), (band_stop(1), false));
++    capture("dsp-eq-band-selected")?;
+     tap(ui, "Enter")?;
+-    assert_eq!(title(), "Bands - preview, sending is off");
+-    assert_eq!(c.borrow().rows.len(), 16);
+-    assert_eq!(value_of("63 Hz").as_deref(), Some("4.67 dB"));
+-    assert_eq!(value_of("1 kHz").as_deref(), Some("0 dB"));
+-    capture("dsp-eq-bands")?;
+-    down(ui, 2)?; // 63 Hz
++    assert!(f.get_editing(), "a push on a band starts adjusting it");
++    keys(ui, "Right", 2)?;
++    tap(ui, "Left")?;
++    assert_eq!(f.get_main_index(), band_stop(1), "turning adjusts, it does not move");
++    assert_eq!(gains()[1], 26);
++    assert_eq!(text(1), "+5.3 dB");
++    assert_eq!(preset(), "Custom");
++    assert!(saved().contains("preset=custom\nEQ 31,81,25 63,81,26 "), "one step more");
++    capture("dsp-eq-adjust")?;
+     tap(ui, "Enter")?;
+-    assert_eq!(title(), "63 Hz");
+-    down(ui, 3)?; // Back, minus, value, plus
++    assert!(!f.get_editing(), "a second push ends adjusting");
++    // 31 Hz: up to the clamp at +12 dB; Back ends adjusting, not the page
++    tap(ui, "Left")?;
+     tap(ui, "Enter")?;
+-    assert!(std::fs::read_to_string(&file)?.contains("preset=custom\nEQ 31,81,25 63,81,26 "), "one step more");
+-    capture("dsp-eq-band")?;
++    keys(ui, "Up", 15)?;
++    assert_eq!(gains()[0], 36, "clamped at +12 dB");
++    assert!(saved().contains("EQ 31,81,36 63,81,26 "));
++    assert_eq!(text(0), "+12 dB");
+     tap(ui, "Escape")?;
+-    tap(ui, "Escape")?;
+-    assert!(title().starts_with("Equalizer"));
+-    // Sending enabled: the reset is sent once, gains only
+-    std::fs::write(dir.join("dsp-eq.enable"), "")?;
+-    to_top(ui)?;
+-    down(ui, 3)?;
++    assert_eq!((f.get_editing(), title().starts_with("Equalizer")), (false, true));
+     tap(ui, "Enter")?;
+-    assert_eq!(title(), "Reset to flat");
+-    down(ui, 1)?;
++    keys(ui, "Down", 27)?;
+     tap(ui, "Enter")?;
++    assert_eq!(gains()[0], 9, "-6 dB");
++    // touch: a band touched is selected; dragged, it takes the value drawn there
++    s.invoke_eq_band(5);
++    assert_eq!((f.get_main_index(), f.get_editing()), (band_stop(5), false));
++    s.invoke_eq_drag(5, dsp_eq::gain_y(30) as f32);
++    assert_eq!(gains()[5], 30);
++    assert!(saved().contains(" 600,81,30 "));
++    let before = std::fs::metadata(&file)?.modified()?;
++    s.invoke_eq_drag(5, dsp_eq::gain_y(30) as f32 + 0.001);
++    assert_eq!(std::fs::metadata(&file)?.modified()?, before, "the same value is not written again");
++    assert_eq!(title(), "Equalizer - preview, sending is off");
++    capture("dsp-eq-touch")?;
++    // Sending enabled: Reset to flat (by touch) is sent once, gains only
++    std::fs::write(dir.join("dsp-eq.enable"), "")?;
++    s.invoke_eq_open(dsp_eq::RESET_CHILD as i32);
++    assert_eq!(title(), "Reset to flat");
++    down_enter(ui, 1)?;
++    assert_eq!(f.get_main_index(), 2, "the focus returns to Reset");
+     assert!(dsp_eq::wait_idle(Duration::from_secs(10)));
+     c.borrow_mut().redraw_settings(ui);
+     assert_eq!(title(), "Equalizer - sent");
+-    assert_eq!(value_of("Preset").as_deref(), Some("Flat"));
+-    assert!(std::fs::read_to_string(&file)?.contains("preset=flat\nEQ 31,81,18 63,81,18 "));
++    assert_eq!(preset(), "Flat");
++    assert_eq!(gains(), vec![18; 16]);
++    assert!(saved().contains("preset=flat\nEQ 31,81,18 63,81,18 "));
+     let sent = calls();
+     assert!(sent.starts_with(&format!("--send --only gains --file {}\nEQ 31,81,18 ", file.display())), "{sent}");
+     assert_eq!(sent.lines().count(), 2, "exactly one call");
+     capture("dsp-eq-sent")?;
+-    // a refusing tool is shown, the choice stays saved
++    // a refusing tool is shown, the choice stays saved (Preset > Treble by knob)
+     std::fs::write(&tool, "#!/bin/sh\nexit 8\n")?;
+-    to_top(ui)?;
+-    down(ui, 1)?;
+-    tap(ui, "Enter")?;
+-    down(ui, 3)?; // Treble
++    tap(ui, "Left")?;
+     tap(ui, "Enter")?;
++    assert_eq!(title(), "Preset");
++    down_enter(ui, 3)?; // Back, Flat, Bass, Treble
+     assert!(dsp_eq::wait_idle(Duration::from_secs(10)));
+     c.borrow_mut().redraw_settings(ui);
+     assert_eq!(title(), "Equalizer - not sent: sending is off");
+-    assert_eq!(value_of("Preset").as_deref(), Some("Treble"));
++    assert_eq!(preset(), "Treble");
+     capture("dsp-eq-error")?;
+-    // leave: Back twice to the root
++    // leave: Back to Audio, then to the root
+     tap(ui, "Escape")?;
++    assert_eq!(title(), "Audio");
+     tap(ui, "Escape")?;
+     assert!(c.borrow().route.is_empty());
+-    for _ in 0..12 {
+-        tap(ui, "Up")?;
+-    }
++    keys(ui, "Up", 12)?;
+     Ok(())
+ }
+ 
+@@ -2957,6 +3099,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             c.borrow_mut().press(&ui, i.max(0) as usize);
+         }
+     });
++    // Touch on the Equalizer graph: a band selected, dragged to a value;
++    // Preset and Reset to flat open their pages.
++    let weak = ui.as_weak();
++    let c = controller.clone();
++    ui.global::<SettingsState>().on_eq_band(move |i| {
++        if let Some(ui) = weak.upgrade() {
++            c.borrow_mut().equalizer_touch(&ui, i.max(0) as usize, None);
++        }
++    });
++    let weak = ui.as_weak();
++    let c = controller.clone();
++    ui.global::<SettingsState>().on_eq_drag(move |i, y| {
++        if let Some(ui) = weak.upgrade() {
++            c.borrow_mut().equalizer_touch(&ui, i.max(0) as usize, Some(y));
++        }
++    });
++    let weak = ui.as_weak();
++    let c = controller.clone();
++    ui.global::<SettingsState>().on_eq_open(move |child| {
++        if let Some(ui) = weak.upgrade()
++            && ui.global::<SettingsState>().get_kind() == ScreenKind::Equalizer
++        {
++            c.borrow_mut().open_child(&ui, child.max(0) as usize);
++        }
++    });
+     let weak = ui.as_weak();
+     let c = controller.clone();
+     ui.on_page_chosen(move |page| {
+diff --git a/native/crates/livi-ui/src/keys_ui.rs b/native/crates/livi-ui/src/keys_ui.rs
+index 55f94859..98bb634a 100644
+--- a/native/crates/livi-ui/src/keys_ui.rs
++++ b/native/crates/livi-ui/src/keys_ui.rs
+@@ -102,6 +102,9 @@ fn settings_targets(s: &SettingsState) -> Vec<Target> {
+             out.extend((0..s.get_cal_knobs().row_count() as i32).map(Target::CalSlider))
+         }
+         ScreenKind::Pending => {}
++        // OpenP2000 (fork only): the Equalizer graph is used by touch or
++        // mouse here; its knob handling is the P2000 simulator's.
++        ScreenKind::Equalizer => {}
+     }
+     out
+ }
+diff --git a/native/crates/livi-ui/src/settings_ui.rs b/native/crates/livi-ui/src/settings_ui.rs
+index 08092207..c93fd315 100644
+--- a/native/crates/livi-ui/src/settings_ui.rs
++++ b/native/crates/livi-ui/src/settings_ui.rs
+@@ -606,6 +606,43 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
+             })
+         }
+     });
++    // OpenP2000 (fork only): the Equalizer graph by touch or mouse (the
++    // knob handling is the P2000 simulator's, `dsp_eq::knob`).
++    s.on_eq_band({
++        let weak = weak.clone();
++        move |i| {
++            if let Some(ui) = weak.upgrade() {
++                let f = ui.global::<crate::Focus>();
++                f.set_editing(false);
++                f.set_main_index(
++                    ui.global::<SettingsState>().get_focus_base() + 2 + i.clamp(0, 15),
++                );
++            }
++        }
++    });
++    s.on_eq_drag({
++        let (weak, client) = (weak.clone(), client.clone());
++        move |i, y| {
++            use livi_ui_model::settings::dsp_eq;
++            let gain = dsp_eq::gain_at(f64::from(y));
++            let change = dsp_eq::set_gain(&dsp_eq::load().gains(), i.max(0) as usize, gain.into());
++            if let Some(change) = change {
++                act(&weak, &client, |_, _| (vec![change], false));
++            }
++        }
++    });
++    s.on_eq_open({
++        let (weak, client) = (weak.clone(), client.clone());
++        move |i| {
++            act(&weak, &client, |c, _| {
++                let i = i.max(0) as usize;
++                if c.model.opens(&c.stack, i) {
++                    c.stack.push(i);
++                }
++                (Vec::new(), false)
++            })
++        }
++    });
+     s.on_color_reset({
+         let (weak, client) = (weak.clone(), client.clone());
+         move || {
+diff --git a/native/crates/livi-ui/src/settings_ui/render.rs b/native/crates/livi-ui/src/settings_ui/render.rs
+index a0259c13..c6053648 100644
+--- a/native/crates/livi-ui/src/settings_ui/render.rs
++++ b/native/crates/livi-ui/src/settings_ui/render.rs
+@@ -326,5 +326,29 @@ pub(super) fn render_screen(c: &mut Controller, s: &SettingsState, state: &Value
+             s.set_pending_name(custom_name(page).into());
+             s.set_kind(ScreenKind::Pending);
+         }
++        Screen::Equalizer { title, graph } => {
++            s.set_title(title.into());
++            show_graph(s, &graph);
++            s.set_kind(ScreenKind::Equalizer);
++        }
++    }
++}
++
++/// OpenP2000 (fork only): the Equalizer graph's values (settings/equalizer.slint).
++pub(super) fn show_graph(s: &SettingsState, g: &livi_ui_model::settings::dsp_eq::Graph) {
++    let strings = |v: &[String]| {
++        ModelRc::from(Rc::new(VecModel::from(
++            v.iter().map(|t| SharedString::from(t.as_str())).collect::<Vec<_>>(),
++        )))
++    };
++    if s.get_eq_labels().row_count() != g.labels.len() {
++        s.set_eq_labels(strings(&g.labels));
++        s.set_eq_names(strings(&g.names));
+     }
++    s.set_eq_gains(ModelRc::from(Rc::new(VecModel::from(
++        g.gains.iter().map(|v| i32::from(*v)).collect::<Vec<_>>(),
++    ))));
++    s.set_eq_texts(strings(&g.texts));
++    s.set_eq_curve(g.curve.as_str().into());
++    s.set_eq_preset(g.preset.as_str().into());
+ }
+diff --git a/native/crates/livi-ui/ui/settings/equalizer.slint b/native/crates/livi-ui/ui/settings/equalizer.slint
+new file mode 100644
+index 00000000..0dc72072
+--- /dev/null
++++ b/native/crates/livi-ui/ui/settings/equalizer.slint
+@@ -0,0 +1,241 @@
++// SPDX-FileCopyrightText: 2026 Yoni Gozman
++// SPDX-License-Identifier: GPL-3.0-or-later
++//
++// OpenP2000 (fork only): Settings > Audio > Equalizer drawn as a graphic EQ
++// (livi-ui-model/src/settings/dsp_eq.rs: `graph`, `knob`, `gain_y`). The 16
++// bands side by side, each a bar from 0 dB to its value with a dot on it and
++// a smooth line through the dots; Preset and Reset to flat above the graph.
++//
++// Focus stops (Focus.main-index from `base`): Preset, Reset, then the bands.
++// A band being adjusted is the focused band while Focus.editing is set.
++// Everything is static: it is drawn again only when a value or the focus
++// changes (no animation), and the line is one Path the model computes.
++
++import { Theme, Ui } from "../theme.slint";
++import { Metrics } from "metrics.slint";
++import { Focus, FocusZone } from "../focus.slint";
++
++component Chip inherits Rectangle {
++    in property <string> text;
++    in property <bool> focused;
++    callback clicked();
++
++    height: Metrics.pill-h-small;
++    width: label.preferred-width + 36px;
++    background: root.focused || touch.pressed ? Theme.selection : Theme.surface;
++    border-width: 1px;
++    border-color: root.focused ? Theme.selection-edge : Theme.divider;
++    label := Text {
++        width: parent.width;
++        height: parent.height;
++        text: root.text;
++        color: root.focused ? #ffffff : Theme.text;
++        font-size: Metrics.pill-font;
++        horizontal-alignment: center;
++        vertical-alignment: center;
++    }
++    touch := TouchArea {
++        clicked => { root.clicked(); }
++    }
++}
++
++export component EqualizerBody inherits Rectangle {
++    // The first focus stop after the header (SettingsState.focus-base).
++    in property <int> base;
++    // Gain indexes 0..36 (18 = 0 dB, 2/3 dB each).
++    in property <[int]> gains;
++    // Per band: "+4.7 dB", "63 Hz", "63".
++    in property <[string]> texts;
++    in property <[string]> names;
++    in property <[string]> labels;
++    // The line through the dots: path commands in a 1600 x 400 box.
++    in property <string> curve;
++    in property <string> preset;
++    // Touch: a band was touched (select it); dragged to a height (0 top, 1 bottom).
++    callback band(int);
++    callback drag(int, float);
++    callback open-preset();
++    callback open-reset();
++
++    property <int> sel: Focus.zone == FocusZone.main ? Focus.main-index - root.base - 2 : -1;
++    property <bool> has-sel: root.sel >= 0 && root.sel < root.gains.length;
++    property <bool> adjusting: root.has-sel && Focus.editing;
++
++    property <length> top-h: Metrics.pill-h-small;
++    property <length> label-h: 28px;
++    property <length> gutter: 64px;
++    property <length> plot-x: root.gutter;
++    property <length> plot-y: root.top-h + 12px;
++    property <length> plot-w: root.width - root.gutter - 8px;
++    property <length> plot-h: root.height - root.plot-y - root.label-h;
++    property <length> col-w: root.plot-w / max(1, root.gains.length);
++    property <length> zero-y: root.gy(18);
++
++    // dsp_eq::gain_y with MARGIN 0.06, in the plot.
++    pure function gy(g: int) -> length {
++        return root.plot-h * (0.06 + (1 - g / 36) * 0.88);
++    }
++
++    min-height: 220px;
++
++    // Preset, Reset and the readout.
++    HorizontalLayout {
++        y: 0;
++        height: root.top-h;
++        spacing: 12px;
++        Chip {
++            text: "Preset: " + root.preset;
++            focused: Focus.main(root.base);
++            clicked => { root.open-preset(); }
++        }
++        Chip {
++            text: "Reset to flat";
++            focused: Focus.main(root.base + 1);
++            clicked => { root.open-reset(); }
++        }
++        Rectangle { horizontal-stretch: 1; }
++        Text {
++            text: !root.has-sel ? "Turn to choose a band" : root.adjusting ? "Turn to set, push to finish" : "Push to adjust";
++            color: Theme.text-secondary;
++            font-size: Metrics.pill-font-small;
++            vertical-alignment: center;
++        }
++        if root.has-sel: Text {
++            text: root.texts[root.sel] + " at " + root.names[root.sel];
++            color: root.adjusting ? Theme.primary : Theme.text;
++            font-size: Metrics.row-font;
++            font-weight: 600;
++            vertical-alignment: center;
++        }
++    }
++
++    // The selected band's column.
++    if root.has-sel: Rectangle {
++        x: root.plot-x + root.sel * root.col-w;
++        y: root.plot-y;
++        width: root.col-w;
++        height: root.plot-h + root.label-h;
++        background: root.adjusting ? Theme.primary.with-alpha(0.16) : #ffffff12;
++        border-width: root.adjusting ? 1px : 0px;
++        border-color: Theme.primary;
++    }
++
++    // dB lines and their labels: +12, +6, 0, -6, -12.
++    for g[k] in [36, 27, 18, 9, 0]: Rectangle {
++        x: 0;
++        y: root.plot-y + root.gy(g) - 10px;
++        width: root.width;
++        height: 20px;
++        Text {
++            x: 0;
++            width: root.gutter - 12px;
++            height: parent.height;
++            text: g == 18 ? "0 dB" : (g > 18 ? "+" : "") + (g - 18) * 2 / 3;
++            color: g == 18 ? Theme.text : Theme.text-secondary;
++            font-size: 13px;
++            horizontal-alignment: right;
++            vertical-alignment: center;
++        }
++        Rectangle {
++            x: root.plot-x;
++            y: (parent.height - self.height) / 2;
++            width: root.plot-w;
++            height: g == 18 ? 2px : 1px;
++            background: g == 18 ? Theme.text.with-alpha(0.55) : Theme.divider;
++        }
++    }
++
++    // Per band: the track, the bar from 0 dB to the value, the label.
++    for g[i] in root.gains: Rectangle {
++        x: root.plot-x + i * root.col-w;
++        y: root.plot-y;
++        width: root.col-w;
++        height: root.plot-h + root.label-h;
++        property <bool> on: i == root.sel;
++        Rectangle {
++            x: (parent.width - self.width) / 2;
++            y: root.gy(36);
++            width: 4px;
++            height: root.gy(0) - root.gy(36);
++            background: Theme.text.with-alpha(0.10);
++        }
++        Rectangle {
++            x: (parent.width - self.width) / 2;
++            y: min(root.gy(g), root.zero-y);
++            width: parent.on ? 10px : 8px;
++            height: abs(root.gy(g) - root.zero-y);
++            background: parent.on ? Theme.primary : Theme.primary.with-alpha(0.38);
++        }
++        Text {
++            y: root.plot-h;
++            width: parent.width;
++            height: root.label-h;
++            text: root.labels[i];
++            color: parent.on ? Theme.primary : Theme.text-secondary;
++            font-size: 14px;
++            font-weight: parent.on ? 700 : 400;
++            horizontal-alignment: center;
++            vertical-alignment: center;
++        }
++    }
++
++    // The line through the bands' values.
++    Path {
++        x: root.plot-x;
++        y: root.plot-y;
++        width: root.plot-w;
++        height: root.plot-h;
++        viewbox-width: 1600;
++        viewbox-height: 400;
++        fit: fill;
++        commands: root.curve;
++        stroke: Theme.primary;
++        stroke-width: 2px;
++    }
++
++    // The dots, the selected one larger (white-edged while adjusting).
++    for g[i] in root.gains: Rectangle {
++        property <bool> on: i == root.sel;
++        property <length> size: self.on ? 18px : 12px;
++        x: root.plot-x + (i + 0.5) * root.col-w - self.size / 2;
++        y: root.plot-y + root.gy(g) - self.size / 2;
++        width: self.size;
++        height: self.size;
++        border-radius: self.size / 2;
++        background: self.on ? Theme.primary : #050506;
++        border-width: 2px;
++        border-color: self.on && root.adjusting ? #ffffff : Theme.primary;
++    }
++
++    // The selected band's value next to its dot.
++    if root.has-sel: Text {
++        property <length> dot-y: root.plot-y + root.gy(root.gains[root.sel]);
++        x: root.plot-x + root.sel * root.col-w - root.col-w / 2;
++        y: self.dot-y > root.plot-y + 30px ? self.dot-y - 32px : self.dot-y + 14px;
++        width: root.col-w * 2;
++        height: 20px;
++        text: root.texts[root.sel];
++        color: #ffffff;
++        font-size: 14px;
++        font-weight: 600;
++        horizontal-alignment: center;
++    }
++
++    // Touch: a column selects its band; dragging in it sets the band's value.
++    for g[i] in root.gains: TouchArea {
++        x: root.plot-x + i * root.col-w;
++        y: root.plot-y;
++        width: root.col-w;
++        height: root.plot-h + root.label-h;
++        pointer-event(e) => {
++            if (e.kind == PointerEventKind.down) {
++                root.band(i);
++            }
++        }
++        moved => {
++            if (self.pressed) {
++                root.drag(i, self.mouse-y / root.plot-h);
++            }
++        }
++    }
++}
+diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
+index 7fbce4a9..0845f511 100644
+--- a/native/crates/livi-ui/ui/settings/view.slint
++++ b/native/crates/livi-ui/ui/settings/view.slint
+@@ -10,10 +10,11 @@ import { RowButton } from "actions.slint";
+ import { SelectBody, NumberBody, TextBody, ColorBody, SliderBody, PendingBody, PickData, CalibrationBody, KnobData } from "fields.slint";
+ import { Focus, FocusZone } from "../focus.slint";
+ import { SliderGrab } from "controls.slint";
++import { EqualizerBody } from "equalizer.slint";
+ 
+ export { RowData, RowKind, PickData, KnobData }
+ 
+-export enum ScreenKind { list, select, number, text, color, slider, calibration, pending }
++export enum ScreenKind { list, select, number, text, color, slider, calibration, pending, equalizer }
+ 
+ export global SettingsState {
+     in property <ScreenKind> kind;
+@@ -60,6 +61,13 @@ export global SettingsState {
+     in property <string> capture-hint;
+     in property <string> dialog-title;
+     in property <[RowData]> dialog-rows;
++    // OpenP2000 (fork only): the Equalizer graph (settings/equalizer.slint).
++    in property <[int]> eq-gains;
++    in property <[string]> eq-texts;
++    in property <[string]> eq-names;
++    in property <[string]> eq-labels;
++    in property <string> eq-curve;
++    in property <string> eq-preset;
+     out property <int> focus-base: (can-back ? 1 : 0) + (show-apply ? 1 : 0);
+ 
+     callback back();
+@@ -86,6 +94,9 @@ export global SettingsState {
+     callback dialog-press(int);
+     callback capture(int);
+     callback capture-cancel();
++    callback eq-band(int);
++    callback eq-drag(int, float);
++    callback eq-open(int);
+ }
+ 
+ export component SettingsView inherits Rectangle {
+@@ -276,6 +287,21 @@ export component SettingsView inherits Rectangle {
+                         released(i, v) => { SettingsState.cal-done(i, v); }
+                         reset(i) => { SettingsState.cal-reset(i); }
+                     }
++                    if SettingsState.kind == ScreenKind.equalizer: EqualizerBody {
++                        // The rest of the page, without scrolling (the top bar is 62 px at NBT scale).
++                        height: max(220px, Ui.height - 62px * Ui.nbt-scale - Metrics.pad-top - Metrics.pad-bottom - root.lead - 4px);
++                        base: SettingsState.focus-base;
++                        gains: SettingsState.eq-gains;
++                        texts: SettingsState.eq-texts;
++                        names: SettingsState.eq-names;
++                        labels: SettingsState.eq-labels;
++                        curve: SettingsState.eq-curve;
++                        preset: SettingsState.eq-preset;
++                        band(i) => { SettingsState.eq-band(i); }
++                        drag(i, y) => { SettingsState.eq-drag(i, y); }
++                        open-preset => { SettingsState.eq-open(0); }
++                        open-reset => { SettingsState.eq-open(1); }
++                    }
+                     if SettingsState.kind == ScreenKind.pending: PendingBody {
+                         min-height: 120px;
+                         name: SettingsState.pending-name;
+-- 
+2.50.1 (Apple Git-155)
+

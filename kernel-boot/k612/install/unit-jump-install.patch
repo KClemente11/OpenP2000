@@ -1,0 +1,37 @@
+--- a/kernel-boot/unit.sh
++++ b/kernel-boot/unit.sh
+@@ -488,6 +488,27 @@
+     R "sync; (sleep 1; $WIFI; dd if=$DIR/stripe-cyan.raw of=/dev/fb0 bs=5120 seek=288 2>/dev/null; dd if=$DIR/stripe-cyan.raw of=/dev/fb0 bs=5120 seek=768 2>/dev/null; sync; insmod $DIR/kboot.ko image=$DIR/$(basename "$K612") initrd=$DIR/carry.cpio mach=4200 \"cmdline=$CL612\" extra=kboot=1 $FBARG shutdown=0 go=1; rm -f $DIR/carry.cpio) </dev/null >/dev/null 2>&1 &" || true
+     echo "jump started; Wi-Fi drops at once. Expect the stripes, the 6.12 console with a heartbeat line every 6 s, then the same network and SSH host back under 6.12 (mainline rtw88)."
+     ;;
++  jump-install)
++    # Rehearsal of the INSTALL image before flashing it (k612/install/REHEARSAL.md):
++    # as jump-612, but build/k612/install/zImage-install with NO carry archive and
++    # NO initrd, as a cold start from U-Boot has none (the kernel ignores kboot's
++    # ATAGs and cmdline=: CONFIG_ARM_ATAG_DTB_COMPAT off, CMDLINE_FORCE). No Wi-Fi
++    # or SSH afterwards: read the stick's p2000-diag/runN/ and power-cycle.
++    [ "${2:-}" = "--confirm" ] || die "jump-install needs --confirm (the unit jumps to the 6.12 install image; no Wi-Fi or SSH afterwards)"
++    [ -n "$FBARG" ] || die "jump-install needs FB=..."
++    KI="$HERE/build/k612/install/zImage-install"
++    [ -f "$KO" ] && [ -f "$KI" ] || die "run kernel-boot/build.sh and kernel-boot/k612/install/build.sh first"
++    grep -q '^VERIFIED$' "$HERE/build/verify.txt" || die "build/verify.txt is not VERIFIED"
++    grep -q '^VERIFIED$' "$HERE/build/k612/install/verify.txt" || die "build/k612/install/verify.txt is not VERIFIED"
++    python3 -c "import sys;sys.stdout.buffer.write(bytes((0xff,0xff,0x00,0xff))*1280*32)" > "$STRIPE"
++    put "$KO"
++    put "$KI"
++    put "$STRIPE"
++    R "chmod 700 $DIR; insmod $DIR/kboot.ko image=$DIR/zImage-install mach=4200 \"cmdline=$CL612\" extra=kboot=1 $FBARG; dmesg | grep kboot: | tail -n 3" 2>&1 | tee /dev/stderr | grep -q 'dry run complete' || die "dry run failed; not jumping (Wi-Fi untouched)"
++    WIFI='killall hostapd hostapd.vendor udhcpd; sleep 1; ifconfig wlan0 down; rmmod wlan_rtl8821cu'
++    R "sync; (sleep 1; $WIFI; dd if=$DIR/stripe-cyan.raw of=/dev/fb0 bs=5120 seek=288 2>/dev/null; dd if=$DIR/stripe-cyan.raw of=/dev/fb0 bs=5120 seek=768 2>/dev/null; sync; insmod $DIR/kboot.ko image=$DIR/zImage-install mach=4200 \"cmdline=$CL612\" extra=kboot=1 $FBARG shutdown=0 go=1) </dev/null >/dev/null 2>&1 &" || true
++    echo "jump started; Wi-Fi drops for good. Expect the cyan stripes, a green stripe, the 6.12 console, then power-cycle and read p2000-diag/runN/coldboot.txt on the stick."
++    ;;
+   jump-stock)
+     [ "${2:-}" = "--confirm" ] || die "jump-stock needs --confirm (the unit shuts down and reboots through kboot)"
+     upload
+@@ -764,5 +785,5 @@
+   check)
+     R 'cat /proc/uptime; cat /proc/cmdline; case " $(cat /proc/cmdline) " in *" kboot=1 "*) echo KBOOT_BOOT=yes;; *) echo KBOOT_BOOT=no;; esac'
+     ;;
+-  *) die "usage: unit.sh fbinfo | dry-run | mark-test | jump-stock --confirm | jump-stock-hard --confirm | dry-run-419 | jump-419 --confirm | dry-run-612 | jump-612 --confirm | h264-test | decoder-612 | lcd-612 | livi-612 | livi-key KEY | mcu-log-612 | root-612 | i2c-612 | bt-612 | audio-612 | hantro-612 | hantro-test-612 | hantro-show-612 | h264-test-612 | carplay-612 | carplay-status-612 | carplay-stop-612 | carplay-ui-612 | carplay-ui-stop-612 | up-612 --confirm | mcu-log | check" ;;
++  *) die "usage: unit.sh fbinfo | dry-run | mark-test | jump-stock --confirm | jump-stock-hard --confirm | dry-run-419 | jump-419 --confirm | dry-run-612 | jump-612 --confirm | jump-install --confirm | h264-test | decoder-612 | lcd-612 | livi-612 | livi-key KEY | mcu-log-612 | root-612 | i2c-612 | bt-612 | audio-612 | hantro-612 | hantro-test-612 | hantro-show-612 | h264-test-612 | carplay-612 | carplay-status-612 | carplay-stop-612 | carplay-ui-612 | carplay-ui-stop-612 | up-612 --confirm | mcu-log | check" ;;
+ esac

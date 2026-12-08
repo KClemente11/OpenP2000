@@ -1,0 +1,95 @@
+{
+  "format": 1,
+  "date": "2026-11-02",
+  "status": "live_trial_rejected_rollback_pending_reconnection",
+  "cpu_observation": {
+    "arm_part": "0xc05 Cortex-A5",
+    "single_core": true,
+    "neon": true,
+    "reported_before": 15,
+    "measured_carplay_baseline_percent": 29.34,
+    "user_reported_call_peak_percent": 96
+  },
+  "hardware_synthetic": {
+    "normal": {
+      "frames": 1500,
+      "scheduler": "SCHED_OTHER",
+      "priority": 0,
+      "cpu_percent_one_core": 36.933,
+      "p99_ms": 14.763062,
+      "max_ms": 24.739753,
+      "frames_over_10ms": 19,
+      "max_rss_kib": 732,
+      "overall_cpu_percent": 60.33
+    },
+    "matched_audio_priority": {
+      "frames": 1500,
+      "scheduler": "SCHED_RR",
+      "priority": 61,
+      "cpu_percent_one_core": 46.933,
+      "p99_ms": 7.118321,
+      "max_ms": 15.55368,
+      "frames_over_10ms": 1,
+      "max_rss_kib": 740,
+      "overall_cpu_percent": 72.04
+    },
+    "neon_matched_priority_30seconds": {
+      "frames": 3000,
+      "scheduler": "SCHED_RR",
+      "priority": 61,
+      "cpu_percent_one_core": 46.6,
+      "p99_ms": 5.907161,
+      "max_ms": 8.477235,
+      "frames_over_10ms": 0,
+      "max_rss_kib": 780,
+      "overall_cpu_percent": 74.38
+    }
+  },
+  "live_call": {
+    "processed_frames": 8214,
+    "processing_failures": 0,
+    "fallbacks": 0,
+    "stream_preparations": 63,
+    "stream_releases": 63,
+    "measured_overall_cpu_percent": 78.47,
+    "user_report": [
+      "some background noise reduction",
+      "underwater/motorcycle voice",
+      "clipped speech",
+      "choppy CarPlay video"
+    ],
+    "interpretation": "Success counters do not measure deadline misses, capture underruns, or intelligibility."
+  },
+  "recording_analysis": {
+    "duration_seconds": 64.249615,
+    "codec": "AAC-LC",
+    "sample_rate_hz": 44100,
+    "channels_identical": true,
+    "decoded_peak_dbfs": 1.1059,
+    "samples_above_full_scale_per_channel": 112,
+    "limitations": [
+      "Mixed recording cannot separate outgoing/incoming caller.",
+      "AAC reconstruction overshoot does not prove microphone hard clipping.",
+      "Numerical analysis without auditory evaluation or raw microphone baseline."
+    ]
+  },
+  "followup_hypotheses_not_proven": [
+    "Full call workload consumes headroom absent from synthetic test.",
+    "Neural masking may attenuate speech along with noise.",
+    "Repeated stream preparation/releases may reset overlap/model state and lose segment edges.",
+    "Test stderr was redirected to synchronous UBIFS userdata; inspect log volume and move diagnostic output to RAM before any further test."
+  ],
+  "next_steps": [
+    "Roll back and confirm normal video/audio after reconnect.",
+    "Measure HPF-only call baseline under the same workload.",
+    "Inspect stream lifecycle and diagnostics volume.",
+    "Use matched raw/pre/post processing samples before another live denoiser candidate."
+  ],
+  "scheduling_observation": {
+    "capture_thread_policy": "SCHED_RR",
+    "capture_priority": 61,
+    "video_thread_priority": 60,
+    "consequence": "Neural processing added to the higher-priority audio thread can reduce video scheduling headroom."
+  },
+  "note": "Recorded while the unit ran its original vendor firmware with experimental changes that have since been removed from this repository. Build identities, file hashes and local paths were removed; measurements and findings are kept as research."
+}

@@ -1,0 +1,337 @@
+#!/bin/busybox sh
+# P2000 Linux 6.12 spike init (second step: USB and Wi-Fi).
+#
+# - Shows on the panel what the kernel found, then a heartbeat every 6 s while
+#   the system starts.
+# - If kboot passed the unit's carry archive (initrd, unpacked to /carry), it
+#   credits the fresh seed and brings up the unit's own access point and SSH
+#   identity, as the 4.19 diagnostic image does, but on mainline rtw88.
+# - Writes to the first FAT USB stick it finds, under p2000-diag/runN/: a first
+#   small file and the kernel log at once, then mounts the stick root.
+# - Then starts p2000-autostart in the background (UI, modules, services,
+#   LIVI; research/autostart.md) unless p2000.autostart=0 is on the command
+#   line or p2000-autostart.off is on the stick.
+# - Once the stick root is mounted and the network is up (or after about two
+#   minutes), it saves one snapshot (snap-quiet.txt), remounts the stick
+#   read-only and goes quiet: one sleep 60 at a time, nothing else, so that
+#   PID 1 and the stick cost nothing while CarPlay runs
+#   (research/squashfs-refault-cpu.md).
+# - p2000.diag=1 on the kernel command line keeps the full bring-up
+#   diagnostics for the whole run instead: every kernel line copied to
+#   kmsg.log, a snapshot every 2 s for the first 150 rounds, the heartbeat
+#   forever, the stick mounted -o sync throughout.
+#
+# It touches no NAND (no MTD driver) and never reboots: a power cycle returns
+# the unit to the stock system.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+/bin/busybox mkdir -p /proc /sys /dev /tmp /mnt
+/bin/busybox --install -s /bin
+export PATH=/bin HOME=/root
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts && mount -t devpts -o mode=0620,ptmxmode=0666 devpts /dev/pts
+# configfs: netconsole targets are set up over SSH; debugfs: the GPIO table in snapshots.
+mount -t configfs configfs /sys/kernel/config 2>/dev/null
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+# The stock libmfc.so opens /tmp/dev/hx170 and /tmp/dev/memalloc; the nodes
+# appear only once the hx170dec and memalloc modules are loaded over SSH.
+mkdir -p /tmp/dev && ln -sf /dev/hx170dec /tmp/dev/hx170 && ln -sf /dev/memalloc /tmp/dev/memalloc
+mkdir -p /var/run /var/lib/misc /var/log
+ifconfig lo 127.0.0.1 up
+
+say() { echo "p2000-612: $*" > /dev/kmsg; }
+uptime_s() { cut -d' ' -f1 /proc/uptime; }
+# The console is on fb0 (one half of the vendor buffer); copy it to fb1, the
+# other half, so it shows whichever half the display controller scans out.
+mirror() { read -r fb0name < /sys/class/graphics/fb0/name 2>/dev/null || fb0name=; [ "$fb0name" = simple ] && [ -c /dev/fb1 ] && dd if=/dev/fb0 of=/dev/fb1 bs=5120 count=480 2>/dev/null; }
+irqs() { while read -r n c rest; do case "$rest" in *"$1"*) echo "$c"; return;; esac; done < /proc/interrupts; }
+
+collect() {
+	{
+		echo "== uptime"; cat /proc/uptime
+		echo "== version"; cat /proc/version
+		echo "== cmdline"; cat /proc/cmdline
+		echo "== interrupts"; cat /proc/interrupts
+		echo "== processes"; ps
+		echo "== network"; ifconfig -a; cat /proc/net/dev; cat /proc/net/wireless 2>/dev/null
+		echo "== wireless"; for p in /sys/class/ieee80211/*; do echo "$p"; cat $p/device/uevent 2>/dev/null; done
+		echo "== sockets"; netstat -ln 2>/dev/null
+		echo "== dhcp leases"; dumpleases 2>/dev/null
+		echo "== usb"; for d in /sys/bus/usb/devices/*; do [ -f $d/idVendor ] && echo "${d##*/} $(cat $d/idVendor):$(cat $d/idProduct) $(cat $d/product 2>/dev/null)"; done
+		echo "== gpio"; cat /sys/kernel/debug/gpio 2>/dev/null
+		echo "== hostapd log"; tail -n 60 /var/log/hostapd.log 2>/dev/null
+		echo "== dropbear log"; tail -n 60 /var/log/dropbear.log 2>/dev/null
+		echo "== net bring-up log"; cat /var/log/net.log 2>/dev/null
+		echo "== meminfo"; cat /proc/meminfo
+		echo "== iomem"; cat /proc/iomem
+		echo "== platform devices"; ls -l /sys/bus/platform/devices/
+		echo "== block"; cat /proc/partitions
+		echo "== dmesg"; dmesg
+	} > "$1" 2>&1
+}
+
+# Network and SSH from the carry archive. Runs in the background; its own
+# log is /var/log/net.log (no secrets are written there).
+net_up() {
+	c=/carry
+	exec >> /var/log/net.log 2>&1
+	echo "net: start at $(uptime_s) s"
+	if [ -f $c/seed ]; then
+		if $c/p2000-seed $c/seed; then say "random seed credited"; else say "seed credit FAILED"; fi
+		rm -f $c/seed
+	fi
+	echo "net: entropy_avail $(cat /proc/sys/kernel/random/entropy_avail)"
+	i=0
+	while [ ! -e /sys/class/net/wlan0 ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
+	if [ ! -e /sys/class/net/wlan0 ]; then
+		say "no wlan0 after 60 s; Wi-Fi driver did not attach (see dmesg on the stick)"
+		return 1
+	fi
+	read -r addr mask < $c/wlan0.addr
+	ifconfig wlan0 "$addr" netmask "$mask" up || { say "ifconfig wlan0 failed"; return 1; }
+	say "wlan0 up as $addr after $(uptime_s) s"
+	mkdir -p /var/run/hostapd
+	if ! hostapd -B -t -f /var/log/hostapd.log -P /var/run/hostapd.pid $c/hostapd.conf; then
+		# Fall back to the settings a WPA2 access point needs, in case the
+		# unit's file uses an item this hostapd build does not know.
+		say "hostapd rejected the unit's configuration; retrying with the essential settings"
+		(umask 077; grep -E '^(interface|driver|ctrl_interface|ssid|hw_mode|channel|ieee80211n|ht_capab|wmm_enabled|auth_algs|wpa|wpa_passphrase|wpa_key_mgmt|wpa_pairwise|rsn_pairwise|ignore_broadcast_ssid|dtim_period|preamble)=' \
+			$c/hostapd.conf > /tmp/hostapd-essential.conf)
+		hostapd -B -t -f /var/log/hostapd.log -P /var/run/hostapd.pid /tmp/hostapd-essential.conf ||
+			{ say "hostapd failed to start (see hostapd log on the stick)"; return 1; }
+	fi
+	say "access point started (same network name and passphrase as the stock system)"
+	# The unit's udhcpd.conf keeps leases in /data (RAM here: no NAND driver).
+	mkdir -p /data && touch /var/lib/misc/udhcpd.leases /data/udhcpd.leases
+	udhcpd $c/udhcpd.conf || say "udhcpd failed to start"
+	mkdir -p /root/.ssh && chmod 700 /root /root/.ssh
+	cp $c/authorized_keys /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys
+	# The owner Dropbear build reads its password hash from exactly this path
+	# and requires root:root, directory 0700, file 0600 with one link.
+	if [ -f $c/owner.credential ]; then
+		mkdir -m 700 /data/p2000-ssh
+		cp $c/owner.credential /data/p2000-ssh/owner.credential
+		chmod 600 /data/p2000-ssh/owner.credential
+		say "owner SSH credential in place"
+	fi
+	# Same options as the stock unit (-j -k -T 3): no port forwarding, at most
+	# three auth attempts, the unit's own host key. Login is the owner build's.
+	$c/dropbear -E -j -k -T 3 -r $c/hostkey -p "$addr:22" -P /var/run/dropbear.pid 2>> /var/log/dropbear.log ||
+		{ say "dropbear failed to start (see dropbear log on the stick)"; return 1; }
+	say "SSH ready on $addr:22 at $(uptime_s) s (same host key as the stock system)"
+}
+
+# Keep a reserve of free memory for atomic kernel allocations (the Wi-Fi
+# driver's 32 KiB receive buffers): on 2026-11-22 the page cache from reading
+# the stick left under 8 MiB free and Wi-Fi reception stopped.
+echo 16384 > /proc/sys/vm/min_free_kbytes 2>/dev/null
+
+# Host name: LIVI derives its default car name from it (it was "(none)").
+echo openp2000 > /proc/sys/kernel/hostname
+# Socket receive buffers. On 2026-11-22 (before patch 0013) every received
+# Wi-Fi frame cost about 64 KiB of socket buffer whatever its size: the
+# CarPlay audio UDP socket dropped 3 of 4 datagrams (Udp6RcvbufErrors) and
+# the phone sent video at half rate (TCPWantZeroWindowAdv) until rmem_default
+# and rmem_max were 4 MiB and tcp_rmem "4096 2097152 6291456". With 0013 a
+# full-size frame costs about 2.3 KiB, so the defaults (208 KiB, 128 KiB)
+# would already hold more data than that workaround did; these values add a
+# margin against a stalled reader (about 230 full-size datagrams per UDP
+# socket, a 256 KiB initial TCP buffer growing to 2 MiB) while keeping what one
+# stuck socket can pin small next to the 16 MiB atomic reserve above.
+# research/rtw88-rx-truesize.md.
+echo 524288 > /proc/sys/net/core/rmem_default 2>/dev/null
+echo 1048576 > /proc/sys/net/core/rmem_max 2>/dev/null
+echo "4096 262144 2097152" > /proc/sys/net/ipv4/tcp_rmem 2>/dev/null
+
+# The stick root filesystem (kernel-boot/k612/rootfs/build.sh): if
+# p2000-root.sqsh is in the stick's top directory, mount it read-only under a
+# RAM overlay at /newroot, with this system's /dev, /proc and /sys inside.
+# p2000-autostart (below) starts the services in it; "p2000-root CMD..." runs
+# a command there.
+root_up() {
+	img=/mnt/p2000-root.sqsh
+	[ -f "$img" ] || { say "no p2000-root.sqsh on the stick: no stick root this boot"; return 0; }
+	mkdir -p /r/ro /r/rw /newroot
+	mount -t squashfs -o loop,ro "$img" /r/ro || { say "stick root: mounting p2000-root.sqsh FAILED"; return 1; }
+	mount -t tmpfs -o size=48m,mode=755 tmpfs /r/rw && mkdir -p /r/rw/upper /r/rw/work &&
+		mount -t overlay -o lowerdir=/r/ro,upperdir=/r/rw/upper,workdir=/r/rw/work overlay /newroot ||
+		{ say "stick root: overlay FAILED"; return 1; }
+	mount -o bind /dev /newroot/dev && mount -o bind /dev/pts /newroot/dev/pts
+	mount -t proc proc /newroot/proc
+	mount -t sysfs sysfs /newroot/sys
+	mount -t tmpfs -o mode=755 tmpfs /newroot/run
+	mount -t tmpfs -o mode=1777 tmpfs /newroot/tmp
+	mkdir -p /newroot/dev/shm && mount -t tmpfs -o mode=1777 tmpfs /newroot/dev/shm 2>/dev/null
+	say "stick root mounted at /newroot ($(cat /newroot/etc/p2000-root 2>/dev/null))"
+}
+
+# The MCU link (uart2, 0xE8000000) is receive-only in the kernel. The listener
+# logs every frame to /var/log/mcu.log and forwards mapped controller keys as
+# JSON lines to /run/p2000-keys, the FIFO a UI can read as its key input.
+# p2000.keymap=CODE:Name,... on the kernel command line overrides the
+# default: the iDrive controller codes read on the unit on 2026-11-22 (rotate
+# 03/04, tilt up/down 01/02, tilt left/right 0c/0d, push 05, Back 06) and the
+# steering-wheel Next/Previous/Voice buttons (09/08/17), with rotation kept
+# apart from tilt (RotateLeft/RotateRight); this map worked in CarPlay through
+# the key bridge on 2026-11-22 (research/livi-key-bridge.md). The listener
+# splits the map in place, so ps shows its entries space-separated.
+mcu_listen() {
+	map=03:RotateLeft,04:RotateRight,01:Up,02:Down,0c:Left,0d:Right,05:Enter,06:Back,09:Next,08:Previous,17:Voice
+	for a in $(cat /proc/cmdline); do case "$a" in p2000.keymap=*) map=${a#p2000.keymap=};; esac; done
+	[ -p /run/p2000-keys ] || mkfifo -m 600 /run/p2000-keys
+	for t in /sys/class/tty/ttyAMA*; do
+		case "$(readlink -f "$t/device")" in
+		*e8000000*) say "MCU UART is /dev/${t##*/}; listening (receive only), keys $map"
+			exec p2000-mculisten "/dev/${t##*/}" 0 keys=/run/p2000-keys "map=$map" >> /var/log/mcu.log 2>&1 ;;
+		esac
+	done
+	say "MCU UART (e8000000) not found; no MCU log this boot"
+}
+mcu_listen &
+
+# The unit's own start-up once the stick root is mounted (p2000-autostart:
+# LCD, UI, modules, services, LIVI; research/autostart.md), in the background
+# so that init's own work goes on. Off with p2000.autostart=0 on the kernel
+# command line or a file p2000-autostart.off in the stick's top directory: the
+# Mac-driven bring-up (unit.sh with CP_MANUAL=1) then has the unit to itself.
+autostart() {
+	[ -f /newroot/etc/p2000-root ] || return 0
+	for a in $(cat /proc/cmdline); do
+		case "$a" in p2000.autostart=0) say "autostart off (p2000.autostart=0)"; return 0;; esac
+	done
+	[ -e /mnt/p2000-autostart.off ] && { say "autostart off (p2000-autostart.off on the stick)"; return 0; }
+	say "autostart: starting at $(uptime_s) s (progress in /run/p2000-autostart.status)"
+	(p2000-autostart >> /var/log/p2000-autostart.log 2>&1 < /dev/null &)
+}
+
+echo
+echo "===== P2000: Linux $(uname -r) spike (USB and Wi-Fi) ====="
+echo "kernel: $(cat /proc/version)"
+echo "clock:  $(cat /sys/devices/system/clocksource/clocksource0/current_clocksource 2>/dev/null)"
+echo "cmdline: $(cat /proc/cmdline)"
+mirror
+say "init started at $(uptime_s) s"
+# The bring-up diagnostics for the whole run only with p2000.diag=1.
+diag=0
+for a in $(cat /proc/cmdline); do case "$a" in p2000.diag=1) diag=1;; esac; done
+[ "$diag" = 1 ] && say "p2000.diag=1: full diagnostics for the whole run" ||
+	say "init goes quiet once the stick root and the network are up (p2000.diag=1 keeps the diagnostics)"
+# /run/p2000-net.status: net_up's exit status once it has finished, or
+# "none"; the main loop waits for it before going quiet.
+if [ -d /carry ]; then
+	say "carry archive present: bringing up Wi-Fi and SSH"
+	(net_up; echo "$?" > /run/p2000-net.status) &
+else
+	say "no carry archive: no Wi-Fi or SSH this boot"
+	echo none > /run/p2000-net.status
+fi
+dir=
+dev=
+disk=sda
+quiet=0
+# stick_state: the USB disk's SCSI state ("running" while it works), without
+# a child process.
+stick_state() { st=; read -r st 2>/dev/null < "/sys/block/$disk/device/state"; echo "$st"; }
+# Mount the first FAT stick, write the first small file and the kernel log,
+# then the stick root (root_up). Sets dir; leaves it empty if there is none.
+stick_mount() {
+	for d in /dev/sd[a-z][1-9] /dev/sd[a-z]; do
+		[ -b "$d" ] || continue
+		# sync: a crash after this point still leaves what was written.
+		if mount -t vfat -o sync "$d" /mnt 2>/dev/null; then
+			dev=$d
+			disk=${d##*/}
+			disk=${disk%%[0-9]*}
+			i=1
+			while [ -e "/mnt/p2000-diag/run$i" ]; do i=$((i + 1)); done
+			dir=/mnt/p2000-diag/run$i
+			mkdir -p "$dir"
+			# A small write first: if writing to the stick is what
+			# fails, the screen shows how far this got.
+			echo "run started at $(uptime_s) s" > "$dir/started.txt"; sync
+			say "stick: first write done"
+			# One line per write: on 2026-11-22 a 23-byte file reached
+			# the stick but a whole-log write never did, so nothing
+			# here depends on a large transfer.
+			dmesg | while IFS= read -r l; do echo "$l" >> "$dir/kmsg.log"; done; sync
+			say "stick: kernel log saved ($(wc -c < "$dir/kmsg.log") bytes)"
+			if [ "$diag" = 1 ]; then
+				# Stop at the first failed write or when the stick leaves the
+				# "running" state: on 2026-11-22 every storage error line was
+				# written back to the failing stick, which caused more errors.
+				(while IFS= read -r l; do
+					[ "$(stick_state)" = running ] || break
+					echo "$l" >> "$dir/kmsg.log" || break
+				done < /proc/kmsg
+				echo "p2000-612: stick logging stopped (write failed or stick not running)" > /dev/kmsg) 2>/dev/null &
+			fi
+			say "logging to $d as p2000-diag/run$i"
+			root_up && autostart
+			return 0
+		fi
+	done
+	return 1
+}
+# End of stick logging (default mode): one last snapshot, then no more
+# writes. The stick root's loop device reads p2000-root.sqsh from this FAT
+# file system, so it stays mounted, but read-only (busybox mounts the loop
+# file read-only with -o loop,ro, and nothing else keeps a file open for
+# writing); if that is refused, at least without -o sync.
+stick_settle() {
+	if [ "$(stick_state)" = running ]; then
+		collect "$dir/snap-quiet.txt"
+		sync
+	fi
+	if mount -o remount,ro "$dev" /mnt 2>/dev/null; then
+		say "stick: logging done, $dev remounted read-only"
+	elif mount -o remount,async "$dev" /mnt 2>/dev/null; then
+		say "stick: logging done; read-only remount refused, $dev now without -o sync"
+	else
+		say "stick: logging done; remount refused, $dev stays mounted -o sync"
+	fi
+}
+n=0
+while :; do
+	n=$((n + 1))
+	if [ -z "$dir" ] && stick_mount && [ "$quiet" = 1 ]; then
+		# A stick inserted after init went quiet.
+		stick_settle
+	fi
+	if [ "$diag" = 1 ]; then
+		if [ -n "$dir" ] && [ "$n" -le 150 ] && [ "$(stick_state)" = running ]; then
+			collect "$dir/snap-$(printf %03d "$n").txt"
+			sync
+		fi
+	elif [ "$quiet" = 0 ] && { [ -f /run/p2000-net.status ] || [ "$n" -ge 60 ]; } && { [ -n "$dir" ] || [ "$n" -ge 60 ]; }; then
+		# Start-up is over: the stick root is mounted (or there is no
+		# stick after ~2 minutes) and the network is up or has given up.
+		quiet=1
+		[ -n "$dir" ] && stick_settle
+		read -r net 2>/dev/null < /run/p2000-net.status || net="not finished"
+		say "init quiet at $(uptime_s) s (network status $net, stick ${dir:-not mounted}); p2000.diag=1 keeps the diagnostics"
+		echo "init quiet at $(uptime_s) s: network status $net, stick ${dir:-not mounted}"
+		mirror
+	fi
+	if [ "$quiet" = 1 ]; then
+		# Quiet: no children but sleep. The loop stays (rather than an
+		# exec) because PID 1 must keep reaping orphaned processes, which
+		# the shell does while it waits for sleep, and to notice a late
+		# stick.
+		sleep 60
+		continue
+	fi
+	if [ $((n % 3)) -eq 0 ]; then
+		w=$(cat /sys/class/net/wlan0/operstate 2>/dev/null || echo none)
+		echo "heartbeat $((n / 3)): uptime $(uptime_s) s, timer irqs $(irqs ark-timer), usb irqs $(irqs musb) wlan0 $w, stick ${dir:-not mounted}"
+		# On-screen diagnosis (the screen may be the only way out of a run):
+		# the last network step, access-point events and USB kernel lines.
+		echo "  net: $(tail -n 1 /var/log/net.log 2>/dev/null)"
+		tail -n 3 /var/log/hostapd.log 2>/dev/null | sed 's/^/  ap: /'
+		dmesg | grep -iE 'usb|musb|sd[a-z]|rtw' | tail -n 3 | sed 's/^/  k: /'
+		mirror
+	fi
+	sleep 2
+done

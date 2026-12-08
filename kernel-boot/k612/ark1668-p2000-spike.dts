@@ -1,0 +1,582 @@
+// SPDX-License-Identifier: GPL-2.0
+// Copyright (C) 2026 Yoni Gozman
+/*
+ * P2000 Linux 6.12 spike: the smallest device tree that boots the ARK1668
+ * through kboot from a running vendor system and shows a console.
+ *
+ * Self-contained on purpose (not Limcet's 4.19 ark1668.dtsi): the CPU, the
+ * PL310 L2 cache, the two PL192 VICs, the ArkMicro timer on a fixed 81 MHz APB
+ * clock (the rate 4.19 read on this unit), the vendor framebuffer as two simple
+ * framebuffers, and (second step) the GPIO banks and both MUSB controllers in
+ * host mode for the USB stick and the Wi-Fi chip, (third step) a fixed CMA
+ * pool and the hx170 decoder node for the hx170dec/memalloc modules, and
+ * (fourth step) the ARK LCD controller, and (fifth step) the Bluetooth UART
+ * with its serdev child, the MFi I2C controller and the MFi reset-line GPIO
+ * hog. The UART, Bluetooth and I2C nodes have no driver built in (their
+ * drivers are modules under modules/bt and modules/i2c, loaded by hand), so
+ * they are inert at boot; the one thing that acts at boot is the hog. The
+ * sixth step adds audio: the DMA controller, both I2S blocks, the internal
+ * DAC and the capture codec stub and a simple-audio-card, every driver a
+ * module under modules/audio, so these nodes are inert until loaded; and,
+ * disabled, the bit-banged bus the stock kernel used for the BD37033. There
+ * is no node for NAND, MMC, watchdog, PWM, clock control or pin control, so
+ * nothing else can probe or reprogram the hardware.
+ */
+/dts-v1/;
+
+/ {
+	model = "P2000 Linux 6.12 spike";
+	compatible = "arkmicro,ark1668-p2000-spike", "arkmicro,ark1668";
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	chosen {
+		bootargs = "console=tty0 loglevel=8 rdinit=/init";
+	};
+
+	aliases {
+		/* imx.c needs a "serial" alias (of_alias_get_id); the MCU PL011
+		 * is not an imx port and does not use it. */
+		serial1 = &hsuart1;
+		/* /dev/i2c-0 as on the stock system (CARPLAY_I2C_NUM=0). */
+		i2c0 = &i2c0;
+		/* /dev/i2c-2 as on stock, if the disabled bus below is enabled. */
+		i2c2 = &i2c_gpio2;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a5";
+			reg = <0>;
+			next-level-cache = <&L2>;
+		};
+	};
+
+	/* Replaced by the kboot ATAG (mem=180 MiB) through ARM_ATAG_DTB_COMPAT. */
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x0b400000>;
+	};
+
+	/*
+	 * Contiguous memory for the hx170 decoder (memalloc module), where the
+	 * 4.19 image's 64 MiB CMA pool was (0x04000000, inside mem=180M; the
+	 * H.264 test checks picture addresses against this range). Reusable, so
+	 * the kernel lends it to movable pages until the decoder needs it.
+	 */
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		linux,cma {
+			compatible = "shared-dma-pool";
+			reusable;
+			reg = <0x04000000 0x04000000>;
+			linux,cma-default;
+		};
+	};
+
+	pclk: clock-pclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <81000000>;
+		clock-output-names = "pclk";
+	};
+
+	/*
+	 * The panel's pixel clock as the vendor system left it (324 MHz / 8,
+	 * read back under 4.19). Fixed: 6.12 has no ARK clock driver, so the LCD
+	 * driver's clk_set_rate() to this same rate changes nothing.
+	 */
+	vdecclk: clock-vdec {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <200000000>;
+		clock-output-names = "vdecclk";
+	};
+
+	lcdclk: clock-lcd {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <40500000>;
+		clock-output-names = "lcdclk";
+	};
+
+	L2: cache-controller@70000000 {
+		compatible = "arm,pl310-cache";
+		reg = <0x70000000 0x1000>;
+		cache-unified;
+		cache-level = <2>;
+	};
+
+	vicl: interrupt-controller@e0c00000 {
+		compatible = "arm,pl192-vic";
+		interrupt-controller;
+		reg = <0xe0c00000 0x1000>;
+		#interrupt-cells = <1>;
+	};
+
+	vich: interrupt-controller@e0b00000 {
+		compatible = "arm,pl192-vic";
+		interrupt-controller;
+		reg = <0xe0b00000 0x1000>;
+		#interrupt-cells = <1>;
+	};
+
+	timer@e4a00000 {
+		compatible = "arkmicro,ark-timer";
+		reg = <0xe4a00000 0x1000>;
+		interrupt-parent = <&vicl>;
+		interrupts = <7>;
+		clocks = <&pclk>;
+	};
+
+	/*
+	 * GPIO banks (32 lines each). Without a pinctrl driver, requesting a line
+	 * only sets its direction and level; pad muxing stays as the vendor set it.
+	 */
+	gpio0: gpio@e4600000 {
+		compatible = "arkmicro,ark-gpio";
+		reg = <0xe4600000 0x20>;
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+
+	gpio1: gpio@e4600020 {
+		compatible = "arkmicro,ark-gpio";
+		reg = <0xe4600020 0x20>;
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+
+	gpio2: gpio@e4600040 {
+		compatible = "arkmicro,ark-gpio";
+		reg = <0xe4600040 0x20>;
+		gpio-controller;
+		#gpio-cells = <2>;
+
+		/*
+		 * Reset line of the Apple authentication coprocessor
+		 * ("apple_encpy_ic_rst"): stock drives gpio95 = gpio2 line 31
+		 * high in customer_gpio_init, and the 4.19 stage-2 image hogged
+		 * it high at boot. Applied when the built-in GPIO driver
+		 * registers, so this is the one active node of the fifth step;
+		 * a no-op if the pin is still driven high after the kboot jump.
+		 */
+		apple-encpy-ic-rst-hog {
+			gpio-hog;
+			gpios = <31 0>;
+			output-high;
+			line-name = "apple_encpy_ic_rst";
+		};
+	};
+
+	gpio3: gpio@e4600060 {
+		compatible = "arkmicro,ark-gpio";
+		reg = <0xe4600060 0x20>;
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+
+	usb0_phy: usb-phy-0 {
+		compatible = "usb-nop-xceiv";
+		#phy-cells = <0>;
+	};
+
+	usb1_phy: usb-phy-1 {
+		compatible = "usb-nop-xceiv";
+		#phy-cells = <0>;
+	};
+
+	/*
+	 * Both MUSB controllers in host mode, as in the 4.19 diag image. usb0 is
+	 * the external port (USB stick); usb1 only connects the RTL8811CU Wi-Fi
+	 * chip. VBUS/ID lines and soft-reset bits are the 4.19 device tree's
+	 * (global GPIOs 126/76 and 117/1 = bank*32 + line).
+	 */
+	usb@e0100000 {
+		compatible = "arkmicro,ark-musb";
+		reg = <0xe0100000 0x1000>, <0xe4900000 0x1000>;
+		reg-names = "system", "control";
+		interrupt-parent = <&vicl>;
+		interrupts = <14>, <13>;
+		interrupt-names = "mc", "dma";
+		dr_mode = "host";
+		multipoint;
+		num-eps = <6>;
+		ram-bits = <12>;
+		phys = <&usb0_phy>;
+		pwr-gpios = <&gpio3 30 0>;
+		id-gpios = <&gpio2 12 0>;
+		/*
+		 * The vendor 4.19 core's host transfer behaviour (patches 0006,
+		 * 0007: one packet per TX DMA, four 1 KiB DMA channels). Storage
+		 * on this port hung without it. Not set on usb1: mainline rtw88
+		 * is proven there with mainline behaviour.
+		 */
+		arkmicro,vendor-transfers;
+		sys-softreset-regoffset = <0x74>;
+		usb-softreset-bitoffset = <5>;
+	};
+
+	usb@e0400000 {
+		compatible = "arkmicro,ark-musb";
+		reg = <0xe0400000 0x1000>, <0xe4900000 0x1000>;
+		reg-names = "system", "control";
+		interrupt-parent = <&vich>;
+		interrupts = <8>, <7>;
+		interrupt-names = "mc", "dma";
+		dr_mode = "host";
+		multipoint;
+		num-eps = <6>;
+		ram-bits = <12>;
+		phys = <&usb1_phy>;
+		pwr-gpios = <&gpio3 21 0>;
+		id-gpios = <&gpio0 1 0>;
+		sys-softreset-regoffset = <0x78>;
+		usb-softreset-bitoffset = <6>;
+	};
+
+	/*
+	 * The vehicle MCU link (stock ttyS2: uart2 at 0xE8000000, 115200 8N1,
+	 * high VIC line 12). The UART is a register-compatible PL011; as
+	 * "arm,sbsa-uart" the mainline driver never programs baud rate or line
+	 * control, so the setup the stock system left stays. Receive-only
+	 * (patches/0002): whatever is queued for transmission is discarded, so
+	 * nothing, not even tty echo, reaches the MCU.
+	 */
+	serial@e8000000 {
+		compatible = "arm,sbsa-uart";
+		reg = <0xe8000000 0x1000>;
+		interrupt-parent = <&vich>;
+		interrupts = <12>;
+		current-speed = <115200>;
+		p2000,rx-only;
+	};
+
+	/*
+	 * Hantro G1 (hx170) video decoder, as in Limcet's 4.19 ark1668.dtsi. No
+	 * driver is built in: the node only matters once the hx170dec module is
+	 * loaded. "sys" is the shared system register block, read for the
+	 * decoder's clock gates (6.12 has no ARK clock driver).
+	 */
+	vdec@e0900000 {
+		/*
+		 * "arkmicro,ark1668-vdec" binds the mainline hantro V4L2 driver
+		 * (patches/0003, module hantro-vpu); "on2,ark-vdec" the
+		 * vendor-interface hx170dec module. Load one of the two, never
+		 * both. hantro needs a clock handle but never reads the rate;
+		 * the value is nominal.
+		 */
+		compatible = "arkmicro,ark1668-vdec", "on2,ark-vdec";
+		reg = <0xe0900000 0x1000>, <0xe4900000 0x1000>;
+		reg-names = "vdec", "sys";
+		interrupt-parent = <&vicl>;
+		interrupts = <24>;
+		clocks = <&vdecclk>;
+	};
+
+	/*
+	 * ARK LCD controller (fourth step), exactly the 4.19 diagnostic image's
+	 * node: the P2000 panel is parallel RGB888 1280x480, timings read back
+	 * from the live registers the stock kernel programmed (TIMING0
+	 * 0x40F0243B, TIMING1 0x002884FF, TIMING2 0x00477C04, 60.02 Hz), colour
+	 * adjust registers 0x0040807B. The second reg entry is the firmware's
+	 * OSD1 buffer, which the boot console below also uses until the driver
+	 * takes it over. No backlight, panel power, pinctrl or lcd-priority, so
+	 * the driver touches none of those.
+	 */
+	lcd@e0500000 {
+		compatible = "arkmicro,ark1668-lcdc";
+		reg = <0xe0500000 0x1000>, <0x0b400000 0xa00000>;
+		interrupt-parent = <&vicl>;
+		interrupts = <9>;
+		clocks = <&lcdclk>;
+		clock-names = "lcdc_clk";
+		display = <&display0>;
+
+		display0: panel {
+			interface-type = "TTL";
+			lcd-wiring-mode = "RGB";
+			bits-per-pixel = <32>;
+			osd1-vp = <0x0040807b>;
+			osd2-vp = <0x0040807b>;
+			osd3-vp = <0x0040807b>;
+			video1-vp = <0x0040807b>;
+			video2-vp = <0x0040807b>;
+
+			display-timings {
+				native-mode = <&p2000_timing>;
+				p2000_timing: timing0 {
+					clock-frequency = <40500000>;
+					hactive = <1280>;
+					vactive = <480>;
+					hfront-porch = <60>;
+					hback-porch = <10>;
+					hsync-len = <16>;
+					vfront-porch = <5>;
+					vback-porch = <4>;
+					vsync-len = <5>;
+					hsync-active = <1>;
+					vsync-active = <0>;
+					de-active = <0>;
+					pixelclk-active = <0>;
+				};
+			};
+		};
+	};
+
+	/*
+	 * The 24 MHz crystal. Stock selects it for the UART (sys 0x6C bits
+	 * 17..8 cleared) and the stock I2C driver computed its SCL counts from
+	 * "i2c clk 24". Fixed: no clock driver, so nothing binds to it.
+	 */
+	xtal24: clock-xtal24 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <24000000>;
+		clock-output-names = "xtal24";
+	};
+
+	/*
+	 * hsuart1 = uart5 = stock /dev/ttyHS1, wired to the RTL8761B Bluetooth
+	 * chip (pads 123/124 = RX/TX only, so no uart-has-rtscts). i.MX21
+	 * register map; "arkmicro,ark1668-uart" selects the quirks of patch
+	 * 0004, the fallback "fsl,imx21-uart" keeps an unpatched imx.c
+	 * bindable. No driver is built in (imx.ko is a module), so this node
+	 * is inert until that module is loaded.
+	 *
+	 * Receive DMA channel (patch 0012), used only when imx.ko is loaded
+	 * with ark_rx_dma=1 and dw_dmac is bound; otherwise the port receives
+	 * by interrupt. Cells <request m_master p_master> (dw of_xlate):
+	 * request 16, memory on master 1, peripheral on master 0, i.e. stock
+	 * 3.4's hsuart1 RX slave (CFG_HI 0x802, src/dst master 0/1). No TX
+	 * channel: stock transmitted by PIO. "dmas" is an optional supplier
+	 * for fw_devlink (not strict), so the port still probes without
+	 * dw_dmac.
+	 */
+	hsuart1: serial@e4800000 {
+		compatible = "arkmicro,ark1668-uart", "fsl,imx21-uart";
+		reg = <0xe4800000 0x4000>;
+		interrupt-parent = <&vicl>;
+		interrupts = <28>;
+		clocks = <&xtal24>, <&xtal24>;
+		clock-names = "ipg", "per";
+		dmas = <&dma 16 1 0>;
+		dma-names = "rx";
+
+		/*
+		 * serdev child bound by hci_uart (H5 three-wire) + btrtl, both
+		 * modules, so inert until loaded. enable-gpios = gpio91 = gpio2
+		 * line 27, active high; the driver pulses it when it binds. The
+		 * second compatible is what an unpatched hci_h5.c matches
+		 * (patch 0005 adds the first).
+		 */
+		bluetooth {
+			compatible = "realtek,rtl8761btv-bt", "realtek,rtl8723bs-bt";
+			enable-gpios = <&gpio2 27 0>;
+		};
+	};
+
+	/*
+	 * The MFi coprocessor's bus: Synopsys DesignWare APB I2C, 100 kHz, clock
+	 * from the crystal. The MFi chip answers at 7-bit 0x11. No driver is
+	 * built in (i2c-designware-platform.ko is a module), so this node is
+	 * inert until that module is loaded.
+	 */
+	i2c0: i2c@e4300000 {
+		compatible = "snps,designware-i2c";
+		reg = <0xe4300000 0x1000>;
+		interrupt-parent = <&vicl>;
+		interrupts = <17>;
+		clocks = <&xtal24>;
+		clock-frequency = <100000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+	};
+
+	/*
+	 * Audio (sixth step, research/audio-port.md). No driver is built in:
+	 * dw_dmac, the three ARK audio drivers and simple-audio-card are
+	 * modules (modules/audio), so these nodes are inert until loaded.
+	 *
+	 * The I2S clock: clk240mhz (24 MHz crystal x 10), selected by sys 0x6C
+	 * bits 0 (ADC block) and 2 (DAC block) = 0, as stock clock_init()
+	 * leaves them. Fixed: the I2S driver programs the sample-rate NCO
+	 * (sys 0x174 / 0x178) itself.
+	 */
+	clk240: clock-240m {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <240000000>;
+		clock-output-names = "clk240mhz";
+	};
+
+	/*
+	 * DesignWare AHB DMA controller, ARK1668 variant (patches/0009: 5-bit
+	 * request fields, cyclic transfers). Limcet 4.19 ark1668.dtsi values;
+	 * channel order and priority as stock 3.4 (Limcet's tree changed
+	 * chan_priority to 0 against eMMC, which 6.12 does not use). Its probe
+	 * disables the controller, stopping any channel the vendor left on.
+	 */
+	dma: dma-controller@e0000000 {
+		compatible = "arkmicro,ark1668-dma";
+		reg = <0xe0000000 0x1000>;
+		interrupt-parent = <&vicl>;
+		interrupts = <0>;
+		dma-channels = <8>;
+		dma-masters = <2>;
+		chan_allocation_order = <1>;
+		chan_priority = <1>;
+		block_size = <0xfff>;
+		data-width = <4 4>;
+		#dma-cells = <3>;
+	};
+
+	/*
+	 * I2S block 0 + internal sigma-delta DAC: playback, stock hw:0,0. DMA
+	 * request 1, memory on master 0, peripheral on master 1 (stock 3.4
+	 * platform data: CFG_HI 0x1002, src/dst master 0/1). Only the TX
+	 * channel is named: the block has no capture link. Second reg: the
+	 * system register block (pad mux, clock mux), mapped, not requested.
+	 */
+	i2s_dac: i2s@e4000000 {
+		compatible = "arkmicro,ark1668-i2s";
+		reg = <0xe4000000 0x1000>, <0xe4900000 0x1000>;
+		reg-names = "i2s", "sys";
+		interrupt-parent = <&vicl>;
+		interrupts = <6>;
+		nco-reg = <0xe4900174>;
+		dmas = <&dma 1 0 1>;
+		dma-names = "tx";
+		clocks = <&clk240>;
+		#sound-dai-cells = <0>;
+	};
+
+	/*
+	 * I2S block 1 ("external"): capture, stock hw:0,1. DMA request 23,
+	 * memory on master 1, peripheral on master 0 (stock: CFG_HI 0xB82,
+	 * src/dst master 0/1).
+	 */
+	i2s_adc: i2s@e8200000 {
+		compatible = "arkmicro,ark1668-i2s";
+		reg = <0xe8200000 0x1000>, <0xe4900000 0x1000>;
+		reg-names = "i2s", "sys";
+		external-i2s;
+		interrupt-parent = <&vich>;
+		interrupts = <9>;
+		nco-reg = <0xe4900178>;
+		dmas = <&dma 23 1 0>;
+		dma-names = "rx";
+		clocks = <&clk240>;
+		#sound-dai-cells = <0>;
+	};
+
+	/*
+	 * The DAC's volume is DACR0 of I2S block 0 (same registers). Initial
+	 * volume 96 of 127, below stock's 127 and the 118 its userspace set:
+	 * the first sound on the unit should not be the loudest.
+	 */
+	sddac: audio-codec@e4000000 {
+		compatible = "arkmicro,ark1668-sddac";
+		reg = <0xe4000000 0x1000>;
+		left-volume = <96>;
+		right-volume = <96>;
+		#sound-dai-cells = <0>;
+	};
+
+	/* Capture codec stub (stock "cs4334", no registers). */
+	sdadc: audio-codec-adc {
+		compatible = "arkmicro,ark1668-sdadc";
+		#sound-dai-cells = <0>;
+	};
+
+	/*
+	 * Stock card "ARK-SDDAC": link 0 = playback (hw:0,0), link 1 = capture
+	 * (hw:0,1). simple-audio-card numbers PCMs in link order.
+	 */
+	sound {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "ARK-SDDAC";
+		simple-audio-card,format = "i2s";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		simple-audio-card,dai-link@0 {
+			reg = <0>;
+			bitclock-master = <&play_cpu>;
+			frame-master = <&play_cpu>;
+			play_cpu: cpu {
+				sound-dai = <&i2s_dac>;
+			};
+			codec {
+				sound-dai = <&sddac>;
+			};
+		};
+
+		simple-audio-card,dai-link@1 {
+			reg = <1>;
+			cpu {
+				sound-dai = <&i2s_adc>;
+			};
+			codec {
+				sound-dai = <&sdadc>;
+			};
+		};
+	};
+
+	/*
+	 * DISABLED. The stock kernel's bit-banged bus for the BD37033 sound
+	 * processor (stock i2c-gpio.2 = /dev/i2c-2: SDA global GPIO 9 = gpio0
+	 * line 9, SCL GPIO 121 = gpio3 line 25, 5 us, 100 ms, SCL output-only;
+	 * the stock client sat at 0x41 and never got an answer). Probing it
+	 * drives those lines as GPIOs (SDA released to input, SCL driven
+	 * high): a hardware state change, and SDA's pad is LCD r7 on the
+	 * generic pin map. Enabled only in the separate image
+	 * zImage-spike-i2cgpio2 (ark1668-p2000-spike-i2cgpio2.dts), chosen at
+	 * jump time; the driver (i2c-gpio.ko) is a module either way. No
+	 * child node: bd37033ctl talks to the chip through /dev/i2c-2.
+	 * SDA flags 6 = GPIO_OPEN_DRAIN (emulated by gpiolib through the
+	 * direction register, as stock 3.4 did).
+	 */
+	i2c_gpio2: i2c-gpio-2 {
+		compatible = "i2c-gpio";
+		status = "disabled";
+		sda-gpios = <&gpio0 9 6>;
+		scl-gpios = <&gpio3 25 0>;
+		i2c-gpio,delay-us = <5>;
+		i2c-gpio,timeout-ms = <100>;
+		i2c-gpio,scl-output-only;
+		#address-cells = <1>;
+		#size-cells = <0>;
+	};
+
+	/*
+	 * Vendor fb0: 0x0B400000, ARGB8888, stride 5120, 1280x960 virtual; above
+	 * mem=180M, so not kernel RAM. One simple framebuffer per half, as in the
+	 * 4.19 diag image: the console goes on the first (the half scanned out when
+	 * measured) and init copies it to the second.
+	 */
+	framebuffer@b658000 {
+		compatible = "simple-framebuffer";
+		reg = <0x0b658000 0x258000>;
+		width = <1280>;
+		height = <480>;
+		stride = <5120>;
+		format = "a8r8g8b8";
+	};
+
+	framebuffer@b400000 {
+		compatible = "simple-framebuffer";
+		reg = <0x0b400000 0x258000>;
+		width = <1280>;
+		height = <480>;
+		stride = <5120>;
+		format = "a8r8g8b8";
+	};
+};

@@ -1,0 +1,103 @@
+# trim-nand.list - what the NAND root leaves out of the stick root (p2000-root.sqsh).
+#
+# Read by trim-nand.py. Paths are relative to the root, shell globs allowed (no **).
+#   group NAME: REASON        starts a group; the reason is copied into the build report
+#   rm GLOB                   delete what matches (file, symlink or whole directory);
+#                             a GLOB that matches nothing is an error (the list went stale)
+#   keep-only DIR GLOB...     delete every entry of DIR except those matching a GLOB
+#   rm-scripts REGEX DIR...   delete regular files under DIR whose "#!" line matches REGEX
+#   allow-ref FILE NAME       FILE may keep the string NAME of a deleted library
+#                             (an optional dlopen that fails cleanly); anything else
+#                             naming a deleted library stops the build
+#
+# The build then refuses the tree unless (trim-nand.py): every NEEDED library of every
+# remaining ELF file still resolves; no remaining ELF file contains the name of a deleted
+# library (dlopen guard, except allow-ref); no remaining script starts with a deleted
+# interpreter; and the expanded list equals removed-files.txt (UPDATE_REMOVED=1 to accept
+# a deliberate change). Anything the CarPlay path, UI, BlueZ, PipeWire/WirePlumber, the
+# echo canceller, SSH or the autostart need is NOT here; when unsure an item was kept.
+# The stick image's own check (rootfs/check-inside.sh) runs unchanged on the result.
+# Evidence and sizes: kernel-boot/k612/research/nand-root-image.md.
+
+group perl: Perl interpreter, modules and every Perl script. Pulled in by dpkg, debconf, adduser, openssl (c_rehash) and i2c-tools (decode-dimms); nothing the unit runs is Perl (init, autostart, openp2000-services/-carplay/-call-aec and the outer scripts are sh; LIVI and the UI are native).
+rm usr/bin/perl
+rm usr/bin/perl5.40.1
+rm usr/bin/perl5.40-arm-linux-gnueabihf
+rm usr/lib/arm-linux-gnueabihf/perl
+rm usr/lib/arm-linux-gnueabihf/perl-base
+rm usr/lib/arm-linux-gnueabihf/libperl.so*
+rm usr/lib/arm-linux-gnueabihf/libgdbm_compat.so*
+rm usr/share/perl
+rm usr/share/perl5
+rm-scripts ^#!\s*\S*perl usr/bin usr/sbin usr/share usr/lib
+
+group package-manager: apt, the dpkg per-package file lists and maintainer scripts, debconf's cache. The image is a read-only appliance (rootfs/trim.sh: never run apt or dpkg --verify on it); the installed versions stay in the build's packages.txt and in var/lib/dpkg/status (dpkg-query -W still works).
+rm usr/bin/apt*
+rm usr/lib/apt
+rm usr/lib/arm-linux-gnueabihf/libapt-*
+rm usr/bin/sqv
+rm var/lib/dpkg/info
+rm var/lib/dpkg/status-old
+rm var/lib/dpkg/available
+rm var/lib/dpkg/diversions-old
+rm var/cache/debconf
+rm usr/share/debconf
+
+group udev-hwdb-sources: the hwdb text sources. udev reads only the compiled usr/lib/udev/hwdb.bin (kept); the sources are read only by `systemd-hwdb update`, which never runs on a read-only root.
+rm usr/lib/udev/hwdb.d
+
+group gconv: glibc charset converters for legacy charsets, loaded only by iconv_open() of that charset. Runtime text (LIVI, D-Bus, BlueZ, GLib) is UTF-8; kept are the Unicode forms and Latin-1/Latin-9/CP1252 (GStreamer's ID3 tag fallbacks), plus the module configuration; gconv-modules.cache is rebuilt with iconvconfig.
+keep-only usr/lib/arm-linux-gnueabihf/gconv gconv-modules gconv-modules.cache gconv-modules.d UTF-16.so UTF-32.so UTF-7.so UNICODE.so ISO8859-1.so ISO8859-15.so CP1252.so
+
+group gtk-stack: GTK 3, GDK and the GUI libraries only they used (Cairo, Pango, HarfBuzz, ATK/AT-SPI, libepoxy, GLVND GL/EGL, X extensions, xkbcommon). libXrender stays: libXcursor needs it and libX11 (kept) opens libXcursor by name. The last user was gtk-query-immodules-3.0, a GTK maintenance tool; no kept GStreamer plugin, PipeWire/SPA module, LIVI binary or tool links them or names them (the guards below re-check). The UI is a static framebuffer binary.
+rm usr/lib/arm-linux-gnueabihf/libgtk-3-0t64
+rm usr/lib/arm-linux-gnueabihf/libgtk-3-0
+rm usr/lib/arm-linux-gnueabihf/libgtk-3.so*
+rm usr/lib/arm-linux-gnueabihf/libgdk-3.so*
+rm usr/lib/arm-linux-gnueabihf/libcloudproviders.so*
+rm usr/lib/arm-linux-gnueabihf/libatk-1.0.so*
+rm usr/lib/arm-linux-gnueabihf/libatk-bridge-2.0.so*
+rm usr/lib/arm-linux-gnueabihf/libatspi.so*
+rm usr/lib/arm-linux-gnueabihf/libcairo.so*
+rm usr/lib/arm-linux-gnueabihf/libcairo-gobject.so*
+rm usr/lib/arm-linux-gnueabihf/libpango-1.0.so*
+rm usr/lib/arm-linux-gnueabihf/libpangocairo-1.0.so*
+rm usr/lib/arm-linux-gnueabihf/libpangoft2-1.0.so*
+rm usr/lib/arm-linux-gnueabihf/libharfbuzz.so*
+rm usr/lib/arm-linux-gnueabihf/libgraphite2.so*
+rm usr/lib/arm-linux-gnueabihf/libfribidi.so*
+rm usr/lib/arm-linux-gnueabihf/libthai.so*
+rm usr/lib/arm-linux-gnueabihf/libdatrie.so*
+rm usr/share/libthai
+rm usr/lib/arm-linux-gnueabihf/libpixman-1.so*
+rm usr/lib/arm-linux-gnueabihf/libepoxy.so*
+rm usr/lib/arm-linux-gnueabihf/libGL.so*
+rm usr/lib/arm-linux-gnueabihf/libGLX.so*
+rm usr/lib/arm-linux-gnueabihf/libGLdispatch.so*
+rm usr/lib/arm-linux-gnueabihf/libEGL.so*
+rm usr/lib/arm-linux-gnueabihf/libwayland-egl.so*
+rm usr/lib/arm-linux-gnueabihf/libwayland-cursor.so*
+rm usr/lib/arm-linux-gnueabihf/libxkbcommon.so*
+rm usr/lib/arm-linux-gnueabihf/libXcomposite.so*
+rm usr/lib/arm-linux-gnueabihf/libXdamage.so*
+rm usr/lib/arm-linux-gnueabihf/libXinerama.so*
+rm usr/lib/arm-linux-gnueabihf/libXrandr.so*
+rm usr/lib/arm-linux-gnueabihf/libXi.so*
+rm usr/lib/arm-linux-gnueabihf/libXext.so*
+rm usr/lib/arm-linux-gnueabihf/libxcb-render.so*
+rm usr/lib/arm-linux-gnueabihf/libxcb-shm.so*
+
+group ffado: FireWire audio (FFADO) and the C++ libraries only it used. The unit has no FireWire; no PipeWire configuration in the image loads module-ffado-driver (the module file goes too). alsa-utils' axfer names libffado for an optional backend it opens at run time; that backend then fails cleanly, aplay/arecord are unaffected.
+rm usr/lib/arm-linux-gnueabihf/pipewire-0.3/libpipewire-module-ffado-driver.so
+rm usr/lib/arm-linux-gnueabihf/libffado.so*
+rm usr/lib/arm-linux-gnueabihf/libiec61883.so*
+rm usr/lib/arm-linux-gnueabihf/libraw1394.so*
+rm usr/lib/arm-linux-gnueabihf/libxml++-2.6.so*
+rm usr/lib/arm-linux-gnueabihf/libglibmm-2.4.so*
+rm usr/lib/arm-linux-gnueabihf/libsigc-2.0.so*
+rm usr/lib/arm-linux-gnueabihf/libconfig++.so*
+allow-ref usr/bin/axfer libffado.so.2
+
+group vpx: libvpx (VP8/VP9), also its NEON copy in the vfp/neon hwcap directory (nothing else is there). No remaining file links it or names it (its GStreamer users were dropped by the plugin allow-list in rootfs/build.sh; CarPlay video is H.264 in hardware).
+rm usr/lib/arm-linux-gnueabihf/libvpx.so*
+rm usr/lib/arm-linux-gnueabihf/vfp

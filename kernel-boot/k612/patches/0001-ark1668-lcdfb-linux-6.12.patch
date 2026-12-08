@@ -1,0 +1,512 @@
+ark1668_lcdfb: port to Linux 6.12 (P2000 spike).
+
+Applies to Limcet's 4.19 driver (linux-arkmicro fee2b89e) after the P2000
+patches k419/patches/0002-0004. ark1668_lcdc_regs.h is copied next to the
+driver instead of include/linux/soc/arkmicro/.
+
+- fbdev API: FBINFO_DEFAULT is gone; drawing and read/write come from the
+  FB_IOMEM helpers; .remove returns void.
+- Boot console handover: the firmware buffer is shared with simplefb, so the
+  memory claim may fail harmlessly, and simplefb is removed through the
+  aperture helpers just before registration. This driver's layers then are
+  fb0..fb4 and the console moves to fb0. The layer of an fb is taken relative
+  to the driver's first framebuffer.
+- mmap maps the buffer directly, write-combined (the carve-out is not DMA-API
+  memory).
+- fb1..fb4, which the driver makes by copying fb0's fb_info, get their own
+  locks, mode list and blit buffer and no console state; manual unbind is
+  disabled because they are never unregistered.
+- The fix template is no longer __initconst: with start-on-request, probe
+  runs after init memory is freed.
+- Not ported: the PWM backlight and panel power GPIOs (a device tree asking
+  for either is refused), and the pad-mux "reclaim" write, which now only
+  reads and reports the register.
+
+diff --git a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc.h b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc.h
+index 5e23251..3045777 100644
+--- a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc.h
++++ b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc.h
+@@ -8,7 +8,7 @@
+ 
+ #include <linux/workqueue.h>
+ #include <linux/pwm.h>
+-#include <linux/soc/arkmicro/ark1668_lcdc_regs.h>
++#include "ark1668_lcdc_regs.h"
+ #include "ark_lcdc_common.h"
+ 
+ 
+diff --git a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc_funcs.c b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc_funcs.c
+index 64b88c1..f5b3f00 100644
+--- a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc_funcs.c
++++ b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc_funcs.c
+@@ -1199,7 +1199,8 @@ int ark1668_lcdfb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long ar
+ {
+ 	struct ark1668_lcdfb_info *sinfo = info->par;
+ 	unsigned long error = 0;
+-        int layer = info->node;
++        /* 6.12 port: relative to this driver's first framebuffer. */
++        int layer = info->node - lcdfb_info->info->node;
+     
+ 	switch (cmd) {
+ 		case FBIO_WAITFORVSYNC:
+diff --git a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c
+index 2e872e0..8521dbc 100644
+--- a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c
++++ b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c
+@@ -14,12 +14,11 @@
+ #include <linux/fb.h>
+ #include <linux/init.h>
+ #include <linux/delay.h>
+-#include <linux/backlight.h>
++#include <linux/aperture.h>
+ #include <linux/gfp.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/of_device.h>
+-#include <linux/of_gpio.h>
+ #include <linux/workqueue.h>
+ #include <linux/ktime.h>
+ #include <linux/ratelimit.h>
+@@ -39,121 +38,19 @@
+ 
+ #define BALCK_BACKCOLOR		0x108080
+ 
+-struct ark1668_lcdfb_power_ctrl_gpio {
+-	int gpio;
+-	int active_low;
+-
+-	struct list_head list;
+-};
+-
+ #define lcdc_readl(sinfo, reg)		__raw_readl((sinfo)->mmio+(reg))
+ #define lcdc_writel(sinfo, reg, val)	__raw_writel((val), (sinfo)->mmio+(reg))
+ #define lcdc_readl_sys(sinfo, reg)		__raw_readl((sinfo)->sysreg+(reg))
+ #define lcdc_writel_sys(_syssinfo, reg, val)	__raw_writel((val), (sinfo)->sysreg+(reg))
+ 
+-#define	ARK1668_LCDFB_FBINFO_DEFAULT	(FBINFO_DEFAULT \
+-					 | FBINFO_HWACCEL_NONE)
++#define	ARK1668_LCDFB_FBINFO_DEFAULT	FBINFO_HWACCEL_NONE	/* 6.12: FBINFO_DEFAULT is gone (it was 0) */
+ 
+ 
+ extern void ark_itu656_display_int_handler(void);
+ 
+ 
+-static int ark1668_set_backlight(struct ark1668_lcdfb_pdata *pdata,
+-								 int brightness)
+-{
+-	int duty = brightness * BACKLIGHT_PWM_PERIOD / BACKLIGHT_MAX_BRIGHTNESS;
+-
+-	pwm_enable(pdata->pwm);
+-	pwm_config(pdata->pwm, duty, BACKLIGHT_PWM_PERIOD);
+-	pdata->backlight_value = brightness;
+-
+-	return 0;
+-}
+-
+-/* some bl->props field just changed */
+-static int ark1668_bl_update_status(struct backlight_device *bl)
+-{
+-	struct ark1668_lcdfb_info *sinfo = bl_get_data(bl);
+-	struct ark1668_lcdfb_pdata *pdata = &sinfo->pdata;
+-	int			power = sinfo->bl_power;
+-	int			brightness = bl->props.brightness;
+-
+-	/* REVISIT there may be a meaningful difference between
+-	 * fb_blank and power ... there seem to be some cases
+-	 * this doesn't handle correctly.
+-	 */
+-	if (bl->props.fb_blank != sinfo->bl_power)
+-		power = bl->props.fb_blank;
+-	else if (bl->props.power != sinfo->bl_power)
+-		power = bl->props.power;
+-
+-	if (brightness < 0 && power == FB_BLANK_UNBLANK)
+-		brightness = pdata->backlight_value;
+-	else if (power != FB_BLANK_UNBLANK)
+-		brightness = 0;
+-
+-	ark1668_set_backlight(pdata, brightness);
+-
+-	bl->props.fb_blank = bl->props.power = sinfo->bl_power = power;
+-
+-	return 0;
+-}
+-
+-static int ark1668_bl_get_brightness(struct backlight_device *bl)
+-{
+-	struct ark1668_lcdfb_info *sinfo = bl_get_data(bl);
+-	struct ark1668_lcdfb_pdata *pdata = &sinfo->pdata;
+-
+-	return pdata->backlight_value;
+-}
+-
+-static const struct backlight_ops ark1668_lcdc_bl_ops = {
+-	.update_status = ark1668_bl_update_status,
+-	.get_brightness = ark1668_bl_get_brightness,
+-};
+-
+-static void init_backlight(struct ark1668_lcdfb_info *sinfo)
+-{
+-	struct ark1668_lcdfb_pdata *pdata = &sinfo->pdata;
+-	struct backlight_properties props;
+-	struct backlight_device	*bl;
+-
+-	sinfo->bl_power = FB_BLANK_UNBLANK;
+-
+-	if (sinfo->backlight)
+-		return;
+-
+-	memset(&props, 0, sizeof(struct backlight_properties));
+-	props.type = BACKLIGHT_RAW;
+-	props.max_brightness = BACKLIGHT_MAX_BRIGHTNESS;
+-	bl = backlight_device_register("backlight", &sinfo->pdev->dev, sinfo,
+-				       &ark1668_lcdc_bl_ops, &props);
+-	if (IS_ERR(bl)) {
+-		dev_err(&sinfo->pdev->dev, "error %ld on backlight register\n",
+-				PTR_ERR(bl));
+-		return;
+-	}
+-	sinfo->backlight = bl;
+-
+-	bl->props.power = FB_BLANK_UNBLANK;
+-	bl->props.fb_blank = FB_BLANK_UNBLANK;
+-	bl->props.brightness = ark1668_bl_get_brightness(bl);
+-
+-	ark1668_set_backlight(pdata, pdata->backlight_value);
+-}
+-
+-static void exit_backlight(struct ark1668_lcdfb_info *sinfo)
+-{
+-	if (!sinfo->backlight)
+-		return;
+-
+-	if (sinfo->backlight->ops) {
+-		sinfo->backlight->props.power = FB_BLANK_POWERDOWN;
+-		sinfo->backlight->ops->update_status(sinfo->backlight);
+-	}
+-	backlight_device_unregister(sinfo->backlight);
+-}
+-
++/* 6.12 port: the PWM backlight and panel power GPIOs are not ported; a
++ * device tree that asks for either is refused in ark1668_lcdfb_of_init(). */
+ static inline void ark1668_lcdfb_power_control(struct ark1668_lcdfb_info *sinfo, int on)
+ {
+ 	struct ark1668_lcdfb_pdata *pdata = &sinfo->pdata;
+@@ -162,7 +59,8 @@ static inline void ark1668_lcdfb_power_control(struct ark1668_lcdfb_info *sinfo,
+ 		pdata->ark1668_lcdfb_power_control(pdata, on);
+ }
+ 
+-static const struct fb_fix_screeninfo ark1668_lcdfb_fix __initconst = {
++/* 6.12 port: not __initconst, probe can run after boot (start on request). */
++static const struct fb_fix_screeninfo ark1668_lcdfb_fix = {
+ 	.type		= FB_TYPE_PACKED_PIXELS,
+ 	.visual		= FB_VISUAL_TRUECOLOR,
+ 	.xpanstep	= 0,
+@@ -750,8 +648,9 @@ static int ark1668_lcdfb_mmap(struct fb_info *info, struct vm_area_struct *vma)
+ 	unsigned int offset = vma->vm_pgoff << PAGE_SHIFT;
+ 
+ 	if (offset < info->fix.smem_len) {
+-		return dma_mmap_wc(info->device, vma, info->screen_base,
+-				   info->fix.smem_start, info->fix.smem_len);
++		/* 6.12 port: the firmware carve-out is not DMA-API memory. */
++		vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
++		return vm_iomap_memory(vma, info->fix.smem_start, info->fix.smem_len);
+ 	}
+ 
+ 	return -EINVAL;
+@@ -783,9 +682,8 @@ static struct fb_ops ark1668_lcdfb_ops = {
+ 	.fb_set_par	= ark1668_lcdfb_set_par,
+ 	//.fb_blank	= ark1668_lcdfb_blank,
+ 	.fb_pan_display	= ark1668_lcdfb_pan_display,
+-	.fb_fillrect	= cfb_fillrect,
+-	.fb_copyarea	= cfb_copyarea,
+-	.fb_imageblit	= cfb_imageblit,
++	__FB_DEFAULT_IOMEM_OPS_RDWR,
++	__FB_DEFAULT_IOMEM_OPS_DRAW,
+ 	.fb_ioctl       = ark1668_lcdfb_ioctl,
+ 	.fb_mmap	= ark1668_lcdfb_mmap,
+ };
+@@ -939,26 +837,6 @@ static int ark1668_lcdfb_get_of_wiring_modes(struct device_node *np)
+ 	return -ENODEV;
+ }
+ 
+-static void ark1668_lcdfb_power_control_gpio(struct ark1668_lcdfb_pdata *pdata, int on)
+-{
+-	struct ark1668_lcdfb_power_ctrl_gpio *og;
+-
+-	list_for_each_entry(og, &pdata->pwr_gpios, list)
+-		gpio_set_value(og->gpio, on ? !og->active_low : og->active_low);
+-}
+-
+-/*
+- * Timer function for delayed backlight power up/down
+- */
+-static void ark1668_backlight_timer_func(struct timer_list *t)
+-{
+-	struct ark1668_lcdfb_info *sinfo = from_timer(sinfo, t, pdata.backlight_timer);
+-	struct ark1668_lcdfb_pdata *pdata = &sinfo->pdata;
+-
+-	ark1668_lcdfb_power_control(sinfo, 1);
+-	del_timer_sync(&pdata->backlight_timer);
+-}
+-
+ static int ark1668_lcdfb_of_init(struct ark1668_lcdfb_info *sinfo)
+ {
+ 	struct fb_info *info = sinfo->info;
+@@ -969,11 +847,8 @@ static int ark1668_lcdfb_of_init(struct ark1668_lcdfb_info *sinfo)
+ 	struct device_node *display_np;
+ 	struct device_node *timings_np;
+ 	struct display_timings *timings;
+-	enum of_gpio_flags flags;
+-	struct ark1668_lcdfb_power_ctrl_gpio *og;
+-	bool is_gpio_power = false;
+ 	int ret = -ENOENT;
+-	int i, gpio;
++	int i;
+ 
+ 	display_np = of_parse_phandle(np, "display", 0);
+ 	if (!display_np) {
+@@ -988,37 +863,13 @@ static int ark1668_lcdfb_of_init(struct ark1668_lcdfb_info *sinfo)
+ 	}
+ 
+ 	INIT_LIST_HEAD(&pdata->pwr_gpios);
+-	ret = -ENOMEM;
+-	for (i = 0; i < of_gpio_named_count(display_np, "power-control-gpio"); i++) {
+-		gpio = of_get_named_gpio_flags(display_np, "power-control-gpio",
+-					       i, &flags);
+-		if (gpio < 0)
+-			continue;
+-
+-		og = devm_kzalloc(dev, sizeof(*og), GFP_KERNEL);
+-		if (!og)
+-			goto put_display_node;
+-
+-		og->gpio = gpio;
+-		og->active_low = flags & OF_GPIO_ACTIVE_LOW;
+-		is_gpio_power = true;
+-		ret = devm_gpio_request(dev, gpio, "lcd-power-control-gpio");
+-		if (ret) {
+-			dev_err(dev, "request gpio %d failed\n", gpio);
+-			goto put_display_node;
+-		}
+-
+-		ret = gpio_direction_output(gpio, og->active_low);
+-		if (ret) {
+-			dev_err(dev, "set direction output gpio %d failed\n", gpio);
+-			goto put_display_node;
+-		}
+-		list_add(&og->list, &pdata->pwr_gpios);
++	if (of_property_present(display_np, "power-control-gpio") ||
++	    of_property_present(display_np, "lcdcon-backlight")) {
++		dev_err(dev, "panel power GPIOs and PWM backlight are not supported by the 6.12 port\n");
++		ret = -EOPNOTSUPP;
++		goto put_display_node;
+ 	}
+ 
+-	if (is_gpio_power)
+-		pdata->ark1668_lcdfb_power_control = ark1668_lcdfb_power_control_gpio;
+-
+ 	ret = ark1668_lcdfb_get_of_interface_types(display_np);
+ 	if (ret < 0) {
+ 		dev_err(dev, "invalid interface-type\n");
+@@ -1071,33 +922,7 @@ static int ark1668_lcdfb_of_init(struct ark1668_lcdfb_info *sinfo)
+ 	}
+ 	pdata->lcd_wiring_mode = ret;
+ 
+-	pdata->lcdcon_is_backlight = of_property_read_bool(display_np, "lcdcon-backlight");
+-
+-	if (pdata->lcdcon_is_backlight) {
+-		pdata->pwm = devm_of_pwm_get(dev, display_np, NULL);
+-	
+-		if (IS_ERR(pdata->pwm) && PTR_ERR(pdata->pwm) != -EPROBE_DEFER) {
+-			dev_err(dev, "unable to request PWM\n");
+-			goto put_display_node;
+-		}
+-
+-		ret = of_property_read_u32(display_np, "backlight-value", &pdata->backlight_value);
+-		if (ret < 0) {
+-			pdata->backlight_value = 30;
+-		}
+-
+-		ret = of_property_read_u32(display_np, "backlight-delay", &pdata->backlight_delay);
+-		if (ret < 0) {
+-			pdata->backlight_delay = 100;
+-		}
+-
+-		timer_setup(&pdata->backlight_timer, ark1668_backlight_timer_func, 0);
+-
+-		/* Deferred power up the LCDC screen */
+-		mod_timer(&pdata->backlight_timer,
+-			   jiffies +
+-			   msecs_to_jiffies(pdata->backlight_delay));
+-	}
++	pdata->lcdcon_is_backlight = false;
+ 
+ 	timings = of_get_display_timings(display_np);
+ 	if (!timings) {
+@@ -1144,8 +969,6 @@ static int ark1668_lcdfb_of_init(struct ark1668_lcdfb_info *sinfo)
+ put_timings_node:
+ 	of_node_put(timings_np);
+ del_timer:
+-	if (pdata->lcdcon_is_backlight)
+-		del_timer_sync(&pdata->backlight_timer);
+ put_display_node:
+ 	of_node_put(display_np);
+ 	return ret;
+@@ -1297,15 +1120,19 @@ static void ark1668_lcdfb_reclaim_pinctrl(struct work_struct *work)
+ 	}
+ 
+ 	/* force every pin-2..9 (r0-r7) nibble to 0x1 = LCD/ARK_PVAL_1 */
+-	val = 0x11111111U;
+-	writel(val, base + ARK1668_LCDFB_PINCTRL_R_REG);
+-
+-	pr_info("LCD RGB888 r0-r7 pinmux reclaimed from any i2c-gpio pin theft (now 0x%08x)\n",
+-		readl(base + ARK1668_LCDFB_PINCTRL_R_REG));
++	/* 6.12 port: nothing here can take these pads (no pinctrl, no i2c-gpio),
++	 * so the register is only read and reported, never written. */
++	val = readl(base + ARK1668_LCDFB_PINCTRL_R_REG);
++	if (val == 0x11111111U)
++		pr_info("ark1668_lcdfb: LCD r0-r7 pad mux is 0x%08x, as expected\n", val);
++	else
++		pr_warn("ark1668_lcdfb: LCD r0-r7 pad mux is 0x%08x, expected 0x11111111 (left as is)\n", val);
+ 
+ 	iounmap(base);
+ }
+ 
++static bool ark1668_smem_claimed;
++
+ static int ark1668_lcdfb_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -1407,11 +1234,12 @@ static int ark1668_lcdfb_probe(struct platform_device *pdev)
+ 		/* use a pre-allocated memory buffer */
+ 		info->fix.smem_start = map->start;
+ 		info->fix.smem_len = resource_size(map);
+-		if (!request_mem_region(info->fix.smem_start,
+-					info->fix.smem_len, pdev->name)) {
+-			ret = -EBUSY;
+-			goto stop_clk;
+-		}
++		/* 6.12 port: the boot console (simplefb) holds parts of this
++		 * buffer until it is removed just before registration below. */
++		ark1668_smem_claimed = !!request_mem_region(info->fix.smem_start,
++							    info->fix.smem_len, pdev->name);
++		if (!ark1668_smem_claimed)
++			dev_info(dev, "framebuffer memory already claimed (boot console); sharing it\n");
+ 
+ 		info->screen_base = ioremap_wc(info->fix.smem_start,
+ 					       info->fix.smem_len);
+@@ -1461,9 +1289,6 @@ static int ark1668_lcdfb_probe(struct platform_device *pdev)
+ 	}
+ 
+ 	/* Initialize PWM for contrast or backlight ("off") */
+-	if (pdata->lcdcon_is_backlight)
+-		init_backlight(sinfo);
+-
+ 	/*
+ 	 * P2000: everything the interrupt handler touches must exist before the
+ 	 * handler is installed. After a warm handover from the vendor kernel the
+@@ -1511,6 +1336,15 @@ static int ark1668_lcdfb_probe(struct platform_device *pdev)
+ 	/*
+ 	 * Tell the world that we're ready to go
+ 	 */
++	/* 6.12 port: take the buffer over from the boot console (simplefb), so
++	 * this driver's layers become fb0..fb4 (userspace and the layer ioctls
++	 * rely on those numbers) and the console moves to fb0 here. */
++	if (map && map->start) {
++		ret = aperture_remove_conflicting_devices(info->fix.smem_start,
++							  info->fix.smem_len, "ark1668-lcdfb");
++		if (ret)
++			dev_warn(dev, "could not remove the boot framebuffer: %d\n", ret);
++	}
+ 	ret = register_framebuffer(info);
+ 	if (ret < 0) {
+ 		dev_err(dev, "failed to register framebuffer device: %d\n", ret);
+@@ -1532,6 +1366,15 @@ static int ark1668_lcdfb_probe(struct platform_device *pdev)
+                         goto out;
+                 }
+                 memcpy(info_tmp, info, sizeof(struct fb_info));
++                /* 6.12 port: the copy must not share locks, lists, the
++                 * console's state or the blit buffer with fb0. */
++                mutex_init(&info_tmp->lock);
++                mutex_init(&info_tmp->mm_lock);
++                INIT_LIST_HEAD(&info_tmp->modelist);
++                fb_add_videomode(&modelist->mode, &info_tmp->modelist);
++                info_tmp->fbcon_par = NULL;
++                info_tmp->pixmap.addr = NULL;
++                info_tmp->dev = NULL;
+                 //strcpy(info->fix.id, "ark-fb2");
+                 register_framebuffer(info_tmp);
+         }
+@@ -1568,7 +1411,6 @@ unregister_irqs:
+ unmap_sysreg:
+ 	iounmap(sinfo->sysreg);
+ unmap_mmio:
+-	exit_backlight(sinfo);
+ 	iounmap(sinfo->mmio);
+ release_mem:
+  	release_mem_region(info->fix.mmio_start, info->fix.mmio_len);
+@@ -1579,7 +1421,7 @@ free_fb:
+ 		ark1668_lcdfb_free_video_memory(sinfo);
+ 
+ release_intmem:
+-	if (map)
++	if (map && ark1668_smem_claimed)
+ 		release_mem_region(info->fix.smem_start, info->fix.smem_len);
+ stop_clk:
+ 	ark1668_lcdfb_stop_clock(sinfo);
+@@ -1591,7 +1433,7 @@ out:
+ 	return ret;
+ }
+ 
+-static int __exit ark1668_lcdfb_remove(struct platform_device *pdev)
++static void ark1668_lcdfb_remove(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+ 	struct fb_info *info = dev_get_drvdata(dev);
+@@ -1599,12 +1441,11 @@ static int __exit ark1668_lcdfb_remove(struct platform_device *pdev)
+ 	struct ark1668_lcdfb_pdata *pdata;
+ 
+ 	if (!info || !info->par)
+-		return 0;
++		return;
+ 	sinfo = info->par;
+ 	pdata = &sinfo->pdata;
+ 
+ 	cancel_work_sync(&sinfo->task);
+-	exit_backlight(sinfo);
+ 	ark1668_lcdfb_power_control(sinfo, 0);
+ 	unregister_framebuffer(info);
+ 	ark1668_lcdfb_stop_clock(sinfo);
+@@ -1616,14 +1457,13 @@ static int __exit ark1668_lcdfb_remove(struct platform_device *pdev)
+  	release_mem_region(info->fix.mmio_start, info->fix.mmio_len);
+ 	if (platform_get_resource(pdev, IORESOURCE_MEM, 1)) {
+ 		iounmap(info->screen_base);
+-		release_mem_region(info->fix.smem_start, info->fix.smem_len);
++		if (ark1668_smem_claimed)
++			release_mem_region(info->fix.smem_start, info->fix.smem_len);
+ 	} else {
+ 		ark1668_lcdfb_free_video_memory(sinfo);
+ 	}
+ 
+ 	framebuffer_release(info);
+-
+-	return 0;
+ }
+ 
+ #ifdef CONFIG_PM
+@@ -1645,11 +1485,13 @@ static int ark1668_lcdfb_resume(struct platform_device *pdev)
+ 
+ static struct platform_driver ark1668_lcdfb_driver = {
+ 	.probe		= ark1668_lcdfb_probe,
+-	.remove		= __exit_p(ark1668_lcdfb_remove),
++	.remove		= ark1668_lcdfb_remove,
+ 	.suspend	= ark1668_lcdfb_suspend,
+ 	.resume		= ark1668_lcdfb_resume,
+ 	.driver		= {
+ 		.name	= "ark1668-lcdfb",
++		/* 6.12 port: fb1..fb4 are never unregistered; no manual unbind. */
++		.suppress_bind_attrs = true,
+ 		.of_match_table	= of_match_ptr(ark1668_lcdfb_dt_ids),
+ 	},
+ };

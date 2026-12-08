@@ -1,0 +1,129 @@
+usb: musb: host: per-controller ARK1668 TX/RX handling from Limcet's 4.19 core
+
+Adds the platform quirk MUSB_ARK_VENDOR_XFERS. A controller whose glue sets
+it gets the host-side behaviour of Limcet's linux-arkmicro 4.19 MUSB core
+(fee2b89e, the "NICHOLAS_ADD" blocks in musb_host.c):
+
+1. Host TX with the Inventra DMA engine moves one FIFO load per DMA:
+   musb_ep_program() programs load_count instead of the whole URB, and
+   musb_host_tx() limits each further segment the same way. Mainline programs
+   the whole URB as one mode 1 (DMAMODE+AUTOSET) transfer.
+2. The PIO TX path keeps TXCSR's other bits (read-modify-write) when it sets
+   TXPKTRDY; mainline writes WZC|TXPKTRDY only, which clears TXCSR.MODE.
+3. When the RX DMA cannot be programmed, musb_host_rx() unloads the packet
+   by PIO (dma = NULL) instead of leaving it in the FIFO.
+4. An RX packet larger than the room left in the URB is not DMAed past the
+   buffer; it is reported as -EOVERFLOW as the PIO path does.
+
+Every change is behind musb_ark_vendor_xfers(musb); without the quirk the
+code paths are those of mainline 6.12.118 (the PIO TXCSR write computes the
+same value, 0 | WZC | TXPKTRDY). The ARK glue sets the quirk only for a
+controller whose device-tree node has "arkmicro,vendor-transfers": on the
+P2000 the external port (USB storage) needs it, while rtw88 on the second
+controller works with mainline behaviour.
+
+Applies to pristine Linux 6.12.118 with "git apply". Compile-checked (ARM,
+W=1). The unconditional version of these changes fixed USB storage on the
+unit (2026-11-22, image b4fcecc1).
+
+diff --git a/drivers/usb/musb/musb_core.h b/drivers/usb/musb/musb_core.h
+index 91b5b6b..2bcfaaa 100644
+--- a/drivers/usb/musb/musb_core.h
++++ b/drivers/usb/musb/musb_core.h
+@@ -143,6 +143,15 @@ struct musb_io;
+  */
+ struct musb_platform_ops {
+ 
++/*
++ * MUSB_ARK_VENDOR_XFERS: host transfers as Limcet's ARK1668 4.19 core does them
++ * (single-packet TX DMA, TXCSR read-modify-write on the PIO path, RX DMA clamp
++ * and PIO fallback, 4 DMA channels of at most 1 KiB). Set per controller by
++ * the ARK glue; without it the core behaves as mainline.
++ */
++#define MUSB_ARK_VENDOR_XFERS	BIT(10)
++#define musb_ark_vendor_xfers(musb) \
++	((musb)->ops->quirks & MUSB_ARK_VENDOR_XFERS)
+ #define MUSB_G_NO_SKB_RESERVE	BIT(9)
+ #define MUSB_DA8XX		BIT(8)
+ #define MUSB_PRESERVE_SESSION	BIT(7)
+diff --git a/drivers/usb/musb/musb_host.c b/drivers/usb/musb/musb_host.c
+index 96fbd7b..64491d9 100644
+--- a/drivers/usb/musb/musb_host.c
++++ b/drivers/usb/musb/musb_host.c
+@@ -803,8 +803,14 @@ static void musb_ep_program(struct musb *musb, u8 epnum,
+ 		else
+ 			load_count = min((u32) packet_sz, len);
+ 
++		/*
++		 * MUSB_ARK_VENDOR_XFERS: one FIFO load per DMA, as Limcet's
++		 * 4.19 core did ("load_count" instead of "len").
++		 */
+ 		if (dma_channel && musb_tx_dma_program(dma_controller,
+-					hw_ep, qh, urb, offset, len))
++					hw_ep, qh, urb, offset,
++					musb_ark_vendor_xfers(musb) ?
++					load_count : len))
+ 			load_count = 0;
+ 
+ 		if (load_count) {
+@@ -1388,6 +1394,12 @@ done:
+ 			if (!done) {
+ 				offset = qh->offset;
+ 				length = urb->transfer_buffer_length - offset;
++				/* MUSB_ARK_VENDOR_XFERS: see musb_ep_program() */
++				if (musb_ark_vendor_xfers(musb))
++					length = min_t(size_t, length,
++						       can_bulk_split(musb, qh->type) ?
++						       hw_ep->max_packet_sz_tx :
++						       qh->maxpacket);
+ 				transfer_pending = true;
+ 			}
+ 		}
+@@ -1455,8 +1467,14 @@ done:
+ 	qh->segsize = length;
+ 
+ 	musb_ep_select(mbase, epnum);
++	/*
++	 * MUSB_ARK_VENDOR_XFERS: read-modify-write as Limcet's 4.19 core does;
++	 * writing only WZC|TXPKTRDY clears TXCSR.MODE.
++	 */
++	tx_csr = musb_ark_vendor_xfers(musb) ?
++		 musb_readw(epio, MUSB_TXCSR) : 0;
+ 	musb_writew(epio, MUSB_TXCSR,
+-			MUSB_TXCSR_H_WZC_BITS | MUSB_TXCSR_TXPKTRDY);
++			tx_csr | MUSB_TXCSR_H_WZC_BITS | MUSB_TXCSR_TXPKTRDY);
+ }
+ 
+ #ifdef CONFIG_USB_TI_CPPI41_DMA
+@@ -1645,6 +1663,17 @@ static int musb_rx_dma_in_inventra_cppi41(struct dma_controller *dma,
+ 	} else {
+ 		length = rx_count;
+ 		buf = urb->transfer_dma + urb->actual_length;
++		/*
++		 * MUSB_ARK_VENDOR_XFERS: never DMA a packet past the room left
++		 * in the URB (Limcet's 4.19 core clamps here); report it as
++		 * the PIO path (musb_host_packet_rx) does.
++		 */
++		if (musb_ark_vendor_xfers(musb) &&
++		    length > urb->transfer_buffer_length - urb->actual_length) {
++			length = urb->transfer_buffer_length - urb->actual_length;
++			if (urb->status == -EINPROGRESS)
++				urb->status = -EOVERFLOW;
++		}
+ 	}
+ 
+ 	channel->desired_mode = 0;
+@@ -1938,6 +1967,13 @@ void musb_host_rx(struct musb *musb, u8 epnum)
+ 				goto finish;
+ 			else
+ 				dev_err(musb->controller, "error: rx_dma failed\n");
++			/*
++			 * MUSB_ARK_VENDOR_XFERS: the channel has been released;
++			 * unload this packet by PIO below instead of leaving it
++			 * in the FIFO (Limcet's 4.19 core clears dma here too).
++			 */
++			if (musb_ark_vendor_xfers(musb))
++				dma = NULL;
+ 		}
+ 
+ 		if (!dma) {

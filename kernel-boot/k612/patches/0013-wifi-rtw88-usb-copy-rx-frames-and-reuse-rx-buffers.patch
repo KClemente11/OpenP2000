@@ -1,0 +1,321 @@
+wifi: rtw88: usb: copy each received frame into an skb of its own size.
+
+rtw_usb_rx_handler() handed mac80211 skb_clone()s of the 32 KiB receive
+buffer, one per frame. alloc_skb(32768) is a 64 KiB allocation (32768 plus
+skb_shared_info rounds up to an order-4 page block), and a clone carries the
+same truesize, so every frame, however small, was charged about 64 KiB
+against the receiving socket's buffer and kept the whole 64 KiB block alive
+until every frame cut from it was consumed. Measured on the P2000
+(2026-11-22) in a wireless CarPlay session: the audio UDP socket dropped
+about three of four datagrams with an empty queue (Udp6RcvbufErrors), and
+the phone sent video at half rate (TCPWantZeroWindowAdv 65) until
+net.ipv4.tcp_rmem was raised. From the code: tcp_measure_rcv_mss() sets
+scaling_ratio to len/truesize (about 2% here instead of about 60%), which
+shrinks the advertised window by the same factor.
+
+Backport of two upstream changes (Linux 6.14, Bitterblue Smith):
+"wifi: rtw88: usb: Copy instead of cloning the RX skb" and
+"wifi: rtw88: usb: Preallocate and reuse the RX skbs":
+- each frame (or C2H message) is copied into alloc_skb(len, GFP_ATOMIC);
+- receive buffers come from a pool of RTW_USB_RX_SKB_NUM (8) preallocated
+  at probe and go back to it after the frames are copied out, so the 32 KiB
+  atomic allocation that patch 0008 guards only happens when the receive
+  work has fallen behind and the pool is empty;
+- the receive work runs on a WQ_BH workqueue (softirq context), as
+  upstream: on a busy CPU a normal workqueue fell behind, emptied the pool
+  and fell back to allocating 32 KiB buffers (upstream's measurement).
+Differences from upstream:
+- patch 0008's rule is kept instead of upstream's rx_urb_work retry: with
+  no buffer at all, the URB's frames are dropped and the URB is resubmitted
+  with the buffer it already had, so no URB is ever lost and nothing spins;
+  an URB with a bad length is resubmitted with its own buffer;
+- a frame whose descriptor claims more data than the URB carried ends the
+  walk through that buffer (upstream then copies stale buffer contents
+  from beyond the received data);
+- dropped frames are counted (rx_drop_nobuf, rx_drop_nomem, rx_drop_bad)
+  and the count is printed in the rate-limited warnings;
+- 6.12's chip->ops->query_rx_desc is kept (upstream later renamed it).
+Applies to Linux 6.12.118 after patch 0008.
+
+--- a/drivers/net/wireless/realtek/rtw88/usb.h
++++ b/drivers/net/wireless/realtek/rtw88/usb.h
+@@ -38,6 +38,7 @@
+ #define RTW_USB_RXAGG_TIMEOUT		10
+ 
+ #define RTW_USB_RXCB_NUM		4
++#define RTW_USB_RX_SKB_NUM		8
+ 
+ #define RTW_USB_EP_MAX			4
+ 
+@@ -86,7 +87,10 @@
+ 
+ 	struct rx_usb_ctrl_block rx_cb[RTW_USB_RXCB_NUM];
+ 	struct sk_buff_head rx_queue;
++	struct sk_buff_head rx_free_queue;
+ 	struct work_struct rx_work;
++	/* frames dropped: no URB buffer, no frame skb, bad length */
++	u32 rx_drop_nobuf, rx_drop_nomem, rx_drop_bad;
+ };
+ 
+ static inline struct rtw_usb_tx_data *rtw_usb_get_tx_data(struct sk_buff *skb)
+--- a/drivers/net/wireless/realtek/rtw88/usb.c
++++ b/drivers/net/wireless/realtek/rtw88/usb.c
+@@ -9,6 +9,7 @@
+ #include <linux/usb.h>
+ #include "main.h"
+ #include "debug.h"
++#include "mac.h"
+ #include "reg.h"
+ #include "tx.h"
+ #include "rx.h"
+@@ -660,54 +661,102 @@
+ 
+ 	queue_work(rtwusb->txwq, &rtwusb->tx_work);
+ }
++
++/* Return a receive buffer to the pool, or free it if the pool is full. */
++static void rtw_usb_rx_put_buf(struct rtw_usb *rtwusb, struct sk_buff *rx_skb)
++{
++	if (skb_queue_len(&rtwusb->rx_free_queue) >= RTW_USB_RX_SKB_NUM) {
++		dev_kfree_skb_any(rx_skb);
++		return;
++	}
+ 
++	skb_reset_tail_pointer(rx_skb);
++	rx_skb->len = 0;
++	skb_queue_tail(&rtwusb->rx_free_queue, rx_skb);
++}
++
++/* A receive buffer from the pool; only if it is empty, a new one (atomic). */
++static struct sk_buff *rtw_usb_rx_get_buf(struct rtw_usb *rtwusb)
++{
++	struct sk_buff *rx_skb = skb_dequeue(&rtwusb->rx_free_queue);
++
++	if (!rx_skb)
++		rx_skb = alloc_skb(RTW_USB_MAX_RECVBUF_SZ, GFP_ATOMIC);
++
++	return rx_skb;
++}
++
++/*
++ * Each frame is copied out of the 32 KiB receive buffer into an skb of its
++ * own size, and the buffer goes back to the pool. Handing mac80211 clones
++ * of the receive buffer instead (as before) gave every frame the buffer's
++ * truesize (a 64 KiB allocation), which socket receive accounting charges
++ * per packet: small UDP datagrams were dropped with an empty queue and TCP
++ * advertised a tiny window. Backport of upstream 6.14 "wifi: rtw88: usb:
++ * Copy instead of cloning the RX skb" and "Preallocate and reuse the RX
++ * skbs", with a bound on the frame length against the URB data.
++ */
+ static void rtw_usb_rx_handler(struct work_struct *work)
+ {
+ 	struct rtw_usb *rtwusb = container_of(work, struct rtw_usb, rx_work);
+ 	struct rtw_dev *rtwdev = rtwusb->rtwdev;
+ 	const struct rtw_chip_info *chip = rtwdev->chip;
+ 	u32 pkt_desc_sz = chip->rx_pkt_desc_sz;
++	u32 max_skb_len = pkt_desc_sz + PHY_STATUS_SIZE * 8 +
++			  IEEE80211_MAX_MPDU_LEN_VHT_11454;
+ 	struct ieee80211_rx_status rx_status;
+-	u32 pkt_offset, next_pkt, urb_len;
++	u32 pkt_offset, next_pkt, skb_len;
+ 	struct rtw_rx_pkt_stat pkt_stat;
+-	struct sk_buff *next_skb;
++	struct sk_buff *rx_skb;
+ 	struct sk_buff *skb;
+-	u8 *rx_desc;
++	u8 *rx_desc, *rx_end;
+ 	int limit;
+ 
+ 	for (limit = 0; limit < 200; limit++) {
+-		skb = skb_dequeue(&rtwusb->rx_queue);
+-		if (!skb)
++		rx_skb = skb_dequeue(&rtwusb->rx_queue);
++		if (!rx_skb)
+ 			break;
+ 
+ 		if (skb_queue_len(&rtwusb->rx_queue) >= RTW_USB_MAX_RXQ_LEN) {
+ 			dev_dbg_ratelimited(rtwdev->dev, "failed to get rx_queue, overflow\n");
+-			dev_kfree_skb_any(skb);
++			rtw_usb_rx_put_buf(rtwusb, rx_skb);
+ 			continue;
+ 		}
+ 
+-		urb_len = skb->len;
++		rx_desc = rx_skb->data;
++		rx_end = rx_skb->data + rx_skb->len;
+ 
+ 		do {
+-			rx_desc = skb->data;
+ 			chip->ops->query_rx_desc(rtwdev, rx_desc, &pkt_stat,
+ 						 &rx_status);
+ 			pkt_offset = pkt_desc_sz + pkt_stat.drv_info_sz +
+ 				     pkt_stat.shift;
+ 
+-			next_pkt = round_up(pkt_stat.pkt_len + pkt_offset, 8);
++			skb_len = pkt_stat.pkt_len + pkt_offset;
++			if (skb_len > max_skb_len || skb_len > rx_end - rx_desc) {
++				/* the rest of this buffer cannot be trusted */
++				rtwusb->rx_drop_bad++;
++				dev_warn_ratelimited(rtwdev->dev,
++						     "rx: bad frame length %u, rest of buffer dropped (%u so far)\n",
++						     skb_len, rtwusb->rx_drop_bad);
++				break;
++			}
+ 
+-			if (urb_len >= next_pkt + pkt_desc_sz)
+-				next_skb = skb_clone(skb, GFP_KERNEL);
+-			else
+-				next_skb = NULL;
++			skb = alloc_skb(skb_len, GFP_ATOMIC);
++			if (!skb) {
++				rtwusb->rx_drop_nomem++;
++				dev_warn_ratelimited(rtwdev->dev,
++						     "rx: no memory for a frame of %u bytes, dropped (%u so far)\n",
++						     skb_len, rtwusb->rx_drop_nomem);
++				goto skip_packet;
++			}
+ 
++			skb_put_data(skb, rx_desc, skb_len);
++
+ 			if (pkt_stat.is_c2h) {
+-				skb_trim(skb, pkt_stat.pkt_len + pkt_offset);
+ 				rtw_fw_c2h_cmd_rx_irqsafe(rtwdev, pkt_offset, skb);
+ 			} else {
+ 				skb_pull(skb, pkt_offset);
+-				skb_trim(skb, pkt_stat.pkt_len);
+ 				rtw_update_rx_freq_for_invalid(rtwdev, skb,
+ 							       &rx_status,
+ 							       &pkt_stat);
+@@ -716,12 +765,12 @@
+ 				ieee80211_rx_irqsafe(rtwdev->hw, skb);
+ 			}
+ 
+-			skb = next_skb;
+-			if (skb)
+-				skb_pull(skb, next_pkt);
++skip_packet:
++			next_pkt = round_up(skb_len, 8);
++			rx_desc += next_pkt;
++		} while (rx_desc + pkt_desc_sz < rx_end);
+ 
+-			urb_len -= next_pkt;
+-		} while (skb);
++		rtw_usb_rx_put_buf(rtwusb, rx_skb);
+ 	}
+ }
+ 
+@@ -745,7 +794,7 @@
+ 
+ 	error = usb_submit_urb(rxcb->rx_urb, GFP_ATOMIC);
+ 	if (error) {
+-		kfree_skb(rxcb->rx_skb);
++		rtw_usb_rx_put_buf(rtwusb, rxcb->rx_skb);
+ 		if (error != -ENODEV)
+ 			rtw_err(rtwdev, "Err sending rx data urb %d\n",
+ 				error);
+@@ -754,8 +803,7 @@
+ 
+ static void rtw_usb_rx_resubmit(struct rtw_usb *rtwusb, struct rx_usb_ctrl_block *rxcb)
+ {
+-	rtw_usb_rx_submit_skb(rtwusb, rxcb,
+-			      alloc_skb(RTW_USB_MAX_RECVBUF_SZ, GFP_ATOMIC));
++	rtw_usb_rx_submit_skb(rtwusb, rxcb, rtw_usb_rx_get_buf(rtwusb));
+ }
+ 
+ static void rtw_usb_read_port_complete(struct urb *urb)
+@@ -769,29 +817,31 @@
+ 		struct sk_buff *next;
+ 
+ 		/*
+-		 * P2000: get the replacement buffer first. It is a 32 KiB
+-		 * atomic allocation, which fails when free memory is low or
+-		 * fragmented (the page cache filling up, 2026-11-22). The
+-		 * driver then stopped resubmitting this URB without a word,
+-		 * and after four such failures reception was dead for good.
+-		 * Without a new buffer, drop this frame and receive into the
+-		 * same buffer again, so no URB is ever lost.
++		 * P2000: the next buffer comes from the pool; only when the
++		 * receive work has fallen behind is a new 32 KiB buffer
++		 * allocated (atomic, can fail when memory is low or
++		 * fragmented, 2026-11-22). Without one, drop this URB's
++		 * frames and receive into the same buffer again, so that no
++		 * URB is ever lost.
+ 		 */
+-		next = alloc_skb(RTW_USB_MAX_RECVBUF_SZ, GFP_ATOMIC);
+-		if (!next) {
+-			dev_warn_ratelimited(rtwdev->dev,
+-					     "rx: no memory for a new buffer, frame dropped\n");
+-			next = skb;
+-		} else if (urb->actual_length >= RTW_USB_MAX_RECVBUF_SZ ||
+-			   urb->actual_length < 24) {
++		if (urb->actual_length >= RTW_USB_MAX_RECVBUF_SZ ||
++		    urb->actual_length < 24) {
+ 			rtw_err(rtwdev, "failed to get urb length:%d\n",
+ 				urb->actual_length);
+-			if (skb)
+-				dev_kfree_skb_any(skb);
++			next = skb;
+ 		} else {
+-			skb_put(skb, urb->actual_length);
+-			skb_queue_tail(&rtwusb->rx_queue, skb);
+-			queue_work(rtwusb->rxwq, &rtwusb->rx_work);
++			next = rtw_usb_rx_get_buf(rtwusb);
++			if (!next) {
++				rtwusb->rx_drop_nobuf++;
++				dev_warn_ratelimited(rtwdev->dev,
++						     "rx: no memory for a new buffer, frame dropped (%u so far)\n",
++						     rtwusb->rx_drop_nobuf);
++				next = skb;
++			} else {
++				skb_put(skb, urb->actual_length);
++				skb_queue_tail(&rtwusb->rx_queue, skb);
++				queue_work(rtwusb->rxwq, &rtwusb->rx_work);
++			}
+ 		}
+ 		rtw_usb_rx_submit_skb(rtwusb, rxcb, next);
+ 	} else {
+@@ -813,7 +863,7 @@
+ 			break;
+ 		}
+ 		if (skb)
+-			dev_kfree_skb_any(skb);
++			rtw_usb_rx_put_buf(rtwusb, skb);
+ 	}
+ }
+ 
+@@ -974,16 +1024,25 @@
+ static int rtw_usb_init_rx(struct rtw_dev *rtwdev)
+ {
+ 	struct rtw_usb *rtwusb = rtw_get_usb_priv(rtwdev);
++	struct sk_buff *rx_skb;
++	int i;
+ 
+-	rtwusb->rxwq = create_singlethread_workqueue("rtw88_usb: rx wq");
++	rtwusb->rxwq = alloc_workqueue("rtw88_usb: rx wq", WQ_BH, 0);
+ 	if (!rtwusb->rxwq) {
+ 		rtw_err(rtwdev, "failed to create RX work queue\n");
+ 		return -ENOMEM;
+ 	}
+ 
+ 	skb_queue_head_init(&rtwusb->rx_queue);
++	skb_queue_head_init(&rtwusb->rx_free_queue);
+ 
+ 	INIT_WORK(&rtwusb->rx_work, rtw_usb_rx_handler);
++
++	for (i = 0; i < RTW_USB_RX_SKB_NUM; i++) {
++		rx_skb = alloc_skb(RTW_USB_MAX_RECVBUF_SZ, GFP_KERNEL);
++		if (rx_skb)
++			skb_queue_tail(&rtwusb->rx_free_queue, rx_skb);
++	}
+ 
+ 	return 0;
+ }
+@@ -1008,6 +1067,8 @@
+ 
+ 	flush_workqueue(rtwusb->rxwq);
+ 	destroy_workqueue(rtwusb->rxwq);
++
++	skb_queue_purge(&rtwusb->rx_free_queue);
+ }
+ 
+ static int rtw_usb_init_tx(struct rtw_dev *rtwdev)

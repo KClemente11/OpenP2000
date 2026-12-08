@@ -1,0 +1,355 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# p2000-ssh (NAND-ROOT install kernel, /bin/p2000-ssh): SSH access, off by
+# default, switched from the UI's Settings > SSH access page. Runs outside the
+# Debian root, as root, like init, Dropbear and the UI (research/ssh-access.md,
+# docs/SSH.md "Settings SSH access").
+#
+#   p2000-ssh status    the state as key=value lines (no secret: no password,
+#                       no hash, no private key); also /run/p2000-ssh/status
+#   p2000-ssh on        SSH on, saved: the host key made if there is none,
+#                       Dropbear started. Refused (exit 3) without any login
+#                       (no password, no legacy owner credential or key)
+#   p2000-ssh off       SSH off, saved: Dropbear and its sessions stopped,
+#                       the credential removed from RAM
+#   p2000-ssh newpass   a new password from the kernel RNG, its hash saved
+#                       (the old password stops working at once); the
+#                       password itself is printed ONCE on stdout and kept
+#                       nowhere (the UI shows it while its page is open)
+#   p2000-ssh boot      init's net_up only: the start decision (below)
+#   p2000-ssh ensure    the Wi-Fi watcher only: Dropbear again if SSH is on
+#                       and it is not running (no decision, nothing saved)
+#
+# No command takes an argument; no input is read. Exit: 0 ok, 1 error,
+# 2 usage, 3 no login (on), 4 unavailable (no Dropbear or address in /carry),
+# 5 busy (another p2000-ssh holds the lock).
+#
+# State (never in an image; per unit, written only here):
+#   /r/state/ssh/              flash state (UBIFS on mtd12, nand-root.sh), 0700,
+#                              OUTSIDE /r/state/root, so never bound or copied
+#                              into the Debian root (state_path_ok refuses *ssh*)
+#     enabled                  "on" or "off": the user's choice (absent: none yet)
+#     password.hash            crypt SHA-512 ($6$rounds=10000$, 16 salt
+#                              characters), 0600: the format the owner Dropbear
+#                              build reads (ssh/owner/credential.h)
+#     hostkey                  Dropbear Ed25519 host key, 0600, made by
+#                              p2000-sshkey at the first "on" only when
+#                              userdata has none (the stock key always wins)
+#   /run/p2000-ssh/            RAM, 0700 (status 0644): want (SSH should run),
+#                              status, lock; without a flash state also
+#                              password.hash and hostkey for this start only
+#   /data/p2000-ssh/owner.credential  RAM, what Dropbear reads at every auth
+#                              (present only while SSH is on)
+#
+# The start decision (boot), first match wins:
+#   1. p2000-ssh.off on the stick present at start   off for this start
+#   2. p2000-ssh.on  on the stick present at start   on for this start (recovery
+#      without a screen: the existing logins only, nothing new is authorised)
+#   3. enabled in the flash state                    the user's choice
+#   4. legacy: the unit's own userdata holds an owner credential or owner keys
+#      (provisioned before this page: the carry's ssh-provisioned, or an owner
+#      credential in a kboot/stick carry)            on, as before, until the
+#      user chooses (SSH_LEGACY=off in this file turns that off). Keys that
+#      come with an image never count: an image alone always starts off
+#   5. otherwise                                     off (every new image)
+# Login while on: the page's password (password.hash) if there is one, else
+# the userdata owner credential, else keys only ("!"); the owner's keys
+# (userdata owner-keys, the image's authorized_keys) are honoured whenever
+# SSH is on. Dropbear listens on the access point's address only
+# (192.168.43.1:22), so password login is possible only over the hotspot.
+set -u
+umask 077
+
+SSH_LEGACY=on
+
+# Paths. Test hooks only with P2000_SSH_TEST=1 (install/ssh-access-test.sh);
+# otherwise fixed, so the UI cannot point the helper anywhere else.
+cfg() {
+	if [ "${P2000_SSH_TEST:-}" = 1 ]; then eval "v=\${$1:-\$2}"; else v=$2; fi
+	eval "$1=\$v"
+}
+cfg SSH_FLASH /r/state
+cfg SSH_RUN /run/p2000-ssh
+cfg SSH_CARRY /carry
+cfg SSH_DATA /data/p2000-ssh
+cfg SSH_HOME /root
+cfg SSH_VARRUN /var/run
+cfg SSH_LOGS /var/log
+cfg SSH_STICK /mnt
+cfg SSH_MOUNTS /proc/mounts
+cfg SSH_KMSG /dev/kmsg
+cfg SSH_RANDOM /dev/random
+cfg SSH_KEYGEN /bin/p2000-sshkey
+cfg SSH_UPTIME /proc/uptime
+SSH_STATE=$SSH_FLASH/ssh
+PIDF=$SSH_VARRUN/dropbear.pid
+# Unambiguous for typing: lower case, no 0 o 1 l; 32 characters, so a byte
+# modulo 32 is unbiased.
+ALPHA=abcdefghijkmnpqrstuvwxyz23456789
+CRYPT_ALPHA=./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
+
+say() { echo "p2000-612: ssh: $*" >> "$SSH_KMSG" 2>/dev/null; echo "p2000-ssh: $*" >&2; }
+up_s() { u=; read -r u _ 2>/dev/null < "$SSH_UPTIME"; echo "${u:-?}"; }
+
+[ "${P2000_SSH_TEST:-}" = 1 ] || [ "$(id -u)" = 0 ] || { echo "p2000-ssh: root only" >&2; exit 1; }
+
+flash_ok() { grep -q " $SSH_FLASH ubifs rw" "$SSH_MOUNTS" 2>/dev/null && [ -d "$SSH_FLASH" ]; }
+stick_ok() { grep -q " $SSH_STICK " "$SSH_MOUNTS" 2>/dev/null; }
+# A hash in the owner credential format (ssh/owner/credential.h).
+hash_ok() {
+	h=$1
+	case $h in '$6$rounds=10000$'????????????????'$'*) ;; *) return 1 ;; esac
+	s=${h#\$6\$rounds=10000\$}; t=${s#????????????????\$}; s=${s%%\$*}
+	[ "${#s}" = 16 ] && [ "${#t}" = 86 ] || return 1
+	case $s$t in *[!./0-9A-Za-z]*) return 1 ;; esac
+	return 0
+}
+read_hash() { hv=; [ -f "$1" ] && read -r hv < "$1" 2>/dev/null; hash_ok "$hv" && printf '%s' "$hv"; }
+
+# ---- the lock ---------------------------------------------------------------------------
+lock() {
+	mkdir -p "$SSH_RUN" && chmod 700 "$SSH_RUN" || return 1
+	i=0
+	while ! mkdir "$SSH_RUN/lock" 2>/dev/null; do
+		p=; read -r p < "$SSH_RUN/lock/pid" 2>/dev/null
+		if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then rm -rf "$SSH_RUN/lock"; continue; fi
+		i=$((i + 1)); [ "$i" -lt 50 ] || { echo "p2000-ssh: busy" >&2; exit 5; }
+		sleep 0.2
+	done
+	echo $$ > "$SSH_RUN/lock/pid"
+	trap 'rm -rf "$SSH_RUN/lock"' EXIT
+	trap 'exit 1' HUP INT TERM
+}
+
+# ---- what is there ------------------------------------------------------------------------
+# where the password hash is kept: the flash state, else RAM (this start only)
+hash_file() { if flash_ok; then echo "$SSH_STATE/password.hash"; else echo "$SSH_RUN/password.hash"; fi; }
+# the page's password hash (flash, or RAM without a flash state)
+page_hash() { read_hash "$SSH_STATE/password.hash" || read_hash "$SSH_RUN/password.hash"; }
+legacy_cred() { lc=; [ -f "$SSH_CARRY/owner.credential" ] && read -r lc < "$SSH_CARRY/owner.credential" 2>/dev/null; printf '%s' "$lc"; }
+keys_n() { [ -s "$SSH_CARRY/authorized_keys" ] && grep -c '^[[:space:]]*[a-z]' "$SSH_CARRY/authorized_keys" 2>/dev/null || echo 0; }
+# password: set (the page's) | legacy (the userdata credential) | keys-only | none
+password_kind() {
+	if page_hash > /dev/null; then echo set
+	else
+		l=$(legacy_cred)
+		if hash_ok "$l"; then echo legacy
+		elif [ "$l" = '!' ] || [ "$(keys_n)" -gt 0 ]; then echo keys-only
+		else echo none; fi
+	fi
+}
+# legacy: the unit's own userdata held an SSH login before this page (the
+# flash carry's ssh-provisioned), or a kboot/stick carry brings an owner
+# credential. Keys that come with an image alone never turn SSH on.
+legacy_login() { [ -e "$SSH_CARRY/ssh-provisioned" ] || [ -s "$SSH_CARRY/owner.credential" ]; }
+choice() { c=; [ -f "$SSH_STATE/enabled" ] && read -r c < "$SSH_STATE/enabled" 2>/dev/null; case $c in on | off) echo "$c" ;; esac; }
+# the owner build reads owner.credential; a key-only build cannot take a password
+password_login() {
+	[ -f "$SSH_CARRY/dropbear" ] || { echo unknown; return; }
+	if grep -q -a 'owner.credential' "$SSH_CARRY/dropbear" 2>/dev/null; then echo yes; else echo no; fi
+}
+running() { p=; read -r p < "$PIDF" 2>/dev/null && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+# the host key in use: userdata's (the carry), else the flash state's, else RAM's
+hostkey_file() {
+	if [ -s "$SSH_CARRY/hostkey" ]; then echo "$SSH_CARRY/hostkey"
+	elif [ -s "$SSH_STATE/hostkey" ]; then echo "$SSH_STATE/hostkey"
+	elif [ -s "$SSH_RUN/hostkey" ]; then echo "$SSH_RUN/hostkey"; fi
+}
+hostkey_src() {
+	case $(hostkey_file) in
+	"$SSH_CARRY/hostkey") echo userdata ;; "$SSH_STATE/hostkey") echo state ;;
+	"$SSH_RUN/hostkey") echo ram ;; *) echo none ;; esac
+}
+# SHA256 fingerprint (as ssh-keygen -l prints it) from the PUBLIC half of a
+# Dropbear Ed25519 key (bytes 51..82); the private half is never read out.
+fingerprint() {
+	f=$(hostkey_file)
+	[ -n "$f" ] || { echo none; return; }
+	[ "$(dd if="$f" bs=1 count=19 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 0000000b7373682d6564323535313900000040 ] &&
+		[ "$(wc -c < "$f" | tr -d ' ')" = 83 ] || { echo "unknown (not an Ed25519 key)"; return; }
+	h=$({ printf '\000\000\000\013ssh-ed25519\000\000\000\040'; dd if="$f" bs=1 skip=51 count=32 2>/dev/null; } |
+		sha256sum | cut -c1-64 | xxd -r -p | base64 | tr -d '=\n')
+	echo "SHA256:$h"
+}
+address() { a=; [ -f "$SSH_CARRY/wlan0.addr" ] && read -r a _ < "$SSH_CARRY/wlan0.addr"; echo "${a:-192.168.43.1}"; }
+
+# ---- status -------------------------------------------------------------------------------
+status_text() {
+	w=off; [ -e "$SSH_RUN/want" ] && w=on
+	r=no; running && r=yes
+	echo "enabled=$w"
+	echo "running=$r"
+	echo "reason=$(cat "$SSH_RUN/reason" 2>/dev/null || echo default)"
+	echo "choice=$(choice || true)"
+	if flash_ok; then echo saved=yes; else echo saved=no; fi
+	echo "password=$(password_kind)"
+	echo "keys=$(keys_n)"
+	echo "password_login=$(password_login)"
+	echo "hostkey=$(hostkey_src)"
+	echo "fingerprint=$(fingerprint)"
+	echo "address=root@$(address)"
+	[ -f "$SSH_CARRY/dropbear" ] && [ -f "$SSH_CARRY/wlan0.addr" ] && echo available=yes || echo available=no
+}
+write_status() {
+	mkdir -p "$SSH_RUN" && chmod 700 "$SSH_RUN"
+	status_text > "$SSH_RUN/status.$$" && chmod 644 "$SSH_RUN/status.$$" && mv -f "$SSH_RUN/status.$$" "$SSH_RUN/status"
+}
+
+# ---- saving -------------------------------------------------------------------------------
+state_dir() { flash_ok || return 1; [ -d "$SSH_STATE" ] || mkdir -m 700 "$SSH_STATE" || return 1; chmod 700 "$SSH_STATE"; }
+# put_file DEST < content: DEST.new, fsync (sync), rename, sync; 0600
+put_file() {
+	cat > "$1.new" && chmod 600 "$1.new" && sync && mv -f "$1.new" "$1" && sync || { rm -f "$1.new"; return 1; }
+}
+save_choice() {
+	if state_dir; then echo "$1" | put_file "$SSH_STATE/enabled" || { say "saving the choice FAILED"; return 1; }
+	else say "no flash state: '$1' holds for this start only"; fi
+	return 0
+}
+
+# ---- the host key ---------------------------------------------------------------------------
+ensure_hostkey() {
+	f=$(hostkey_file)
+	if [ -n "$f" ]; then
+		[ "$f" = "$SSH_CARRY/hostkey" ] && return 0
+		"$SSH_KEYGEN" check "$f" 2>/dev/null && return 0
+		say "the saved host key is damaged: kept aside, a new one is made"
+		mv -f "$f" "$f.bad"
+	fi
+	if state_dir; then d=$SSH_STATE; else d=$SSH_RUN; fi
+	rm -f "$d/hostkey.new"
+	"$SSH_KEYGEN" gen "$d/hostkey.new" && "$SSH_KEYGEN" check "$d/hostkey.new" && sync &&
+		mv -f "$d/hostkey.new" "$d/hostkey" && sync || { rm -f "$d/hostkey.new"; say "making a host key FAILED"; return 1; }
+	if [ "$d" = "$SSH_STATE" ]; then say "host key made on the unit, kept in the flash state ($(fingerprint))"
+	else say "host key made on the unit, in RAM only (no flash state: it changes at the next start; $(fingerprint))"; fi
+}
+
+# ---- Dropbear -------------------------------------------------------------------------------
+# the credential Dropbear reads (owner build: /data/p2000-ssh, root 0700, file 0600, one link)
+credential() {
+	h=$(page_hash) && { printf '%s' "$h"; return 0; }
+	l=$(legacy_cred)
+	hash_ok "$l" && { printf '%s' "$l"; return 0; }
+	{ [ "$l" = '!' ] || [ "$(keys_n)" -gt 0 ]; } && { printf '!'; return 0; }
+	return 1
+}
+install_credential() {
+	cr=$(credential) || return 1
+	mkdir -p "$SSH_DATA" && chmod 700 "$SSH_DATA" &&
+		printf '%s' "$cr" > "$SSH_DATA/owner.credential.new" && chmod 600 "$SSH_DATA/owner.credential.new" &&
+		mv -f "$SSH_DATA/owner.credential.new" "$SSH_DATA/owner.credential"
+}
+start_dropbear() {
+	running && return 0
+	c=$SSH_CARRY
+	[ -f "$c/dropbear" ] && [ -f "$c/wlan0.addr" ] || { say "not started: no Dropbear or address (no carry)"; return 4; }
+	install_credential || { say "not started: no login (generate a password in Settings > SSH access)"; return 3; }
+	ensure_hostkey || return 1
+	mkdir -p "$SSH_HOME/.ssh" && chmod 700 "$SSH_HOME" "$SSH_HOME/.ssh"
+	if [ -s "$c/authorized_keys" ]; then cp "$c/authorized_keys" "$SSH_HOME/.ssh/authorized_keys" && chmod 600 "$SSH_HOME/.ssh/authorized_keys"
+	else rm -f "$SSH_HOME/.ssh/authorized_keys"; fi
+	read -r addr mask < "$c/wlan0.addr"
+	# Same options as the stock unit (-j -k: no port forwarding; -T 3: three
+	# auth attempts per connection), on the access point's address only.
+	$c/dropbear -E -j -k -T 3 -r "$(hostkey_file)" -p "$addr:22" -P "$PIDF" 2>> "$SSH_LOGS/dropbear.log" ||
+		{ say "dropbear failed to start (see dropbear.log)"; return 1; }
+	say "SSH ready on $addr:22 at $(up_s) s (host key: $(hostkey_src); login: $(password_kind); $(fingerprint))"
+}
+stop_dropbear() {
+	rm -f "$SSH_DATA/owner.credential"
+	p=; read -r p < "$PIDF" 2>/dev/null
+	[ -n "$p" ] && kill "$p" 2>/dev/null
+	# the sessions too (every Dropbear process here is ours)
+	for q in $(pidof dropbear 2>/dev/null); do kill "$q" 2>/dev/null; done
+	i=0; while [ -n "$(pidof dropbear 2>/dev/null)" ] && [ "$i" -lt 10 ]; do sleep 0.3; i=$((i + 1)); done
+	for q in $(pidof dropbear 2>/dev/null); do kill -9 "$q" 2>/dev/null; done
+	rm -f "$PIDF"
+}
+
+# ---- the password -----------------------------------------------------------------------------
+# NBYTES random bytes as numbers, from the kernel RNG
+rbytes() { dd if="$SSH_RANDOM" bs="$1" count=1 2>/dev/null | od -An -v -tu1; }
+pick() { awk -v a="$1" '{ for (i = 1; i <= NF; i++) s = s substr(a, $i % length(a) + 1, 1) } END { print s }'; }
+newpass() {
+	# 16 characters of 32 (80 bits), shown as four groups of four; the dashes are part of it
+	raw=$(rbytes 16 | pick "$ALPHA")
+	[ "${#raw}" = 16 ] || { say "reading the kernel RNG FAILED"; return 1; }
+	pw=$(echo "$raw" | sed 's/\(....\)\(....\)\(....\)\(....\)/\1-\2-\3-\4/')
+	salt=$(rbytes 16 | pick "$CRYPT_ALPHA")
+	[ "${#salt}" = 16 ] || return 1
+	h=$(printf '%s' "$pw" | mkpasswd -m sha512 -S "rounds=10000\$$salt" -P 0 2>/dev/null)
+	hash_ok "$h" || { say "hashing the password FAILED"; return 1; }
+	hf=$(hash_file)
+	if [ "$hf" = "$SSH_STATE/password.hash" ]; then state_dir || return 1; fi
+	printf '%s\n' "$h" | put_file "$hf" || { say "saving the password hash FAILED"; return 1; }
+	# a RAM hash is stale once the flash one exists
+	[ "$hf" = "$SSH_STATE/password.hash" ] && rm -f "$SSH_RUN/password.hash"
+	# SSH on: the new hash at once (Dropbear reads it at every auth)
+	[ -e "$SSH_RUN/want" ] && install_credential
+	say "new password set ($([ "$hf" = "$SSH_STATE/password.hash" ] && echo saved || echo 'this start only: no flash state'))"
+	printf '%s\n' "$pw"
+}
+
+# ---- commands -------------------------------------------------------------------------------
+cmd=${1:-}
+[ $# -le 1 ] || cmd=
+case $cmd in
+status)
+	write_status
+	cat "$SSH_RUN/status" ;;
+on)
+	lock
+	[ -f "$SSH_CARRY/dropbear" ] && [ -f "$SSH_CARRY/wlan0.addr" ] || { say "on: unavailable (no Dropbear or address: no carry)"; write_status; exit 4; }
+	credential > /dev/null || { say "on: refused, no login yet (newpass first)"; write_status; exit 3; }
+	save_choice on
+	echo settings > "$SSH_RUN/reason"; : > "$SSH_RUN/want"
+	start_dropbear; rc=$?
+	write_status; exit $rc ;;
+off)
+	lock
+	save_choice off
+	echo settings > "$SSH_RUN/reason"; rm -f "$SSH_RUN/want" "$SSH_DATA/owner.credential"
+	# the status first: "off" may end the session it was typed in
+	write_status
+	say "SSH off (Settings)"
+	stop_dropbear
+	write_status ;;
+newpass)
+	lock
+	newpass; rc=$?
+	write_status; exit $rc ;;
+boot)
+	lock
+	rm -f "$SSH_RUN/want"
+	ch=$(choice || true)
+	if stick_ok && [ -e "$SSH_STICK/p2000-ssh.off" ]; then want=off why=stick-off
+	elif stick_ok && [ -e "$SSH_STICK/p2000-ssh.on" ]; then want=on why=stick-on
+	elif [ -n "$ch" ]; then want=$ch why=settings
+	elif [ "$SSH_LEGACY" = on ] && legacy_login; then want=on why=legacy
+	else want=off why=default; fi
+	echo "$why" > "$SSH_RUN/reason"
+	if [ "$want" = on ]; then
+		: > "$SSH_RUN/want"
+		case $why in
+		stick-on) say "p2000-ssh.on on the stick: SSH on for this start (existing logins only)" ;;
+		legacy) say "SSH on: this unit had SSH before (owner credential or keys); turn it off in Settings > SSH access" ;;
+		esac
+		start_dropbear || true
+	else
+		rm -f "$SSH_DATA/owner.credential"
+		case $why in
+		stick-off) say "p2000-ssh.off on the stick: SSH off for this start" ;;
+		settings) say "SSH off (Settings > SSH access)" ;;
+		*) say "SSH off (the default; Settings > SSH access turns it on)" ;;
+		esac
+	fi
+	write_status ;;
+ensure)
+	lock
+	[ -e "$SSH_RUN/want" ] && ! running && { start_dropbear || exit 1; }
+	write_status ;;
+*)
+	echo "usage: p2000-ssh status|on|off|newpass" >&2; exit 2 ;;
+esac
+exit 0

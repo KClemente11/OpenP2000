@@ -1,0 +1,267 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# openp2000-carplay start|stop|restart|status|logs [core|keys] [LINES]
+# Runs LIVI's CarPlay processes inside the stick root (use: p2000-root openp2000-carplay start):
+#   livi-core (which starts livi-helperd and livi-gst-host itself) and, after it,
+#   the key bridge openp2000-keys unless the OpenP2000 UI (openp2000-ui) runs and reads the
+#   keys. Binaries: /opt/openp2000 (installed by the image build,
+#   or uploaded by `unit.sh carplay-612`).
+# Needs, from outside the stick root:
+#   /root/.config/LIVI/config.json   written ON THE UNIT by unit.sh carplay-612 (it holds the
+#                                    access point passphrase, so this script never creates it
+#                                    and never prints it; start refuses without it)
+#   openp2000-services' bt part        system D-Bus, bluetoothd, avahi-daemon (`openp2000-services
+#                                    start bt` here if one is missing). Its audio part (session
+#                                    bus, PipeWire trio) is NOT waited for: LIVI opens audio per
+#                                    stream, at the phone's SETUP. p2000-autostart starts it right
+#                                    after this script; run by hand with the sound card already
+#                                    loaded, this script starts it in the background.
+#   /run/p2000-keys                  the MCU key FIFO, bind-mounted into the root by unit.sh;
+#                                    without it only the key bridge is skipped
+# Calls use the echo canceller by default (openp2000-call-aec, profile aecm, +12 dB: eighth
+# unit session, docs/KERNEL_612.md); LIVI_CALL_MIC_HELPER= (empty) in carplay.env turns it off.
+# Idempotent: what already runs is left alone. Optional environment for core from
+# /etc/openp2000/carplay.env (NAME=value lines; see carplay.env.example). Logs: /tmp/livi-core.log,
+# /tmp/openp2000-keys.log (the previous run's as .1). `status` and `logs` mask IP and MAC
+# addresses and drop lines that look like they carry a passphrase or key.
+# LIVI_DONGLE=0: no CarPlay dongle watcher (the P2000 has its own radio and MFi chip).
+# Start-up switches of the OpenP2000 LIVI fork (research/carplay-startup.md; core ignores
+# unknown ones): LIVI_HELPER_FIRST=1 spawns the helper before core's other start work;
+# LIVI_WIFI_AP_EXTERNAL=1: init's hostapd is the access point (no wifi_ap follow; the
+# config's wifiChannel/wifiChannelWidth must match it: carplay-config.sh copies them);
+# LIVI_BT_PAGE_AT_ONCE=1 pages the known phone as soon as the adapter is up;
+# TOKIO_WORKER_THREADS=2: two tokio workers for core (and the helper, which inherits
+# the environment through sudo -E), so one blocking step no longer stalls the rest on
+# the single core; LIVI_UPDATE=0: no update checker (the fork's switch; older cores ignore it);
+# LIVI_LOG_UPTIME=1 stamps core's log with the uptime; LIVI_AUDIO_DEVICE_MONITOR_DELAY_S=60
+# holds the audio device monitor back past the CarPlay start; LIVI_GST_CODECS gives the
+# decoders (H.264 only, in hardware) instead of a probe process; LIVI_WIREPLUMBER_ROLES_SHIPPED=1:
+# the image ships /etc/wireplumber/wireplumber.conf.d/99-livi-hfp.conf (no per-user copy,
+# no systemctl restart).
+# The web page (research/webui): when /var/lib/openp2000/webui.conf says enabled=1 a background
+# waiter, after the autostart's "done" (CarPlay's start is over) plus OPENP2000_WEB_DELAY (20 s),
+# runs `openp2000-services start web --if-enabled`. Nothing else here waits for it.
+# One "<uptime> carplay <what>" line per step in /run/p2000-boot-times (no secrets).
+# The OPENP2000_* variables below are test hooks (rootfs/check-inside.sh); unset on the unit.
+set -u
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+APP=${OPENP2000_APP_DIR:-/opt/openp2000}
+CFG=${OPENP2000_CARPLAY_CONFIG:-/root/.config/LIVI/config.json}
+ENVF=${OPENP2000_CARPLAY_ENVFILE:-/etc/openp2000/carplay.env}
+# Key bridge options. --headlight-night: headlights on = CarPlay night look (the MCU
+# listener reports the headlight state); leave it out on a car without that signal.
+KEYS_ARGS=${OPENP2000_KEYS_ARGS:---bind-rotation --headlight-night}
+FIFO=${OPENP2000_KEYS_FIFO:-/run/p2000-keys}
+WAIT=${OPENP2000_CORE_WAIT:-20}
+UI_NAME=${OPENP2000_UI_NAME:-openp2000-ui}
+RT=/run/user/0
+CLOG=/tmp/livi-core.log
+KLOG=/tmp/openp2000-keys.log
+# what `livi-gst-host --probe` would answer on the P2000 (one JSON word: no spaces)
+GST_CODECS='{"h264":{"hw":true,"sw":true},"h265":{"hw":false,"sw":false},"vp9":{"hw":false,"sw":false},"av1":{"hw":false,"sw":false}}'
+TIMES=${OPENP2000_BOOT_TIMES:-/run/p2000-boot-times}
+WEBCONF=${OPENP2000_WEBUI_CONF:-/var/lib/openp2000/webui.conf}
+WEB_DELAY=${OPENP2000_WEB_DELAY:-20}
+SERVICES=${OPENP2000_SERVICES_CMD:-openp2000-services}
+CARDS=${OPENP2000_ASOUND_CARDS:-/proc/asound/cards}
+# p2000-autostart is starting the unit (it starts audio itself, after core's helper)
+autostart_running() { grep -q ' autostart start ' "$TIMES" 2>/dev/null && ! grep -q ' autostart done ' "$TIMES" 2>/dev/null; }
+
+say() { echo "openp2000-carplay: $*"; }
+die() { echo "openp2000-carplay: $*" >&2; stamp "failed: $*"; exit 1; }
+# stamp WHAT: one timing line (uptime, then what happened; names only)
+stamp() { echo "$(cut -d' ' -f1 /proc/uptime 2>/dev/null) carplay $*" >> "$TIMES" 2>/dev/null; return 0; }
+[ "$(id -u)" = 0 ] || die "must run as root"
+
+# Addresses are masked, lines that could carry secrets are dropped.
+mask() {
+	grep -a -v -i -E 'pass(word|phrase)|psk|secret|wifiPassword|private' |
+		sed -E 's/[0-9]{1,3}(\.[0-9]{1,3}){3}/<ip4>/g; s/[Ff][Ee]80:[0-9A-Fa-f:.]*(%[A-Za-z0-9._-]+)?/<ip6>/g; s/[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){3,7}/<addr>/g'
+}
+
+# pid NAME: first process of that exact name, or nothing
+pid() { pgrep -x "$1" | head -n 1; }
+running() { [ -n "$(pid "$1")" ]; }
+
+# waitfor PATH SECONDS
+waitfor() {
+	i=0
+	while [ ! -e "$1" ] && [ "$i" -lt $(($2 * 10)) ]; do sleep 0.1; i=$((i + 1)); done
+	[ -e "$1" ]
+}
+
+rotate() { [ -f "$1" ] && mv -f "$1" "$1.1"; : > "$1"; }
+
+start() {
+	for b in livi-core livi-helperd livi-gst-host; do
+		[ -x "$APP/$b" ] || die "$APP/$b is missing: build the image with the binaries (kernel-boot/k612/rootfs/build.sh) or run unit.sh carplay-612, which uploads them"
+	done
+	[ -s "$CFG" ] || die "no $CFG: it is written on the unit by 'unit.sh carplay-612' (needs the access point passphrase; never created or printed here)"
+
+	stamp "start"
+	# What core and its helper need at once: BlueZ on the system bus and mDNS.
+	if [ ! -S /run/dbus/system_bus_socket ] || ! running bluetoothd || ! running avahi-daemon; then
+		say "system bus, bluetoothd or avahi-daemon missing: openp2000-services start bt"
+		openp2000-services start bt || die "openp2000-services start bt failed"
+	fi
+	# Audio may come later (per stream in LIVI). Started here only on a start by hand with
+	# the sound card there. While p2000-autostart runs (its "autostart start" line in the
+	# timing record, no "autostart done" yet) it starts audio itself once core's helper is
+	# up: the card is built into the kernel, so it is always listed, and PipeWire started
+	# here took the single core from core and the helper (16-25 s on the unit).
+	if [ ! -S "$RT/pulse/native" ] && ! autostart_running && grep -q SDDAC "$CARDS" 2>/dev/null; then
+		say "PulseAudio socket missing: openp2000-services start audio, in the background"
+		(cd / && setsid nohup openp2000-services start audio > /tmp/openp2000-services-audio.log 2>&1 < /dev/null &)
+	fi
+
+	if running livi-core; then
+		say "livi-core already running (pid $(pid livi-core))"
+	else
+		# NAME=value lines of the optional env file, appended last so they win
+		set --
+		if [ -f "$ENVF" ]; then
+			while IFS= read -r l || [ -n "$l" ]; do
+				case $l in
+				'' | '#'*) ;;
+				[A-Za-z_]*=*) set -- "$@" "$l" ;;
+				*) say "ignoring a line of $ENVF that is not NAME=value" ;;
+				esac
+			done < "$ENVF"
+			[ $# -gt 0 ] && say "$# variable(s) from $ENVF"
+		fi
+		rotate "$CLOG"
+		stamp "core start"
+		(
+			cd /
+			env HOME=/root USER=root XDG_RUNTIME_DIR=$RT DBUS_SESSION_BUS_ADDRESS=unix:path=$RT/bus \
+				LIVI_HELPER_BIN="$APP/livi-helperd" LIVI_GST_HOST_BIN="$APP/livi-gst-host" \
+				LIVI_NO_COMPOSITOR=1 LIVI_NO_UI=1 LIVI_GST_SINK=arkfb LIVI_ARKFB_DEVICE=/dev/fb4 \
+				LIVI_AA_WIRELESS=0 LIVI_CP_WIRED=0 LIVI_AA_USB=0 LIVI_DONGLE=0 LIVI_UPLINK_OPUS_ARGS=complexity=2 LIVI_AUDIO_PREWARM_OPUS_RATES=24000,16000 LIVI_AUDIO_REALTIME_SINK_ARGS=sync=false \
+				LIVI_AUDIO_AAC_DECODER=avdec_aac LIVI_AUDIO_SINK_CAPS=audio/x-raw \
+				LIVI_CALL_MIC_HELPER=/usr/local/sbin/openp2000-call-aec LIVI_CALL_MIC_DEVICE=p2000_mic LIVI_CALL_MIC_WAIT_MS=4000 \
+				LIVI_HELPER_FIRST=1 LIVI_WIFI_AP_EXTERNAL=1 LIVI_BT_PAGE_AT_ONCE=1 LIVI_LOG_UPTIME=1 \
+				LIVI_AUDIO_DEVICE_MONITOR_DELAY_S=60 LIVI_WIREPLUMBER_ROLES_SHIPPED=1 LIVI_GST_CODECS="$GST_CODECS" \
+				TOKIO_WORKER_THREADS=2 LIVI_UPDATE=0 "$@" \
+				setsid "$APP/livi-core" > "$CLOG" 2>&1 < /dev/null &
+		)
+		# up to 2 s (the former fixed wait): over as soon as core's socket is there
+		i=0
+		while [ "$i" -lt 20 ] && [ ! -S "$RT/livi/core.sock" ]; do sleep 0.1; i=$((i + 1)); done
+		running livi-core || { tail -n 15 "$CLOG" | mask; die "livi-core exited right after start (log $CLOG)"; }
+		say "livi-core started (pid $(pid livi-core), log $CLOG)"
+		stamp "core running$([ -S "$RT/livi/core.sock" ] && echo ", socket up")"
+	fi
+
+	# key bridge: needs the FIFO (bind-mounted by unit.sh) and core's socket
+	# The OpenP2000 UI (openp2000-ui, outside this root, started by p2000-autostart or
+	# unit.sh) reads the same FIFO and passes the phone's keys to core itself; a
+	# FIFO has one reader, so the bridge only runs without it (headless).
+	if running openp2000-keys; then
+		say "openp2000-keys already running (pid $(pid openp2000-keys))"
+	elif running "$UI_NAME"; then
+		say "the OpenP2000 UI reads the keys (pid $(pid "$UI_NAME")): no key bridge"
+	elif [ ! -x "$APP/openp2000-keys" ]; then
+		say "warning: no $APP/openp2000-keys: no iDrive/steering-wheel keys in CarPlay"
+	elif [ ! -p "$FIFO" ]; then
+		say "warning: $FIFO is not a FIFO here (unit.sh carplay-612 bind-mounts it): no key bridge"
+	else
+		waitfor "$RT/livi/core.sock" "$WAIT" || say "warning: core's socket $RT/livi/core.sock not there after ${WAIT} s; starting the bridge anyway"
+		rotate "$KLOG"
+		(
+			cd /
+			env HOME=/root XDG_RUNTIME_DIR=$RT setsid "$APP/openp2000-keys" --fifo "$FIFO" $KEYS_ARGS > "$KLOG" 2>&1 < /dev/null &
+		)
+		sleep 1
+		running openp2000-keys && say "openp2000-keys started (pid $(pid openp2000-keys), log $KLOG)" ||
+			{ tail -n 5 "$KLOG" | mask; say "warning: openp2000-keys exited right after start (log $KLOG)"; }
+	fi
+	web_late
+	say "up. A paired phone reconnects by itself; a new one: pair with the car name in config (OpenP2000)."
+}
+
+# web_late: the web page starts last, niced, only when enabled (see the top). The waiter runs
+# detached; a second one (core started twice) finds the server running and does nothing.
+web_late() {
+	grep -qx 'enabled=1' "$WEBCONF" 2> /dev/null || { stamp "web off"; return 0; }
+	stamp "web scheduled"
+	(
+		cd /
+		setsid nice -n 10 sh -c '
+			i=0
+			while [ "$i" -lt 300 ] && grep -q " autostart start " "$1" 2> /dev/null && ! grep -q " autostart done " "$1" 2> /dev/null; do
+				sleep 1; i=$((i + 1))
+			done
+			sleep "$2"
+			exec $3 start web --if-enabled' sh "$TIMES" "$WEB_DELAY" "$SERVICES" > /tmp/openp2000-web-start.log 2>&1 < /dev/null 9>&- &
+	)
+}
+
+# stopone NAME: TERM, wait up to 3 s, then KILL
+stopone() {
+	p=$(pid "$1")
+	[ -n "$p" ] || return 0
+	pkill -x "$1" 2> /dev/null
+	i=0
+	while [ -n "$(pid "$1")" ] && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+	[ -n "$(pid "$1")" ] && { pkill -9 -x "$1" 2> /dev/null; say "$1 killed"; return 0; }
+	say "$1 stopped"
+}
+
+stop() {
+	stopone openp2000-keys
+	stopone livi-core
+	stopone livi-helperd
+	stopone livi-gst-host
+	# take the phone-visible Bluetooth state back (the helper made it discoverable and pairable)
+	if [ -S /run/dbus/system_bus_socket ] && pgrep -x bluetoothd > /dev/null; then
+		timeout 5 bluetoothctl discoverable off > /dev/null 2>&1
+		timeout 5 bluetoothctl pairable off > /dev/null 2>&1
+		say "Bluetooth: discoverable and pairable off"
+	fi
+	return 0
+}
+
+status() {
+	for n in livi-core livi-helperd livi-gst-host openp2000-keys; do
+		p=$(pid "$n")
+		if [ -n "$p" ]; then
+			rss=$(sed -n 's/^VmRSS:[[:space:]]*//p' "/proc/$p/status" 2> /dev/null)
+			say "$n: running (pid $p, up $(ps -o etime= -p "$p" 2> /dev/null | tr -d ' '), rss $rss)"
+		else
+			say "$n: not running"
+		fi
+	done
+	[ -s "$CFG" ] && say "config: present" || say "config: MISSING ($CFG; unit.sh carplay-612 writes it)"
+	[ -p "$FIFO" ] && say "key FIFO: present" || say "key FIFO: absent in the root"
+	say "session (last lines in $CLOG, addresses masked):"
+	for pat in 'active session' 'SETUP screen' 'MFi auth'; do
+		l=$(grep -a -i "$pat" "$CLOG" 2> /dev/null | tail -n 1 | mask)
+		[ -n "$l" ] && echo "  $l" || echo "  (no '$pat' line)"
+	done
+	if [ -S /run/dbus/system_bus_socket ] && pgrep -x bluetoothd > /dev/null; then
+		timeout 5 bluetoothctl show 2> /dev/null | grep -E 'Powered|Discoverable:|Pairable' | sed 's/^[[:space:]]*/  bt /'
+	fi
+	grep -E '^(MemAvailable|MemFree):' /proc/meminfo | sed 's/^/  /'
+	return 0
+}
+
+logs() {
+	which=${1:-all}
+	n=${2:-40}
+	case $n in '' | *[!0-9]*) die "usage: openp2000-carplay logs [core|keys|all] [LINES]" ;; esac
+	case $which in core | keys | all) ;; *) die "usage: openp2000-carplay logs [core|keys|all] [LINES]" ;; esac
+	case $which in core | all) echo "== $CLOG (last $n, addresses masked)"; tail -n "$n" "$CLOG" 2> /dev/null | mask ;; esac
+	case $which in keys | all) echo "== $KLOG (last $n)"; tail -n "$n" "$KLOG" 2> /dev/null | mask ;; esac
+	return 0
+}
+
+case ${1:-} in
+start) start ;;
+stop) stop ;;
+restart) stop; start ;;
+status) status ;;
+logs) shift; logs "$@" ;;
+*) echo "usage: openp2000-carplay start|stop|restart|status|logs [core|keys|all] [LINES]" >&2; exit 2 ;;
+esac

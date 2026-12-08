@@ -1,0 +1,620 @@
+From d35b03a6f8a0f760984dfa4f42fc139594e88497 Mon Sep 17 00:00:00 2001
+From: OpenMMI contributors <openmmi@localhost>
+Date: Mon, 23 Nov 2026 22:00:50 +1100
+Subject: [PATCH 5/5] openmmi UI: settings pages and status from core's state
+
+With --core the settings pages still showed the simulator's made-up state,
+so Settings > Devices was empty although the phone is paired.
+
+The pages are LIVI's own model (livi_ui_model::settings), which the
+desktop UI feeds with core's state. While connected, the framebuffer UI
+now gives it the same parts of core's state (settings::STATE_READ) over
+the connection it already has, redraws the open page when one of them
+changes (telemetry excepted: it changes many times a second and feeds no
+page this UI draws), and sends what the user changes to core as the
+desktop UI does (setConfig, setDongleRadio, the row's action). A paired
+phone is drawn with its protocol, transport, battery and presence;
+choosing one that has a session sends selectDevice and shows the
+projection. Its "delete" tool is not offered.
+
+The home page's track title, artist and play state follow nowPlaying, and
+state.json names the active phone and the number of paired phones.
+Without a core, and after core is gone, the stand-alone state is shown.
+
+openmmi_simulator.md describes this and the preceding four changes.
+---
+ .../livi-ui/examples/openmmi/core_link.rs     |  18 ++
+ .../livi-ui/examples/openmmi/core_state.rs    | 246 ++++++++++++++++++
+ .../livi-ui/examples/openmmi_simulator.md     |  26 ++
+ .../livi-ui/examples/openmmi_simulator.rs     | 159 +++++++++--
+ 4 files changed, 423 insertions(+), 26 deletions(-)
+ create mode 100644 native/crates/livi-ui/examples/openmmi/core_state.rs
+
+diff --git a/native/crates/livi-ui/examples/openmmi/core_link.rs b/native/crates/livi-ui/examples/openmmi/core_link.rs
+index 3c37e9e4..5bc3f8ca 100644
+--- a/native/crates/livi-ui/examples/openmmi/core_link.rs
++++ b/native/crates/livi-ui/examples/openmmi/core_link.rs
+@@ -23,6 +23,8 @@ use livi_core_client::{Client, Event, wait_for_socket};
+ use livi_core_proto::state::Front;
+ use serde_json::Value;
+ 
++use super::core_state::{Status, redraws_settings};
++
+ /// Back held this long leaves the projection for the car's own UI.
+ pub const LONG_BACK: Duration = Duration::from_millis(700);
+ const RECONNECT: Duration = Duration::from_secs(1);
+@@ -60,6 +62,8 @@ pub enum Msg {
+     Absent,
+     Connected(Client),
+     Seen(Seen),
++    /// Core's state changed in a part the settings pages or the status show.
++    State,
+     Gone(String),
+ }
+ 
+@@ -269,7 +273,21 @@ pub fn connect(socket: PathBuf, tx: Sender<Msg>) -> std::io::Result<()> {
+                 };
+                 let (ended, end) = mpsc::channel::<()>();
+                 let events = tx.clone();
++                let mut status = None;
+                 let started = Client::start(stream, "openmmi-ui", move |event, state| {
++                    // The settings pages and the status first, then the side
++                    // in front: a page that opens is drawn from the new state.
++                    if let Event::Welcome { .. } | Event::Changed(_) = &event {
++                        let now = Status::of(state);
++                        let pages = match &event {
++                            Event::Changed(keys) => redraws_settings(keys),
++                            _ => true,
++                        };
++                        if pages || status.as_ref() != Some(&now) {
++                            status = Some(now);
++                            let _ = events.send(Msg::State);
++                        }
++                    }
+                     let msg = match event {
+                         Event::Welcome { .. } => Msg::Seen(Seen::of(state)),
+                         Event::Changed(keys)
+diff --git a/native/crates/livi-ui/examples/openmmi/core_state.rs b/native/crates/livi-ui/examples/openmmi/core_state.rs
+new file mode 100644
+index 00000000..bec71c8e
+--- /dev/null
++++ b/native/crates/livi-ui/examples/openmmi/core_state.rs
+@@ -0,0 +1,246 @@
++// SPDX-FileCopyrightText: 2026 OpenMMI contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! What the framebuffer UI shows of core's state (`--core`), besides which
++//! side is in front (`core_link`): the settings pages and the home page's
++//! status. Nothing here draws.
++//!
++//! The settings pages are LIVI's own model (`livi_ui_model::settings`), which
++//! the desktop UI feeds with core's state (`livi-ui/src/settings_ui.rs`:
++//! `render`, `send`). The stand-alone simulator fed it a made-up state, and
++//! the `--core` mode still did, so the paired phone was missing from the
++//! device list. Here it gets the same parts of core's state as upstream, and
++//! what the user changes goes to core as the same actions.
++
++use std::collections::BTreeSet;
++
++use livi_core_proto::message::{Action, Radio as CoreRadio};
++use livi_core_proto::state::{DeviceStatus, DeviceView, NowPlaying};
++use livi_ui_model::settings::STATE_READ;
++use livi_ui_model::settings::node::Radio;
++use livi_ui_model::settings::view::Change;
++use serde_json::{Map, Value};
++
++/// The parts of core's state the settings pages read, as their own value.
++pub fn settings_state(state: &Value) -> Value {
++    let mut out = Map::new();
++    for key in STATE_READ {
++        if let Some(part) = state.get(key) {
++            out.insert(key.to_string(), part.clone());
++        }
++    }
++    Value::Object(out)
++}
++
++/// A change of these top-level keys can change a settings page. Telemetry is
++/// left out: it changes many times a second while driving and only feeds
++/// pages this UI does not draw; it is read whenever a page is opened.
++pub fn redraws_settings(keys: &BTreeSet<String>) -> bool {
++    keys.contains("")
++        || STATE_READ
++            .iter()
++            .any(|key| *key != "telemetry" && keys.contains(*key))
++}
++
++/// The action core gets for one change made on a settings page, as the
++/// desktop UI sends it.
++pub fn action_for(change: Change) -> Action {
++    match change {
++        Change::Config(patch) => Action::SetConfig { patch },
++        Change::DongleOn(radio) => Action::SetDongleRadio {
++            radio: match radio {
++                Radio::Wifi => CoreRadio::Wifi,
++                Radio::Bt => CoreRadio::Bt,
++            },
++            on: true,
++        },
++        Change::Act(action) => action,
++    }
++}
++
++/// What the home page and the status file say about the phone.
++#[derive(Debug, Clone, Default, PartialEq, Eq)]
++pub struct Status {
++    /// Name of the phone whose session is the active one; empty without one.
++    pub phone: String,
++    /// Paired phones, and those of them that are reachable now.
++    pub paired: usize,
++    pub connected: usize,
++    pub title: String,
++    pub artist: String,
++    pub playing: bool,
++}
++
++impl Status {
++    pub fn of(state: &Value) -> Self {
++        let devices: Vec<DeviceView> =
++            serde_json::from_value(state["devices"].clone()).unwrap_or_default();
++        let now: NowPlaying =
++            serde_json::from_value(state["nowPlaying"].clone()).unwrap_or_default();
++        let name = |d: &DeviceView| {
++            [&d.name, &d.model]
++                .into_iter()
++                .flatten()
++                .find(|s| !s.is_empty())
++                .cloned()
++                .unwrap_or_else(|| d.id.clone())
++        };
++        Self {
++            phone: devices
++                .iter()
++                .find(|d| d.status == DeviceStatus::Active)
++                .map(name)
++                .unwrap_or_default(),
++            paired: devices.len(),
++            connected: devices
++                .iter()
++                .filter(|d| d.status != DeviceStatus::Offline)
++                .count(),
++            title: now.title.unwrap_or_default(),
++            artist: now.artist.unwrap_or_default(),
++            playing: now.playing.unwrap_or(false),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use livi_ui_model::i18n::Strings;
++    use livi_ui_model::settings::schema;
++    use livi_ui_model::settings::view::{Presence, Row, RowKind, Screen, Settings};
++    use serde_json::json;
++
++    use super::*;
++
++    fn core_state() -> Value {
++        json!({
++            "front": {"main": "projection"},
++            "sessions": {"active": "carplay", "position": 1, "total": 1},
++            "config": {"bindings": {}, "darkMode": true},
++            "system": {},
++            "telemetry": {"nightMode": true},
++            "nowPlaying": {"title": "Song", "artist": "Band", "playing": true, "elapsedMs": 5.0},
++            "devices": [
++                {"id": "aa", "name": "iPhone", "protocol": "carplay", "lastTransport": "wifi",
++                 "status": "active", "session": 1, "batteryLevel": 80.0},
++                {"id": "bb", "model": "Pixel 9", "protocol": "androidauto", "status": "offline"},
++                {"id": "cc", "status": "available", "session": 2}
++            ]
++        })
++    }
++
++    #[test]
++    fn the_settings_pages_get_the_parts_of_cores_state_they_read() {
++        let s = settings_state(&core_state());
++        assert_eq!(s["devices"], core_state()["devices"]);
++        assert_eq!(s["config"]["darkMode"], true);
++        assert_eq!(s["telemetry"]["nightMode"], true);
++        // What they do not read is not copied.
++        assert!(s.get("front").is_none() && s.get("nowPlaying").is_none());
++        // No core state at all is an empty object, not null.
++        assert_eq!(settings_state(&Value::Null), json!({}));
++    }
++
++    /// The rows of Settings > Devices for this state.
++    fn devices_page(settings: &Settings, state: &Value) -> Vec<Row> {
++        let route = settings.find(&["devices"]).expect("a Devices page");
++        match settings.screen(&route, state, &Strings::new("en")) {
++            Some(Screen::List { rows, .. }) => rows,
++            _ => panic!("the Devices page is a list"),
++        }
++    }
++
++    #[test]
++    fn the_device_list_shows_cores_paired_phones() {
++        let settings = Settings::new(schema());
++        let state = settings_state(&core_state());
++        let rows = devices_page(&settings, &state);
++        let phones: Vec<_> = rows.iter().filter(|r| r.kind == RowKind::Device).collect();
++        let shown: Vec<_> = phones
++            .iter()
++            .map(|r| {
++                (
++                    r.label.as_str(),
++                    r.device.as_ref().unwrap().presence,
++                    r.enabled,
++                )
++            })
++            .collect();
++        assert_eq!(
++            shown,
++            [
++                ("iPhone", Presence::Active, true),
++                ("Pixel 9", Presence::Offline, false),
++                ("cc", Presence::Available, true),
++            ]
++        );
++        // Choosing a phone that has a session asks core for it.
++        assert_eq!(
++            phones[2].action,
++            Some(Action::SelectDevice { id: "cc".into() })
++        );
++        // The simulator's made-up state is what gave the empty list.
++        let fake = json!({"config": {}, "system": {}, "devices": []});
++        let rows = devices_page(&settings, &fake);
++        assert_eq!(rows.len(), 1);
++        assert_eq!(
++            (rows[0].kind, rows[0].label.as_str()),
++            (RowKind::Info, "No paired devices")
++        );
++    }
++
++    #[test]
++    fn only_keys_a_settings_page_reads_redraw_it() {
++        let keys = |list: &[&str]| list.iter().map(|k| k.to_string()).collect::<BTreeSet<_>>();
++        assert!(redraws_settings(&keys(&["devices"])));
++        assert!(redraws_settings(&keys(&["front", "config"])));
++        assert!(
++            redraws_settings(&keys(&[""])),
++            "the whole state was replaced"
++        );
++        assert!(!redraws_settings(&keys(&["telemetry"])));
++        assert!(!redraws_settings(&keys(&[
++            "front",
++            "nowPlaying",
++            "telemetry"
++        ])));
++    }
++
++    #[test]
++    fn changes_go_to_core_as_the_desktop_ui_sends_them() {
++        let patch = json!({"darkMode": false});
++        assert_eq!(
++            action_for(Change::Config(patch.clone())),
++            Action::SetConfig { patch }
++        );
++        assert_eq!(
++            action_for(Change::DongleOn(Radio::Bt)),
++            Action::SetDongleRadio {
++                radio: CoreRadio::Bt,
++                on: true
++            }
++        );
++        let pick = Action::SelectDevice { id: "aa".into() };
++        assert_eq!(action_for(Change::Act(pick.clone())), pick);
++    }
++
++    #[test]
++    fn the_status_names_the_active_phone_and_the_track() {
++        assert_eq!(
++            Status::of(&core_state()),
++            Status {
++                phone: "iPhone".into(),
++                paired: 3,
++                connected: 2,
++                title: "Song".into(),
++                artist: "Band".into(),
++                playing: true,
++            }
++        );
++        assert_eq!(Status::of(&Value::Null), Status::default());
++        // A phone without a name is shown by its model, then its id.
++        let s = json!({"devices": [{"id": "bb", "model": "Pixel 9", "status": "active"}]});
++        assert_eq!(Status::of(&s).phone, "Pixel 9");
++    }
++}
+diff --git a/native/crates/livi-ui/examples/openmmi_simulator.md b/native/crates/livi-ui/examples/openmmi_simulator.md
+index b37fd97b..01eefe78 100644
+--- a/native/crates/livi-ui/examples/openmmi_simulator.md
++++ b/native/crates/livi-ui/examples/openmmi_simulator.md
+@@ -101,3 +101,29 @@ restarts and runs as a stand-alone UI while there is no core.
+   must not run beside it (a FIFO has one reader). With the phone in front the
+   keys go to core under the user's bindings; otherwise they drive the UI,
+   except next, previous and voice, which always go to core.
++- Nothing is written to the framebuffer until core has sent its state (or
++  the first connection attempt has failed, or `--core-wait` milliseconds,
++  3000 by default, have passed), so the first frame is the right one when
++  the UI starts beside a running phone session. A session that already runs
++  behind the UI when it starts stays behind it.
++- Only the page that shows the phone has holes for the video. Every other
++  page is written opaque as a whole, and near-black pixels are kept off the
++  UI layer's black colour key (every channel below 4 becomes 4);
++  `--keep-black` writes them as rendered. Pixel rows the partial repaint
++  leaves cleared (the top bar ends at 49.6 px) are drawn again in the same
++  frame.
++- The settings pages show core's state (`openmmi/core_state.rs`): Settings >
++  Devices lists the paired phones, choosing one asks core for its session,
++  and what is changed on a page goes to core as `setConfig`. The home page's
++  track title follows `nowPlaying`. Without a core the stand-alone state is
++  shown.
++- The listener's `{"signal":"headlight","on":bool}` lines are passed to core
++  as `nightMode` (one POST to its telemetry port, `--telemetry HOST:PORT`,
++  default `127.0.0.1:4000`; repeated when core has come back), as
++  `openmmi-keys --headlight-night` did. `--no-headlight-night` turns it off.
++- A key's release goes to the side its press went to, also when the page
++  changed in between.
++
++Test aids: `--raw-framebuffer FILE` writes a plain BGRA file exactly as the
++device would be written; `--full-repaint` draws every frame as a whole, the
++reference for what the partial repaint must leave on the display.
+diff --git a/native/crates/livi-ui/examples/openmmi_simulator.rs b/native/crates/livi-ui/examples/openmmi_simulator.rs
+index 8c8caa1f..f5d19ca6 100644
+--- a/native/crates/livi-ui/examples/openmmi_simulator.rs
++++ b/native/crates/livi-ui/examples/openmmi_simulator.rs
+@@ -15,7 +15,9 @@ use std::time::Duration;
+ use livi_ui_model::i18n::Strings;
+ use livi_ui_model::keys::{Context, Focused, Outcome, Zone, decide};
+ use livi_ui_model::settings::schema;
+-use livi_ui_model::settings::view::{Change, Row, RowKind as ModelRowKind, Screen, Settings};
++use livi_ui_model::settings::view::{
++    Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
++};
+ use serde_json::{Value, json};
+ use slint::platform::software_renderer::{
+     MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
+@@ -28,6 +30,9 @@ slint::include_modules!();
+ // `--core`: this UI as a client of a running livi-core (P2000).
+ #[path = "openmmi/core_link.rs"]
+ mod core_link;
++// `--core`: the settings pages and the status from core's state.
++#[path = "openmmi/core_state.rs"]
++mod core_state;
+ // `--core`: the listener's headlight signal as core's nightMode. The request
+ // itself is the one `openmmi-keys` makes, from that crate's source.
+ #[path = "openmmi/night.rs"]
+@@ -574,15 +579,26 @@ struct Controller {
+     released: u64,
+     activations: u64,
+     unavailable_actions: u64,
++    /// `--core`, while connected: the settings pages show core's state and
++    /// what the user changes goes to core (`core_state`).
++    core: Option<livi_core_client::Client>,
++    status: core_state::Status,
+ }
+ 
+ impl Controller {
++    /// The state the settings pages show without a core.
++    fn stand_alone_state() -> Value {
++        json!({"config":{"bindings":{},"darkMode":true,"carPlayName":"OpenMMI","androidAutoName":"OpenMMI"},"system":{},"devices":[]})
++    }
++
+     fn new() -> Self {
+         Self {
+             settings: std::cell::OnceCell::new(),
+             route: vec![],
+             rows: vec![],
+-            state: json!({"config":{"bindings":{},"darkMode":true,"carPlayName":"OpenMMI","androidAutoName":"OpenMMI"},"system":{},"devices":[]}),
++            state: Self::stand_alone_state(),
++            core: None,
++            status: core_state::Status::default(),
+             held: HashSet::new(),
+             pressed: 0,
+             released: 0,
+@@ -597,9 +613,53 @@ impl Controller {
+ 
+     fn change(&mut self, changes: impl IntoIterator<Item = Change>) {
+         for change in changes {
+-            match change {
+-                Change::Config(patch) => merge(&mut self.state["config"], patch),
+-                Change::Act(_) | Change::DongleOn(_) => self.unavailable_actions += 1,
++            // Shown at once; with a core its answer follows as a state patch.
++            if let Change::Config(patch) = &change {
++                merge(&mut self.state["config"], patch.clone());
++            }
++            match (&self.core, change) {
++                (Some(core), change) => core.act(core_state::action_for(change)),
++                (None, Change::Config(_)) => {}
++                (None, Change::Act(_) | Change::DongleOn(_)) => self.unavailable_actions += 1,
++            }
++        }
++    }
++
++    /// Takes core's state for the settings pages (or the stand-alone state
++    /// when core is gone) and its status for the home page. Returns whether
++    /// what the settings pages read has changed.
++    fn follow_core_state(&mut self, ui: &AppWindow) -> bool {
++        let (state, status) = match &self.core {
++            Some(core) => {
++                let state = core.state();
++                let pages = core_state::settings_state(&state);
++                (pages, core_state::Status::of(&state))
++            }
++            None => (Self::stand_alone_state(), core_state::Status::default()),
++        };
++        if status != self.status {
++            let title = Some(status.title.as_str()).filter(|t| !t.is_empty());
++            ui.set_track_title(title.unwrap_or("No media playing").into());
++            ui.set_artist(status.artist.as_str().into());
++            ui.set_playing(status.playing);
++            self.status = status;
++        }
++        let changed = state != self.state;
++        if changed {
++            self.state = state;
++        }
++        changed
++    }
++
++    /// Core's state has changed: draw the open settings page again if it
++    /// shows any of it, keeping the focus on a row that still exists.
++    fn core_state_changed(&mut self, ui: &AppWindow) {
++        if self.follow_core_state(ui) && ui.get_page() == Page::Settings {
++            self.settings_screen(ui);
++            let f = ui.global::<Focus>();
++            let last = (self.target_count(ui) - 1).max(0);
++            if f.get_main_index() > last {
++                f.set_main_index(last);
+             }
+         }
+     }
+@@ -627,25 +687,7 @@ impl Controller {
+                     self.rows
+                         .iter()
+                         .enumerate()
+-                        .map(|(i, row)| RowData {
+-                            label: row.label.clone().into(),
+-                            value: row.value.clone().into(),
+-                            icon: row.icon.map(icon).unwrap_or_default(),
+-                            has_icon: row.icon.is_some(),
+-                            node: row.node as i32,
+-                            focus_at: i as i32,
+-                            tool_offset: -1,
+-                            enabled: row.enabled,
+-                            checked: row.checked,
+-                            level: row.level,
+-                            kind: match row.kind {
+-                                ModelRowKind::Switch => RowKind::Toggle,
+-                                ModelRowKind::Slider => RowKind::Slider,
+-                                ModelRowKind::Info | ModelRowKind::Progress => RowKind::Info,
+-                                _ => RowKind::Route,
+-                            },
+-                            ..Default::default()
+-                        })
++                        .map(|(i, row)| row_data(row, i as i32))
+                         .collect::<Vec<_>>(),
+                 ))));
+             }
+@@ -733,6 +775,8 @@ impl Controller {
+         ui.set_simulator_replay_active(false);
+         ui.set_page(page);
+         if page == Page::Settings {
++            // Also the parts whose changes do not redraw the pages (telemetry).
++            self.follow_core_state(ui);
+             self.settings_screen(ui);
+         }
+         self.enter_main(ui);
+@@ -798,7 +842,16 @@ impl Controller {
+                 match s.get_kind() {
+                     ScreenKind::List => {
+                         if let Some(row) = self.rows.get(index).cloned().filter(|row| row.enabled) {
+-                            if row.kind == ModelRowKind::Switch {
++                            if row.kind == ModelRowKind::Device {
++                                // A paired phone: ask core for its session
++                                // and show it, as the desktop UI does.
++                                if let (Some(core), Some(action)) = (&self.core, row.action) {
++                                    core.act(action);
++                                }
++                                if row.local == Some(Local::ToProjection) {
++                                    return self.open_page(ui, Page::Projection);
++                                }
++                            } else if row.kind == ModelRowKind::Switch {
+                                 self.change(self.settings().toggle(
+                                     &self.route,
+                                     row.node,
+@@ -945,6 +998,50 @@ impl Controller {
+     }
+ }
+ 
++/// One row of a settings list for the Slint view. A paired phone is drawn
++/// as the desktop UI draws it (`livi-ui/src/settings_ui/render.rs`), without
++/// its "delete" tool: forgetting a phone is left to the pairing itself.
++fn row_data(row: &Row, focus_at: i32) -> RowData {
++    let device = row.device.as_ref();
++    let image = device.map_or(row.icon, |d| Some(d.protocol_icon));
++    let transport = device.and_then(|d| d.transport_icon);
++    let battery = device.and_then(|d| d.battery);
++    RowData {
++        label: row.label.clone().into(),
++        value: row.value.clone().into(),
++        icon: image.map(icon).unwrap_or_default(),
++        has_icon: image.is_some(),
++        node: row.node as i32,
++        focus_at,
++        tool_offset: -1,
++        enabled: row.enabled,
++        checked: row.checked,
++        level: row.level,
++        dimmed: row.dimmed,
++        icon_active: device.is_some_and(|d| d.presence == Presence::Active),
++        has_transport: transport.is_some(),
++        transport: transport.map(icon).unwrap_or_default(),
++        has_battery: battery.is_some(),
++        battery: battery.map_or(0, |b| i32::from(b.0)),
++        charging: battery.is_some_and(|b| b.1),
++        has_signal: device.is_some_and(|d| d.signal.is_some()),
++        signal: device.and_then(|d| d.signal).map_or(0, i32::from),
++        presence: match device.map(|d| d.presence) {
++            Some(Presence::Active) => 0,
++            Some(Presence::Available) => 1,
++            _ => 2,
++        },
++        kind: match row.kind {
++            ModelRowKind::Switch => RowKind::Toggle,
++            ModelRowKind::Slider => RowKind::Slider,
++            ModelRowKind::Info | ModelRowKind::Progress => RowKind::Info,
++            ModelRowKind::Device => RowKind::Device,
++            _ => RowKind::Route,
++        },
++        ..Default::default()
++    }
++}
++
+ fn key_code(text: &str) -> Option<&'static str> {
+     if text == slint::SharedString::from(Key::LeftArrow).as_str() {
+         Some("ArrowLeft")
+@@ -1003,7 +1100,11 @@ fn state(ui: &AppWindow, c: &Controller, width: u32, height: u32) -> Value {
+         "focus_index":ui.global::<Focus>().get_main_index(),"nav_index":ui.global::<Focus>().get_nav_index(),
+         "editing":ui.global::<Focus>().get_editing(),"settings_title":ui.global::<SettingsState>().get_title().as_str(),
+         "settings_depth":c.route.len(),"pressed_events":c.pressed,"released_events":c.released,"held_keys":c.held.len(),
+-        "activations":c.activations,"unavailable_actions":c.unavailable_actions,"phone":"disconnected","device_connected":false,
++        "activations":c.activations,"unavailable_actions":c.unavailable_actions,
++        "phone":if ui.get_phone()==PhoneState::Streaming{"streaming"}else{"disconnected"},
++        "device_connected":c.status.connected>0,"paired_devices":c.status.paired,"active_phone":c.status.phone,
++        "track":ui.get_track_title().as_str(),"artist":ui.get_artist().as_str(),"playing":ui.get_playing(),
++        "settings_rows":if ui.get_page()==Page::Settings{c.rows.iter().map(|r|json!({"label":r.label,"value":r.value,"kind":format!("{:?}",r.kind),"enabled":r.enabled})).collect()}else{Vec::new()},
+         "projection":if ui.get_simulator_replay_active(){"simulator_replay"}else{"not_connected"},
+         "replay_label":ui.get_simulator_replay_label().as_str(),
+         "renderer":"Slint software","hardware_decode_qualified":false})
+@@ -1727,6 +1828,7 @@ fn run_with_core(
+         match msg {
+             // No core to wait for: the hold has ended, draw.
+             Msg::Absent => {}
++            Msg::State => controller.borrow_mut().core_state_changed(ui),
+             Msg::InputClosed => {
+                 eprintln!("openmmi-ui: key input closed; running without keys");
+                 continue;
+@@ -1734,6 +1836,7 @@ fn run_with_core(
+             Msg::Connected(c) => {
+                 eprintln!("openmmi-ui: connected to core");
+                 last_loss.clear();
++                controller.borrow_mut().core = Some(c.clone());
+                 client = Some(c);
+                 shown = None;
+             }
+@@ -1744,6 +1847,10 @@ fn run_with_core(
+                 }
+                 client = None;
+                 welcomed = false;
++                let mut c = controller.borrow_mut();
++                c.core = None;
++                c.core_state_changed(ui);
++                drop(c);
+                 follow_core(ui, controller, &mut seen, core_link::Seen::default());
+             }
+             Msg::Seen(now) => {
+-- 
+2.50.1 (Apple Git-155)
+

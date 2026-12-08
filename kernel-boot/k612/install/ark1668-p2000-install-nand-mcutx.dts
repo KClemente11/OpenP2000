@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-2.0
+// Copyright (C) 2026 Yoni Gozman
+/*
+ * P2000 Linux 6.12 INSTALL image, NAND-ROOT and MCU TRANSMIT variant
+ * (zImage-install-nand-mcutx, built only with NAND=1 MCU_TX=1): the transmit
+ * device tree (ark1668-p2000-install-mcutx.dts: p2000,rx-only kept,
+ * p2000,tx-gate added on serial@e8000000, uart2 control 0x301) plus the
+ * read-only NAND controller node, as ark1668-p2000-install-nand.dts.
+ */
+#include "ark1668-p2000-install-mcutx.dts"
+
+/ {
+	model = "P2000 Linux 6.12 install (NAND root, MCU transmit)";
+#include "ark-nand-ro.dtsi"
+};

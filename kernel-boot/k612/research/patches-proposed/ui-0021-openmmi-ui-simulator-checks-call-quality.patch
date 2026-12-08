@@ -1,0 +1,181 @@
+From 6e37b3b2a59d8b7204fc4f5dbf78f0f8ef60e39b Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 12:06:56 +1100
+Subject: [PATCH] openmmi-ui: simulator --check walks the Call quality page
+
+Opens Call quality with the controller, changes three rows, reads the settings file back
+and resets; four snapshots (call-quality, -choice, -changed, -reset). The settings root
+list in profile_checks now ends with Call quality.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../livi-ui/examples/openmmi_simulator.rs     | 124 +++++++++++++++++-
+ 1 file changed, 122 insertions(+), 2 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openmmi_simulator.rs b/native/crates/livi-ui/examples/openmmi_simulator.rs
+index a046e9e8..8b3d98a5 100644
+--- a/native/crates/livi-ui/examples/openmmi_simulator.rs
++++ b/native/crates/livi-ui/examples/openmmi_simulator.rs
+@@ -626,8 +626,10 @@ impl Controller {
+     }
+ 
+     fn change(&mut self, changes: impl IntoIterator<Item = Change>) {
++        // The Call quality page (a settings file the call helper reads), not core's configuration.
++        let changes = livi_ui_model::settings::call_audio::take(changes.into_iter().collect());
+         // The Car Setting page (vehicle settings file + MCU), not core's configuration.
+-        let changes = livi_ui_model::settings::car_setting::take(changes.into_iter().collect(), || {
++        let changes = livi_ui_model::settings::car_setting::take(changes, || {
+             if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+                 let _ = tx.send(core_link::Msg::Redraw);
+             }
+@@ -1503,7 +1505,7 @@ fn profile_checks(
+     let full = tree(Profile::FULL);
+     let p2000 = tree(Profile { p2000: true, developer: false });
+     let developer = tree(Profile { p2000: true, developer: true });
+-    let sections = ["Devices", "General", "Car", "Audio", "Appearance", "System"];
++    let sections = ["Devices", "General", "Car", "Audio", "Appearance", "System", "Call quality"];
+     assert_eq!(root_labels(&full), ["Devices", "General", "Car", "Audio", "Video", "Appearance", "System"]);
+     assert!(full.find(&["general", "windowSettings"]).is_some());
+     assert!(full.find(&["video", "clusterVideo"]).is_some());
+@@ -1962,6 +1964,120 @@ fn car_setting_checks(
+     Ok(())
+ }
+ 
++/// `--check`: the Call quality settings files in the output directory.
++fn call_audio_test_files(output: &Path) -> std::io::Result<()> {
++    let dir = output.join("call-audio-test");
++    let _ = std::fs::remove_dir_all(&dir);
++    std::fs::create_dir_all(&dir)?;
++    std::fs::write(dir.join("etc-call-audio.conf"), "ECHO_CANCELLER=aecm\nMIC_BOOST_DB=12\n")?;
++    // SAFETY: before any other thread exists (called from main, before the UI is built).
++    unsafe {
++        std::env::set_var("OPENMMI_CALL_AUDIO_FILE", dir.join("state/call-audio.conf"));
++        std::env::set_var("OPENMMI_CALL_AUDIO_DEFAULT", dir.join("etc-call-audio.conf"));
++    }
++    Ok(())
++}
++
++/// Settings > Call quality: the seven rows with the image's values, change
++/// the echo canceller, the voice level and the boost with the controller,
++/// read back the file written, then Reset to defaults (a file without keys).
++fn call_audio_checks(
++    ui: &AppWindow,
++    c: &Rc<RefCell<Controller>>,
++    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
++) -> Result<(), Box<dyn std::error::Error>> {
++    let file = std::env::var_os("OPENMMI_CALL_AUDIO_FILE")
++        .map(PathBuf::from)
++        .ok_or("no call audio test files")?;
++    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
++    let value_of = |label: &str| {
++        c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.value.clone())
++    };
++    let title = || ui.global::<SettingsState>().get_title().to_string();
++    // Move to a row of the list (focus stop 0 is Back), open it, pick option `n`.
++    let choose = |label: &str, n: usize| -> Result<(), Box<dyn std::error::Error>> {
++        let row = index_of(label).ok_or("no such row")? as i32 + 1;
++        let from = ui.global::<Focus>().get_main_index();
++        for _ in 0..(row - from).max(0) {
++            tap(ui, "Down")?;
++        }
++        for _ in 0..(from - row).max(0) {
++            tap(ui, "Up")?;
++        }
++        tap(ui, "Enter")?;
++        for _ in 0..=n {
++            tap(ui, "Down")?;
++        }
++        tap(ui, "Enter")?;
++        c.borrow_mut().redraw_settings(ui);
++        Ok(())
++    };
++    // root -> Call quality
++    let page = index_of("Call quality").ok_or("no Call quality row")?;
++    assert_eq!(ui.global::<Focus>().get_main_index(), 0);
++    for _ in 0..page {
++        tap(ui, "Down")?;
++    }
++    tap(ui, "Enter")?;
++    assert_eq!(title(), "Call quality");
++    let labels: Vec<String> = c.borrow().rows.iter().filter(|r| r.kind != ModelRowKind::Info).map(|r| r.label.clone()).collect();
++    assert_eq!(
++        labels,
++        [
++            "Echo canceller", "Echo reduction", "Noise suppression", "Voice level",
++            "Microphone boost", "Automatic boost limit", "Low-frequency filter", "Reset to defaults"
++        ]
++    );
++    let shown: Vec<_> = labels[..7].iter().map(|l| value_of(l).unwrap_or_default()).collect();
++    assert_eq!(
++        shown,
++        ["Light (low CPU)", "Normal", "High", "Fixed boost", "12 dB", "12 dB", "On"],
++        "the image's defaults are shown"
++    );
++    assert!(!file.exists(), "nothing written before a change");
++    capture("call-quality")?;
++    // Echo canceller: the list, then Better (option 1)
++    let row = ui.global::<Focus>().get_main_index();
++    for _ in 0..(1 - row).max(0) {
++        tap(ui, "Down")?;
++    }
++    tap(ui, "Enter")?;
++    capture("call-quality-choice")?;
++    tap(ui, "Down")?;
++    tap(ui, "Down")?;
++    tap(ui, "Enter")?;
++    assert!(title().starts_with("Call quality"), "back on the list: {}", title());
++    c.borrow_mut().redraw_settings(ui);
++    assert_eq!(value_of("Echo canceller").as_deref(), Some("Better (more CPU)"));
++    assert_eq!(title(), "Call quality - used from the next call");
++    let text = std::fs::read_to_string(&file)?;
++    assert!(text.contains("ECHO_CANCELLER=aec3\n") && text.contains("MIC_BOOST_DB=12\n"), "{text}");
++    assert!(!file.with_extension("conf.tmp").exists(), "temporary file renamed away");
++    // Voice level -> Automatic, Microphone boost -> 18 dB
++    choose("Voice level", 1)?;
++    choose("Microphone boost", 6)?;
++    assert_eq!(value_of("Voice level").as_deref(), Some("Automatic"));
++    assert_eq!(value_of("Microphone boost").as_deref(), Some("18 dB"));
++    let text = std::fs::read_to_string(&file)?;
++    assert!(text.contains("VOICE_LEVEL=auto\n") && text.contains("MIC_BOOST_DB=18\n") && text.contains("ECHO_CANCELLER=aec3\n"), "{text}");
++    capture("call-quality-changed")?;
++    // Reset to defaults: a file without keys, the image's defaults shown again
++    choose("Reset to defaults", 1)?;
++    let text = std::fs::read_to_string(&file)?;
++    assert!(text.lines().all(|l| l.starts_with('#')), "{text}");
++    assert_eq!(value_of("Echo canceller").as_deref(), Some("Light (low CPU)"));
++    assert_eq!(value_of("Voice level").as_deref(), Some("Fixed boost"));
++    assert_eq!(value_of("Microphone boost").as_deref(), Some("12 dB"));
++    capture("call-quality-reset")?;
++    // leave: Back to the root
++    tap(ui, "Escape")?;
++    assert!(c.borrow().route.is_empty());
++    for _ in 0..12 {
++        tap(ui, "Up")?;
++    }
++    Ok(())
++}
++
+ fn check(
+     ui: &AppWindow,
+     window: &MinimalSoftwareWindow,
+@@ -2019,6 +2135,9 @@ fn check(
+     profile_checks(ui, c, &mut capture)?;
+     toggle_checks(ui, c, &mut capture)?;
+     car_setting_checks(ui, c, &mut capture)?;
++    if Profile::detect().p2000 {
++        call_audio_checks(ui, c, &mut capture)?;
++    }
+     if Profile::detect().p2000 {
+         about_checks(ui, c, &mut capture)?;
+     }
+@@ -2365,6 +2484,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     trace::mark("window size and plain properties");
+     if checking {
+         car_setting_test_files(&output)?;
++        call_audio_test_files(&output)?;
+         info_test_files(&output)?;
+     }
+     let controller = Rc::new(RefCell::new(Controller::new()));
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,0 +1,36 @@
+# label                keys (aec.args syntax, see ../README.md)
+off                    p2000.x.aec=off p2000.x.ns=0 p2000.x.agc=off p2000.hpf=false
+hpf-only               p2000.x.aec=off p2000.x.ns=0 p2000.x.agc=off
+aec3-nohpf             p2000.post=none p2000.hpf=false
+aec3                   p2000.post=none
+ns                     p2000.post=ns
+ns-agc2                p2000.post=ns-agc2
+ns-only                p2000.x.aec=off p2000.post=ns
+ns-low                 p2000.post=ns p2000.noise_level=0
+ns-moderate            p2000.post=ns p2000.noise_level=1
+ns-veryhigh            p2000.post=ns p2000.noise_level=3
+agc2-fixed             p2000.post=ns p2000.x.agc=fixed p2000.fixed_gain_db=6
+agc2-limiter           p2000.post=ns-agc2 p2000.auto_level=false
+float-seam             p2000.post=ns-agc2 p2000.x.exact16=false
+aec3-ds8               p2000.post=none p2000.x.ds=8
+aec3-nopreecho         p2000.post=none p2000.x.pre_echo=0
+aec3-ds8-nopreecho     p2000.post=none p2000.x.ds=8 p2000.x.pre_echo=0
+aec3-filters3          p2000.post=none p2000.x.num_filters=3
+aec3-filters2          p2000.post=none p2000.x.num_filters=2
+aec3-len9              p2000.post=none p2000.x.refined_blocks=9 p2000.x.coarse_blocks=9
+aec3-len9-coarse6      p2000.post=none p2000.x.refined_blocks=9 p2000.x.coarse_blocks=6
+aec3-nocoarseout       p2000.post=none p2000.x.coarse_output=0
+aec3-noonset           p2000.post=none p2000.x.erle_onset=0
+aec3-notail            p2000.post=none p2000.x.conservative_tail=0
+aec3-noreverbnl        p2000.post=none p2000.x.reverb_nonlinear=0
+aec3-stationarity      p2000.post=none p2000.x.stationarity=1
+aec3-extdelay          p2000.post=none p2000.x.ext_delay=1 p2000.delay_ms=70
+aec3-min               p2000.post=none p2000.x.ds=8 p2000.x.pre_echo=0 p2000.x.num_filters=3 p2000.x.refined_blocks=9 p2000.x.coarse_blocks=9
+aecm                   p2000.x.aec=aecm p2000.post=none
+aecm-mode4             p2000.x.aec=aecm p2000.post=none p2000.x.aecm_mode=4
+aecm-ns                p2000.x.aec=aecm p2000.post=ns
+profile-fast           p2000.profile=fast
+profile-fast-agc       p2000.profile=fast p2000.x.agc=adaptive
+profile-fast-nons      p2000.profile=fast p2000.x.ns=0
+profile-fast-extdelay  p2000.profile=fast p2000.x.ext_delay=1 p2000.delay_ms=70
+profile-aecm           p2000.profile=aecm

@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (C) 2026 Yoni Gozman
+	/*
+	 * Device tree fragment for ark_nand_ro (read-only ARK1668 NAND
+	 * controller driver, kernel-boot/k612/nand). Goes inside the root node
+	 * of ark1668-p2000-spike.dts. Without it the module can still be loaded
+	 * with nodt=1, which creates the same device from the module.
+	 *
+	 * Deliberately absent: partitions, nand-on-flash-bbt, nand-ecc-*. The
+	 * driver takes none of them from the device tree; its partition table
+	 * and read-only state are fixed in the source. Interrupt 16 of the low
+	 * VIC (stock "ark_nfc") is not listed because the driver polls.
+	 */
+	nand-controller@ec000000 {
+		compatible = "arkmicro,ark-nand-ro";
+		reg = <0xec000000 0x1000>;
+	};

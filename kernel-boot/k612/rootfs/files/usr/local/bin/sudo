@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# Root-only stand-in for sudo in the stick root (see research/rootfs-carplay-deps.md).
+# Everything in this image already runs as root, and LIVI starts its helper as
+# `sudo -n -E <helper> ...` (also `sudo -n pkill -f ...`). This accepts and drops the
+# harmless options, accepts `-u root`, refuses everything else and refuses to run at
+# all unless the caller's uid is 0, then execs the rest of the command line. It
+# grants nothing: there is no setuid bit and no policy.
+refuse() { echo "sudo (stick-root shim): $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || refuse "refusing to run: uid is not 0"
+while [ $# -gt 0 ]; do
+	case $1 in
+	-n | -E | -H | -S | -b | -k | -P | --non-interactive | --preserve-env | --preserve-env=* | --set-home) shift ;;
+	-u) [ $# -ge 2 ] || refuse "-u needs an argument"
+		case $2 in root | 0 | '#0') shift 2 ;; *) refuse "only -u root is supported" ;; esac ;;
+	-uroot | -u0 | --user=root | --user=0) shift ;;
+	--) shift; break ;;
+	-*) refuse "unsupported option $1" ;;
+	*) break ;;
+	esac
+done
+[ $# -gt 0 ] || refuse "no command given"
+exec "$@"

@@ -1,0 +1,88 @@
+ark1668_lcdfb: P2000 diagnostic image: optional deferred probe, started on request.
+
+The driver registers at boot as before, unless ark1668_lcdfb.boot=0 is given;
+then it registers when /sys/module/ark1668_lcdfb/parameters/start is written
+after boot, so a fault can be observed over SSH, netconsole and the stick log
+(how the interrupt-order crash fixed by 0004 was found). init_fbinfo() loses
+__init because probe can run after boot. Applies after 0002.
+
+--- a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c
++++ b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c
+@@ -854,7 +854,8 @@
+ #endif
+ }
+ 
+-static int __init ark1668_lcdfb_init_fbinfo(struct ark1668_lcdfb_info *sinfo)
++/* P2000: not __init, probe can now run after boot. */
++static int ark1668_lcdfb_init_fbinfo(struct ark1668_lcdfb_info *sinfo)
+ {
+ 	struct fb_info *info = sinfo->info;
+ 	int ret = 0;
+@@ -1645,17 +1646,59 @@
+ };
+ //module_platform_driver(ark1668_lcdfb_driver);
+ 
+-static int __init ark1668_lcdfb_init(void)
++/*
++ * P2000: the driver registers at boot unless ark1668_lcdfb.boot=0 is on the
++ * command line. Then it registers only when
++ * /sys/module/ark1668_lcdfb/parameters/start is set to 1 after boot (over
++ * SSH, once networking and logging are up), so a fault in this driver or in
++ * the console attaching to it can be observed instead of hanging early boot.
++ * Never pass start= on the kernel command line: built-in parameters are
++ * parsed before the driver core exists (the handler refuses it then).
++ */
++static bool ark1668_lcdfb_started;
++static bool ark1668_lcdfb_boot = true;
++module_param_named(boot, ark1668_lcdfb_boot, bool, 0444);
++MODULE_PARM_DESC(boot, "0 = do not probe at boot; register later through start=1 (P2000 diagnostic image)");
++
++static int ark1668_lcdfb_start_set(const char *val, const struct kernel_param *kp)
+ {
+-    int ret;
++	bool on;
++	int ret = kstrtobool(val, &on);
++
++	if (ret)
++		return ret;
++	if (!on || ark1668_lcdfb_started)
++		return 0;
++	if (system_state != SYSTEM_RUNNING)
++		return -EBUSY;
++	pr_info("ark1668_lcdfb: registering driver on request\n");
++	ret = platform_driver_register(&ark1668_lcdfb_driver);
++	if (!ret)
++		ark1668_lcdfb_started = true;
++	return ret;
++}
+ 
+-    ret = platform_driver_register(&ark1668_lcdfb_driver);
+-    if (ret != 0) {
+-        printk(KERN_ERR "%s %d: failed to register ark1668_lcdfb_driver\n",
+-            __FUNCTION__, __LINE__);
+-    }
++static const struct kernel_param_ops ark1668_lcdfb_start_ops = {
++	.set = ark1668_lcdfb_start_set,
++	.get = param_get_bool,
++};
++module_param_cb(start, &ark1668_lcdfb_start_ops, &ark1668_lcdfb_started, 0644);
++MODULE_PARM_DESC(start, "Write 1 to register and probe the LCD driver (P2000 diagnostic image)");
+ 
+-    return ret;
++static int __init ark1668_lcdfb_init(void)
++{
++	int ret;
++
++	if (!ark1668_lcdfb_boot) {
++		pr_info("ark1668_lcdfb: not probing at boot; write 1 to /sys/module/ark1668_lcdfb/parameters/start\n");
++		return 0;
++	}
++	ret = platform_driver_register(&ark1668_lcdfb_driver);
++	if (ret)
++		pr_err("ark1668_lcdfb: failed to register the driver (%d)\n", ret);
++	else
++		ark1668_lcdfb_started = true;
++	return ret;
+ }
+ subsys_initcall(ark1668_lcdfb_init);
+ 

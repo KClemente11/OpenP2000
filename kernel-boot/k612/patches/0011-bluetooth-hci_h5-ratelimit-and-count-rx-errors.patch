@@ -1,0 +1,96 @@
+Bluetooth: hci_h5: rate-limit and count dropped receive frames
+
+Every frame hci_h5 drops on reception (too short, out of order, bad header
+checksum, bad SLIP escape, no memory) printed an unlimited bt_dev_err. On
+the P2000 the console is fbcon on an unaccelerated 1280x480x32 framebuffer
+(SCROLL_REDRAW) at loglevel 8, and legacy consoles are written with
+interrupts disabled (kernel/printk/printk.c console_emit_next_record), so
+each message is an interrupt-off window far longer than the 107 us the
+Bluetooth UART's PIO receive path can tolerate at 1.5 Mbaud: a logged loss
+causes further losses (research/bt-uart-rx-loss.md).
+
+- The five per-frame receive errors use bt_dev_err_ratelimited (the shared
+  bt_err_ratelimited state: 10 messages per 5 s, then "callbacks
+  suppressed").
+- Each also increments hdev->stat.err_rx, which hciconfig prints as the RX
+  "errors" count, and the message carries the running total, so the number
+  of dropped frames stays known when messages are suppressed.
+
+No change to the protocol handling itself.
+
+Applies to Linux 6.12.118 after patch 0005, with "git apply". Built, not run
+on hardware.
+
+--- a/drivers/bluetooth/hci_h5.c
++++ b/drivers/bluetooth/hci_h5.c
+@@ -123,6 +123,21 @@
+ 
+ static void h5_reset_rx(struct h5 *h5);
+ 
++/*
++ * A received frame was dropped. Count it in the controller's receive error
++ * statistic (hciconfig "errors") so that losses can be read without the
++ * kernel log: on the P2000 every message reaches an unaccelerated
++ * framebuffer console with interrupts off, which costs more received bytes
++ * than the error itself, hence also the rate limits below.
++ */
++static u32 h5_rx_error(struct hci_uart *hu)
++{
++	if (!hu->hdev)
++		return 0;
++
++	return ++hu->hdev->stat.err_rx;
++}
++
+ static void h5_link_control(struct hci_uart *hu, const void *data, size_t len)
+ {
+ 	struct h5 *h5 = hu->priv;
+@@ -456,14 +471,15 @@
+ 	       H5_HDR_LEN(hdr));
+ 
+ 	if (((hdr[0] + hdr[1] + hdr[2] + hdr[3]) & 0xff) != 0xff) {
+-		bt_dev_err(hu->hdev, "Invalid header checksum");
++		bt_dev_err_ratelimited(hu->hdev, "Invalid header checksum (%u receive errors)",
++				       h5_rx_error(hu));
+ 		h5_reset_rx(h5);
+ 		return 0;
+ 	}
+ 
+ 	if (H5_HDR_RELIABLE(hdr) && H5_HDR_SEQ(hdr) != h5->tx_ack) {
+-		bt_dev_err(hu->hdev, "Out-of-order packet arrived (%u != %u)",
+-			   H5_HDR_SEQ(hdr), h5->tx_ack);
++		bt_dev_err_ratelimited(hu->hdev, "Out-of-order packet arrived (%u != %u, %u receive errors)",
++				       H5_HDR_SEQ(hdr), h5->tx_ack, h5_rx_error(hu));
+ 		set_bit(H5_TX_ACK_REQ, &h5->flags);
+ 		hci_uart_tx_wakeup(hu);
+ 		h5_reset_rx(h5);
+@@ -495,7 +511,8 @@
+ 
+ 	h5->rx_skb = bt_skb_alloc(H5_MAX_LEN, GFP_ATOMIC);
+ 	if (!h5->rx_skb) {
+-		bt_dev_err(hu->hdev, "Can't allocate mem for new packet");
++		bt_dev_err_ratelimited(hu->hdev, "Can't allocate mem for new packet (%u receive errors)",
++				       h5_rx_error(hu));
+ 		h5_reset_rx(h5);
+ 		return -ENOMEM;
+ 	}
+@@ -534,7 +551,8 @@
+ 			byte = &esc;
+ 			break;
+ 		default:
+-			BT_ERR("Invalid esc byte 0x%02hhx", c);
++			bt_dev_err_ratelimited(h5->hu->hdev, "Invalid esc byte 0x%02hhx (%u receive errors)",
++					       c, h5_rx_error(h5->hu));
+ 			h5_reset_rx(h5);
+ 			return;
+ 		}
+@@ -571,7 +589,8 @@
+ 
+ 		if (h5->rx_pending > 0) {
+ 			if (*ptr == SLIP_DELIMITER) {
+-				bt_dev_err(hu->hdev, "Too short H5 packet");
++				bt_dev_err_ratelimited(hu->hdev, "Too short H5 packet (%u receive errors)",
++						       h5_rx_error(hu));
+ 				h5_reset_rx(h5);
+ 				continue;
+ 			}

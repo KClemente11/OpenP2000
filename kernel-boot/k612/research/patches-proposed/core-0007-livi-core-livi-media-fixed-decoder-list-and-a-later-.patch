@@ -1,0 +1,164 @@
+From 19e79718843574d57aa012870148bcb28ccfe9fc Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 15:26:18 +1100
+Subject: [PATCH 07/11] livi-core, livi-media: fixed decoder list and a later
+ device monitor
+
+At start core runs livi-gst-host --probe to learn the decoders and
+gst-device-monitor-1.0 to list the audio devices. Each is a GStreamer
+start; on a slow single-core CPU with an empty registry cache the probe
+alone ran into its 10 s timeout, both while the phone was connecting
+over Bluetooth and Wi-Fi.
+
+- LIVI_GST_CODECS=<json> answers probe_codecs with this decoder list in
+  the probe's own format (codecs left out count as absent) and starts no
+  probe process. An unreadable value falls back to the probe.
+- LIVI_AUDIO_DEVICE_MONITOR=0 never starts the device monitor;
+  LIVI_AUDIO_DEVICE_MONITOR_DELAY_S=<s> starts it that much later.
+
+Defaults unchanged: probe and monitor at once.
+---
+ DEBUGGING.md                                 |  3 ++
+ native/crates/livi-core/src/audio_devices.rs | 47 ++++++++++++++++++++
+ native/crates/livi-media/src/gst_host.rs     | 37 +++++++++++++++
+ 3 files changed, 87 insertions(+)
+
+diff --git a/DEBUGGING.md b/DEBUGGING.md
+index 0192652b..c95526fd 100644
+--- a/DEBUGGING.md
++++ b/DEBUGGING.md
+@@ -48,6 +48,9 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
+ | `LIVI_GST_SWDEC=1`          | Force software decoding (avdec_*), bypassing the hardware decoder. Use it to tell a broken hardware decoder apart from a broken stream.                                                                                                                           |
+ | `LIVI_GST_SINK=<element>`   | Override the video sink (default `waylandsink` on Linux).                                                                                                                                                                                                         |
+ | `LIVI_GST_PRELOAD=<lib.so>` | LD_PRELOAD a library into the gst-host child only.                                                                                                                                                                                                                |
++| `LIVI_GST_CODECS=<json>` | Use this decoder list instead of running `livi-gst-host --probe` at start, in the probe's format, e.g. `{"h264":{"hw":true,"sw":true}}`; codecs left out count as absent. |
++| `LIVI_AUDIO_DEVICE_MONITOR=0` | Do not run `gst-device-monitor-1.0` (the audio device lists stay empty). |
++| `LIVI_AUDIO_DEVICE_MONITOR_DELAY_S=<s>` | Start `gst-device-monitor-1.0` that many seconds after core starts. |
+ 
+ ### Compositor and Wayland
+ 
+diff --git a/native/crates/livi-core/src/audio_devices.rs b/native/crates/livi-core/src/audio_devices.rs
+index 41bf5904..e7dc2b85 100644
+--- a/native/crates/livi-core/src/audio_devices.rs
++++ b/native/crates/livi-core/src/audio_devices.rs
+@@ -285,7 +285,42 @@ async fn watch(hub: &Hub, gst: Option<&Path>) -> bool {
+     true
+ }
+ 
++#[derive(Debug, PartialEq)]
++enum Start {
++    Now,
++    After(Duration),
++    Never,
++}
++
++/// `LIVI_AUDIO_DEVICE_MONITOR=0` never starts the device monitor (the device lists stay
++/// empty); `LIVI_AUDIO_DEVICE_MONITOR_DELAY_S=<seconds>` starts it that much later, so that
++/// its GStreamer start does not compete with a phone connecting at boot. Default: at once.
++fn start_of(monitor: Option<&str>, delay_s: Option<&str>) -> Start {
++    if monitor.is_some_and(|v| v.trim() == "0") {
++        return Start::Never;
++    }
++    match delay_s.and_then(|v| v.trim().parse::<u64>().ok()) {
++        Some(s) if s > 0 => Start::After(Duration::from_secs(s)),
++        _ => Start::Now,
++    }
++}
++
+ pub async fn follow(hub: Arc<Hub>, gst: Option<PathBuf>) {
++    let var = |name: &str| std::env::var(name).ok();
++    match start_of(
++        var("LIVI_AUDIO_DEVICE_MONITOR").as_deref(),
++        var("LIVI_AUDIO_DEVICE_MONITOR_DELAY_S").as_deref(),
++    ) {
++        Start::Now => {}
++        Start::After(wait) => {
++            println!("[audio] {MONITOR} starts in {} s", wait.as_secs());
++            tokio::time::sleep(wait).await;
++        }
++        Start::Never => {
++            println!("[audio] {MONITOR} is off, the device lists stay empty");
++            return;
++        }
++    }
+     refresh(&hub, gst.as_deref()).await;
+     while watch(&hub, gst.as_deref()).await {
+         tokio::time::sleep(RESTART_DELAY).await;
+@@ -312,6 +347,18 @@ mod tests {
+         devices.iter().map(|d| d.id.as_str()).collect()
+     }
+ 
++    #[test]
++    fn the_monitor_starts_at_once_later_or_never() {
++        assert_eq!(start_of(None, None), Start::Now);
++        assert_eq!(start_of(Some("1"), Some("0")), Start::Now);
++        assert_eq!(start_of(None, Some("x")), Start::Now);
++        assert_eq!(
++            start_of(None, Some(" 45 ")),
++            Start::After(Duration::from_secs(45))
++        );
++        assert_eq!(start_of(Some("0"), Some("45")), Start::Never);
++    }
++
+     #[test]
+     fn devices_come_from_the_monitor_listing() {
+         let sinks = parse(SINKS, Kind::Sink);
+diff --git a/native/crates/livi-media/src/gst_host.rs b/native/crates/livi-media/src/gst_host.rs
+index 7ec8994e..0c67e3bf 100644
+--- a/native/crates/livi-media/src/gst_host.rs
++++ b/native/crates/livi-media/src/gst_host.rs
+@@ -652,7 +652,32 @@ fn log_file(path: &std::path::Path) -> Option<std::fs::File> {
+     std::fs::File::create(path).ok()
+ }
+ 
++/// `LIVI_GST_CODECS`: the decoders as `livi-gst-host --probe` would print them, for example
++/// `{"h264":{"hw":true,"sw":true},"h265":{"hw":false,"sw":false}}`. When it is set to a JSON
++/// object, [`probe_codecs`] answers with it and starts no probe process (a GStreamer start
++/// with a full plugin scan, which can take seconds on a slow CPU). Codecs left out count as
++/// absent. Anything else falls back to the probe.
++pub const CODECS_ENV: &str = "LIVI_GST_CODECS";
++
++fn fixed_codecs(var: Option<&str>) -> Option<serde_json::Value> {
++    let text = var?.trim();
++    if text.is_empty() {
++        return None;
++    }
++    match serde_json::from_str::<serde_json::Value>(text) {
++        Ok(v) if v.is_object() => Some(v),
++        _ => {
++            eprintln!("[core] {CODECS_ENV} is not a JSON object, probing instead");
++            None
++        }
++    }
++}
++
+ pub async fn probe_codecs(launch: &Launch) -> Option<serde_json::Value> {
++    if let Some(fixed) = fixed_codecs(std::env::var(CODECS_ENV).ok().as_deref()) {
++        println!("[core] gst-host codecs fixed by {CODECS_ENV}, no probe");
++        return Some(fixed);
++    }
+     let run = tokio::process::Command::new(&launch.bin)
+         .arg("--probe")
+         .envs(launch.env.iter().map(|(k, v)| (k, v)))
+@@ -716,6 +741,18 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn fixed_codecs_take_the_place_of_the_probe() {
++        let set = r#"{"h264":{"hw":true,"sw":true},"h265":{"hw":false,"sw":false}}"#;
++        let fixed = fixed_codecs(Some(set)).unwrap();
++        assert_eq!(fixed["h264"]["hw"], serde_json::Value::Bool(true));
++        assert_eq!(fixed["h265"]["sw"], serde_json::Value::Bool(false));
++        assert!(fixed_codecs(None).is_none());
++        assert!(fixed_codecs(Some("  ")).is_none());
++        assert!(fixed_codecs(Some("h264")).is_none());
++        assert!(fixed_codecs(Some("[1]")).is_none());
++    }
++
+     fn host(dir: &TempDir) -> GstHost {
+         GstHost::new(dir.0.join("gst.sock"))
+     }
+-- 
+2.50.1 (Apple Git-155)
+

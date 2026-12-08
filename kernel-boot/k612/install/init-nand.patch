@@ -1,0 +1,278 @@
+--- install/init (initramfs/init + install/init.patch)
++++ install/init-nand (made by install/inner.sh)
+@@ -19,6 +19,45 @@
+ #   still no root after about 18 s. Otherwise the autostart hands the screen
+ #   from the picture to the UI.
+ #
++# NAND-ROOT variant (zImage-install-nand; install/init-nand.patch on top of
++# the install init; research/install-nand-kernel.md). In addition:
++# - the root comes from NAND first: the kernel has attached UBI on mtd6
++#   read-only and made the ubiblock device of the volume named on its command
++#   line; /lib/p2000/nand-root.sh checks it (static, not corrupted, squashfs,
++#   /etc/p2000-root) and mounts it under the same RAM overlay as the stick
++#   root. If that fails, the stick's p2000-root.sqsh is used exactly as in
++#   the install kernel (stick_root_up below is its root_up, unchanged);
++# - if USB storage shows up within a second, the NAND root waits for that
++#   stick (polled every 0.25 s; at most 15 s, 3 s for a USB disk without a
++#   FAT file system), so that its switches (p2000-nand-root.off,
++#   p2000-autostart.off), settings and saved state apply from the start;
++# - at the stick mount the root comes first: the boot logs (kmsg.log,
++#   coldboot.txt) are written to the stick before it only with p2000-diag.on,
++#   otherwise once the autostart is done (stick_logs_tick);
++# - the update rule also renames an update holding "kernel" and "filesystem"
++#   (make-stick.sh install-root) once the NAND volume in use is the stick's
++#   rootfs.img (nand_update_hygiene in nand-root.sh);
++# - a line on the screen says which root is in use (/run/p2000-root.src);
++# - p2000-state.tar on the stick (written by "p2000-state save") is restored
++#   into the RAM overlay before the autostart. NAND is never written.
++# - without a carry archive from kboot or from a stick present at start, the
++#   carry is built in RAM from the unit's own flash, read only: the SSH host
++#   key and login from userdata (mtd7), the access point template, Dropbear
++#   and the DHCP settings from the stock root while mtd6 holds it, both UBIFS
++#   mounted -o ro on read-only UBI devices (/lib/p2000/flash-carry.sh,
++#   research/cold-start-credentials.md), else from the copy of those stock
++#   files in our root image in use (/usr/share/p2000-stock, read-only;
++#   research/stick-free-install.md). Its carry_start replaces the one
++#   above: one network start per boot, a later stick changes nothing.
++# - a diagnostic record in RAM from boot (/lib/p2000/diag.sh), saved to any
++#   FAT stick plugged in while the unit runs (p2000-diag/runN/, masked: no
++#   addresses, no secrets; polled every 5 s once init is quiet), and the
++#   access point's watcher with a bounded recovery (/lib/p2000/wifi-watch.sh;
++#   research/wifi-recovery-and-diag.md). With the NAND root in use init goes
++#   quiet once the network has started; it no longer waits about two
++#   minutes for a stick it does not need. A stick that is pulled while the
++#   NAND root is in use is unmounted, so the next one gets a record too.
++#
+ # - Shows on the panel what the kernel found, then a heartbeat every 6 s while
+ #   the system starts.
+ # - If kboot passed the unit's carry archive (initrd, unpacked to /carry), it
+@@ -122,21 +161,13 @@
+ 	# The unit's udhcpd.conf keeps leases in /data (RAM here: no NAND driver).
+ 	mkdir -p /data && touch /var/lib/misc/udhcpd.leases /data/udhcpd.leases
+ 	udhcpd $c/udhcpd.conf || say "udhcpd failed to start"
+-	mkdir -p /root/.ssh && chmod 700 /root /root/.ssh
+-	cp $c/authorized_keys /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys
+-	# The owner Dropbear build reads its password hash from exactly this path
+-	# and requires root:root, directory 0700, file 0600 with one link.
+-	if [ -f $c/owner.credential ]; then
+-		mkdir -m 700 /data/p2000-ssh
+-		cp $c/owner.credential /data/p2000-ssh/owner.credential
+-		chmod 600 /data/p2000-ssh/owner.credential
+-		say "owner SSH credential in place"
+-	fi
+-	# Same options as the stock unit (-j -k -T 3): no port forwarding, at most
+-	# three auth attempts, the unit's own host key. Login is the owner build's.
+-	$c/dropbear -E -j -k -T 3 -r $c/hostkey -p "$addr:22" -P /var/run/dropbear.pid 2>> /var/log/dropbear.log ||
+-		{ say "dropbear failed to start (see dropbear log on the stick)"; return 1; }
+-	say "SSH ready on $addr:22 at $(uptime_s) s (same host key as the stock system)"
++	# NAND variant: SSH is off by default and switched in Settings > SSH
++	# access; /bin/p2000-ssh decides (the user's saved choice, a stick switch
++	# p2000-ssh.on/.off, a unit provisioned before the page) and starts
++	# Dropbear (same options as the stock unit) only when SSH is on. Its
++	# outcome never fails the network: the access point serves CarPlay.
++	p2000-ssh boot || say "SSH: p2000-ssh boot failed (exit $?)"
++	return 0
+ }
+ 
+ # The update hygiene rule (stick_hygiene) and the restart handler: without it
+@@ -179,8 +210,8 @@
+ # p2000-root.sqsh is in the stick's top directory, mount it read-only under a
+ # RAM overlay at /newroot, with this system's /dev, /proc and /sys inside.
+ # p2000-autostart (below) starts the services in it; "p2000-root CMD..." runs
+-# a command there.
+-root_up() {
++# a command there. (NAND-root variant: called by root_up in nand-root.sh.)
++stick_root_up() {
+ 	img=/mnt/p2000-root.sqsh
+ 	[ -f "$img" ] || { say "no p2000-root.sqsh on the stick: no stick root this boot"; return 0; }
+ 	mkdir -p /r/ro /r/rw /newroot
+@@ -261,6 +292,15 @@
+ 		echo none > /run/p2000-net.status
+ 	fi
+ }
++# NAND variant: the cold-start carry from the flash (flash-carry.sh) and its
++# carry_start, which replaces the one above from here on.
++. /lib/p2000/flash-carry.sh
++# NAND variant: the RAM record and the access point's watcher, from here on.
++. /lib/p2000/diag.sh
++. /lib/p2000/wifi-watch.sh
++diag_init
++diag_note "init: started; root and network next"
++wifi_watch_start
+ [ -d /carry ] && carry_start
+ # p2000-carry.cpio in the stick's top directory: the same newc archive kboot
+ # passes (carry/hostapd.conf, hostkey, ...; k419/carry.sh) but without the
+@@ -313,8 +353,45 @@
+ # stick_state: the USB disk's SCSI state ("running" while it works), without
+ # a child process.
+ stick_state() { st=; read -r st 2>/dev/null < "/sys/block/$disk/device/state"; echo "$st"; }
+-# Mount the first FAT stick, write the first small file and the kernel log,
+-# then the stick root (root_up). Sets dir; leaves it empty if there is none.
++# Mount the first FAT stick, then the root (root_up: NAND first, else the
++# stick root), the update rule, the carry and the autostart. Sets dir; leaves
++# it empty if there is none. NAND variant: the boot logs (kmsg.log,
++# coldboot.txt) go to the stick before the root only with p2000-diag.on;
++# otherwise once the autostart is done (stick_logs_tick), so a normal boot
++# mounts its root at once (about 6 s of line-by-line -o sync writes came
++# first before: docs/KERNEL_612.md, trimmed root, 2026-12-06).
++logs_pending=
++# hot: the stick in /mnt came after the NAND root was in use (diag.sh)
++hot=
++stick_logs() {
++	mkdir -p "$dir"
++	# A small write first: if writing to the stick is what
++	# fails, the screen shows how far this got.
++	echo "run started at $stick_t s, logs saved at $(uptime_s) s" > "$dir/started.txt"; sync
++	say "stick: first write done"
++	# One line per write: on 2026-11-22 a 23-byte file reached
++	# the stick but a whole-log write never did, so nothing
++	# here depends on a large transfer.
++	dmesg | while IFS= read -r l; do echo "$l" >> "$dir/kmsg.log"; done; sync
++	say "stick: kernel log saved ($(wc -c < "$dir/kmsg.log") bytes)"
++	: >> "$dir/coldboot.txt"
++	dmesg | grep 'p2000-coldboot' | while IFS= read -r l; do echo "$l" >> "$dir/coldboot.txt"; done; sync
++	say "stick: cold-boot register log saved ($(($(wc -l < "$dir/coldboot.txt"))) lines)"
++}
++# The deferred save: once the autostart has finished (its status ends in
++# "done"), or there is no root or no autostart, or after ~2 minutes.
++stick_logs_tick() {
++	[ -n "$logs_pending" ] && [ -n "$dir" ] || return 0
++	grep -q '^[0-9.]* done ' /run/p2000-autostart.status 2>/dev/null || [ ! -f /newroot/etc/p2000-root ] ||
++		[ -e /mnt/p2000-autostart.off ] || [ "$n" -ge 60 ] || return 0
++	logs_pending=
++	if [ "$(stick_state)" = running ]; then
++		stick_logs
++		diag_save "$dir" && say "stick: diagnostic record saved ($diag_files files)"
++	else
++		say "stick: not running, boot logs not saved"
++	fi
++}
+ stick_mount() {
+ 	for d in /dev/sd[a-z][1-9] /dev/sd[a-z]; do
+ 		[ -b "$d" ] || continue
+@@ -330,23 +407,15 @@
+ 			fi
+ 			disk=${d##*/}
+ 			disk=${disk%%[0-9]*}
++			stick_t=$(uptime_s)
+ 			i=1
+ 			while [ -e "/mnt/p2000-diag/run$i" ]; do i=$((i + 1)); done
+ 			dir=/mnt/p2000-diag/run$i
+-			mkdir -p "$dir"
+-			# A small write first: if writing to the stick is what
+-			# fails, the screen shows how far this got.
+-			echo "run started at $(uptime_s) s" > "$dir/started.txt"; sync
+-			say "stick: first write done"
+-			# One line per write: on 2026-11-22 a 23-byte file reached
+-			# the stick but a whole-log write never did, so nothing
+-			# here depends on a large transfer.
+-			dmesg | while IFS= read -r l; do echo "$l" >> "$dir/kmsg.log"; done; sync
+-			say "stick: kernel log saved ($(wc -c < "$dir/kmsg.log") bytes)"
+-			: >> "$dir/coldboot.txt"
+-			dmesg | grep 'p2000-coldboot' | while IFS= read -r l; do echo "$l" >> "$dir/coldboot.txt"; done; sync
+-			say "stick: cold-boot register log saved ($(($(wc -l < "$dir/coldboot.txt"))) lines)"
++			# plugged in while the NAND root runs: the RAM record goes to it
++			# (diag_hot_save below), not the line-by-line boot logs
++			hot=; [ "${root_src:-}" = nand ] && hot=1
+ 			if [ "$diag" = 1 ]; then
++				stick_logs
+ 				# Stop at the first failed write or when the stick leaves the
+ 				# "running" state: on 2026-11-22 every storage error line was
+ 				# written back to the failing stick, which caused more errors.
+@@ -355,17 +424,30 @@
+ 					echo "$l" >> "$dir/kmsg.log" || break
+ 				done < /proc/kmsg
+ 				echo "p2000-612: stick logging stopped (write failed or stick not running)" > /dev/kmsg) 2>/dev/null &
++				say "logging to $d as p2000-diag/run$i"
++			elif [ -n "$hot" ]; then
++				say "stick $d plugged in: saving the diagnostic record to p2000-diag/run$i"
++			else
++				logs_pending=1
++				say "stick $d mounted; boot logs to p2000-diag/run$i once the autostart is done (p2000-diag.on: at once)"
+ 			fi
+-			say "logging to $d as p2000-diag/run$i"
+-			# update -> update.done, whatever the autostart switches say.
+-			r=$(stick_hygiene)
++			# The root first (the update rule for a root flash and our
++			# root's copy of the stock files need to know it); the
++			# autostart last, after the carry has started.
++			root_up; ru=$?
++			# update -> update.done, whatever the autostart switches say
++			# (nand_update_hygiene: also the kernel+filesystem flash).
++			r=$(nand_update_hygiene)
+ 			echo "$r" > /run/p2000-update.status
+ 			say "stick: update $r"
+-			if [ ! -f /run/p2000-net.status ] && [ ! -d /carry ]; then
++			if [ ! -f /run/p2000-net.status ] && [ ! -d /carry ] && [ ! -e /run/p2000-carry.started ]; then
+ 				carry_from_stick
+ 				carry_start
+ 			fi
+-			root_up && autostart
++			[ "$ru" = 0 ] && autostart
++			# a stick that comes after the autostart: its logs now
++			stick_logs_tick
++			[ -z "$hot" ] || diag_hot_save
+ 			return 0
+ 		fi
+ 	done
+@@ -389,23 +471,36 @@
+ 		say "stick: logging done; remount refused, $dev stays mounted -o sync"
+ 	fi
+ }
++# NAND root (nand-root.sh): root_up prefers it; nand_boot starts it now
++# unless a stick is coming, nand_tick once that stick is in or the wait is over.
++. /lib/p2000/nand-root.sh
++nand_boot
+ n=0
+ while :; do
+ 	n=$((n + 1))
+-	if [ -z "$dir" ] && stick_mount && [ "$quiet" = 1 ]; then
++	if [ -z "$dir" ] && stick_mount && [ "$quiet" = 1 ] && [ -z "$hot" ]; then
+ 		# A stick inserted after init went quiet.
+ 		stick_settle
+ 	fi
++	nand_tick
++	carry_tick
++	stick_logs_tick
++	# a stick pulled while the NAND root runs: forget it (diag.sh)
++	diag_gone
+ 	if [ "$diag" = 1 ]; then
+ 		if [ -n "$dir" ] && [ "$n" -le 150 ] && [ "$(stick_state)" = running ]; then
+ 			collect "$dir/snap-$(printf %03d "$n").txt"
+ 			sync
+ 		fi
+-	elif [ "$quiet" = 0 ] && { [ -f /run/p2000-net.status ] || [ "$n" -ge 60 ]; } && { [ -n "$dir" ] || [ "$n" -ge 60 ]; }; then
+-		# Start-up is over: the stick root is mounted (or there is no
+-		# stick after ~2 minutes) and the network is up or has given up.
++	elif [ "$quiet" = 0 ] && [ -z "$logs_pending" ] && { [ -f /run/p2000-net.status ] || [ "$n" -ge 60 ]; } &&
++	     { [ -n "$dir" ] || [ -n "$root_src" ] || [ "$n" -ge 60 ]; }; then
++		# Start-up is over: a root is in use (NAND or stick; without
++		# either, after ~2 minutes) and the network is up or has given up.
++		# (The NAND root needs no stick: before 2026-12-06 init waited
++		# the install kernel's ~2 minutes for one, "init quiet at 135 s".)
+ 		quiet=1
+-		[ -n "$dir" ] && stick_settle
++		diag_note "init: quiet (network status $(cat /run/p2000-net.status 2>/dev/null || echo 'not finished'))"
++		[ -n "$dir" ] && [ -z "$hot" ] && stick_settle
+ 		read -r net 2>/dev/null < /run/p2000-net.status || net="not finished"
+ 		say "init quiet at $(uptime_s) s (network status $net, stick ${dir:-not mounted}); p2000.diag=1 keeps the diagnostics"
+ 		echo "init quiet at $(uptime_s) s: network status $net, stick ${dir:-not mounted}"
+@@ -419,7 +514,9 @@
+ 		# stick. Without a stick root the banner stays the last thing on
+ 		# the screen.
+ 		[ -f /newroot/etc/p2000-root ] || no_root_banner
+-		sleep 60
++		# NAND variant: up to 60 s, polled every 5 s for a stick plugged
++		# in or pulled (diag.sh)
++		diag_quiet_sleep 60
+ 		continue
+ 	fi
+ 	if [ $((n % 3)) -eq 0 ]; then
+@@ -437,5 +534,6 @@
+ 		if [ ! -f /newroot/etc/p2000-root ] && [ $((n % 15)) -eq 3 ]; then no_root_banner; fi
+ 		mirror
+ 	fi
+-	sleep 2
++	# (nand_tick has just polled for a stick for 2 s while one is awaited)
++	nand_waiting || sleep 2
+ done

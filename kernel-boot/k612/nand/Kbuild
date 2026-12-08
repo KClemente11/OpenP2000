@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 Yoni Gozman
+# Out-of-tree build: make -C <linux-6.12.118> O=<spike build tree> M=$PWD W=1 modules
+obj-m := ark_nand_ro.o
+ccflags-y := -Werror

@@ -1,0 +1,82 @@
+{
+  "format": 1,
+  "date": "2026-11-15",
+  "status": "bt-iap-connect works on the unit: the 5 s iAP2 wait is gone; one car boot measured",
+  "carplay_log_switch": {
+    "switch": "/data/p2000-tuning/carplay-log (one-shot, renamed .used)",
+    "output": "/tmp/p2000-carplay.log, each line prefixed with CLOCK_MONOTONIC seconds, capped at 2 MiB",
+    "mechanism": "the launcher gives carplay a pseudo-terminal (Unix98, then BSD, then a pipe) read by a detached timestamping helper; carplay's freopen of /dev/ttyS0 is neutralised by the preload",
+    "verified_on_unit": "a test program calling freopen(\"/dev/ttyS0\") then printing, run through a test build of the launcher, logged both lines with timestamps one second apart",
+    "volume": "carplay wrote 18 KB (322 lines) in this boot; normally that goes to the 115200-baud console (~1.6 s of line time per boot). The handshake with logging redirected took about as long as without (7.15 s vs 7.27 s), so the console cost on the handshake is small."
+  },
+  "car_boot_2026_11_15": {
+    "switches": "bt-early-service, bt-early-window, bt-fast-connect, carplay-log, wifi-trace",
+    "timeline_s_since_boot": {
+      "phone Bluetooth (HFP) connected": 20.58,
+      "UI requestCarplayWirelessHandler / carplay start": "21.53 / 21.54",
+      "AirPlay server started, _airplay._tcp registered on port 7000": 21.67,
+      "iAP2 accessory side ready ('start server!')": 21.66,
+      "iAP2 link over Bluetooth connected (arkmicro_connect bConnected=1)": 26.66,
+      "StartIdentification / IdAccepted": "26.68 / 26.70",
+      "MFi certificate sent / challenge / Auth Succeeded": "26.82 / 27.15 / 27.20",
+      "Wi-Fi information sent to the phone": 27.27,
+      "Bonjour browse found the phone's _carplay-ctrl._tcp": 27.28,
+      "CarPlayControl connected to the phone": 27.68,
+      "phone connected to AirPlay port 7000 (pair-verify 1/2)": "27.72 / 27.78-27.90",
+      "AirPlay Setup, session started": 28.23,
+      "first video frame, carplay linked": "28.66 / 28.69"
+    },
+    "finding": "Of the ~7.1 s from the CarPlay start request to the link, 5.0 s (21.66 -> 26.66) pass before the phone opens the iAP2 channel over Bluetooth, 6.1 s after its HFP connection. Nothing in the UI or carplay logs happens in that window. iAP2 identification and MFi authentication then take 0.5 s, and Wi-Fi handover, Bonjour, pairing and AirPlay setup another 1.5 s.",
+    "accessory_initiated_iap2": "blueware supports +IAPCONN/+IAPSTAT/+IAPDISC (and +AAPCONN for Android Auto), but no vendor component sends IAPCONN; libiap2link only opens /dev/socket/goc_rfcom (-> /dev/bw_iap). The iAP2 connection is left to the phone.",
+    "other_observations": [
+      "The Wi-Fi trace was missing in both bt-fast-connect boots with the log: the first wrapper instance is stopped ~0.4 s after it starts, apparently before the tracer's first write, and the tracer did not survive. Not yet investigated.",
+      "The unit's Wi-Fi passphrase appears in carplay's log; the log lives in RAM only and is not committed."
+    ]
+  },
+  "next_candidates": [
+    "Send AT+IAPCONN (accessory-initiated iAP2) through the UI's Bluetooth adapter right after the phone's HFP connection, behind a trial switch, and measure whether the 5 s wait shrinks.",
+    "Keep carplay's output off the serial console permanently (small gain)."
+  ],
+  "iap_connect_trial": {
+    "idea": "send AT+IAPCONN=<phone address> through the UI's own BlueToothAdapter_Blueware::writeCommand (vtable slot 0x74, as onConnectDevice uses for HFPCONN) right after BlueToothAdapter::blueToothConnected, so the unit opens the iAP2 channel instead of waiting ~5 s for the phone; switch /data/p2000-tuning/bt-iap-connect",
+    "r3_incident_2026_11_15": {
+      "symptom": "Bluetooth and Wi-Fi came up, the phone connected over Bluetooth (phone type AppleInc. at 20.10 s), but the UI never logged \"Bluetooth connected\" and CarPlay did not start.",
+      "cause": "The preload interposes BlueToothAdapter::blueToothConnected and forwarded it with dlsym(RTLD_NEXT). libBlueTooth is a plugin loaded with dlopen, outside the global scope, so RTLD_NEXT returned NULL and the signal was silently dropped, on every boot, whether or not the trial was armed.",
+      "fix": "The original is found by walking the loaded objects (dl_iterate_phdr) for the one other than the preload that defines the symbol; if none is found the failure is logged. A first fix using the caller's return address failed because the emitting call can be a tail call."
+    },
+    "r4_car_boot": "Signal forwarding fixed (UI logged Bluetooth connected, CarPlay linked at 28.55 s), but no AT+IAPCONN was sent: the adapter symbols were looked up with dlsym(RTLD_DEFAULT), which cannot see the plugin either. iAP2 again waited 5.0 s.",
+    "r5_car_boot": "Adapter symbols resolved from the plugin; the request was skipped because blueToothConnected carries the phone name (4 characters), not its address. CarPlay linked at 30.43 s.",
+    "r6_car_boot_2026_11_15": {
+      "switches": "bt-early-service, bt-early-window, bt-fast-connect, bt-iap-connect, carplay-log",
+      "timeline_s_since_boot": {
+        "AT+HFPCONN": 18.51,
+        "phone Bluetooth connected": 22.05,
+        "AT+IAPCONN sent": 22.06,
+        "requestCarplayWirelessHandler / carplay start": "23.03 / 23.03",
+        "carplay iAP2 server ready": 23.16,
+        "iAP2 link connected": 23.23,
+        "StartIdentification": 23.25,
+        "Auth Succeeded": 23.75,
+        "AirPlay session started": 24.66,
+        "CarPlay linked": 25.12
+      },
+      "comparison": {
+        "iAP2 link after carplay ready": {
+          "without": "4.98-5.00 s (r2, r5 boots)",
+          "with": "0.07 s"
+        },
+        "CarPlay link after phone Bluetooth": {
+          "without": "~8 s (8.1 r5, 8.0 r2-log boot)",
+          "with": "3.07 s"
+        },
+        "CarPlay link after boot": {
+          "without, same trials otherwise": "28.55 (r4), 30.43 (r5)",
+          "with": 25.12
+        }
+      },
+      "note": "The phone connected over Bluetooth at 22.05 s, later than in most boots (20.4-21.4 s); the HFP connection time varies by boot and is now the larger remaining variable.",
+      "all_trials_confirmed": true
+    }
+  },
+  "note": "Recorded while the unit ran its original vendor firmware with experimental changes that have since been removed from this repository. Build identities, file hashes and local paths were removed; measurements and findings are kept as research."
+}

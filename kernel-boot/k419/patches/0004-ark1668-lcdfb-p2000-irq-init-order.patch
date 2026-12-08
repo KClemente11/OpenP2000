@@ -1,0 +1,53 @@
+ark1668_lcdfb: initialise interrupt state before request_irq; mask the controller first.
+
+After a warm handover from the vendor kernel the frame interrupt is enabled and
+pending (INT_CTL 0x189, INT_STATUS 0x33). It fired inside request_irq(), before
+INIT_WORK()/init_waitqueue_head(), and the handler dereferenced NULL (seen over
+netconsole, 2026-11-18). Applies after 0003.
+
+--- a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c
++++ b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c
+@@ -1464,6 +1464,21 @@
+ 	if (pdata->lcdcon_is_backlight)
+ 		init_backlight(sinfo);
+ 
++	/*
++	 * P2000: everything the interrupt handler touches must exist before the
++	 * handler is installed. After a warm handover from the vendor kernel the
++	 * frame interrupt is still enabled and pending (INT_CTL 0x189,
++	 * INT_STATUS 0x33), so it fires inside request_irq(); the handler then
++	 * woke an uninitialised wait queue (NULL dereference). Mask and clear
++	 * the controller's interrupts first; set_par() enables the frame
++	 * interrupt again.
++	 */
++	INIT_WORK(&sinfo->task, ark1668_lcdfb_task);
++	init_waitqueue_head(&sinfo->vsync_waitq);
++	ark1668_lcdc_funcs_init(sinfo);
++	lcdc_writel(sinfo, ARK1668_LCDC_INT_CTL, 0);
++	lcdc_writel(sinfo, ARK1668_LCDC_INT_STATUS, 0);
++
+ 	/* interrupt */
+ 	ret = request_irq(sinfo->irq_base, ark1668_lcdfb_interrupt, 0, pdev->name, info);
+ 	if (ret) {
+@@ -1471,11 +1486,7 @@
+ 		goto unmap_sysreg;
+ 	}
+ 
+-	/* Some operations on the LCDC might sleep and
+-	 * require a preemptible task context */
+-	INIT_WORK(&sinfo->task, ark1668_lcdfb_task);
+-
+-	init_waitqueue_head(&sinfo->vsync_waitq);
++	/* P2000: the work item and wait queue are initialised before request_irq(). */
+ 
+ 	ret = ark1668_lcdfb_init_fbinfo(sinfo);
+ 	if (ret < 0) {
+@@ -1483,8 +1494,6 @@
+ 		goto unregister_irqs;
+ 	}
+ 
+-	ark1668_lcdc_funcs_init(sinfo);
+-
+ 	ret = ark1668_lcdc_dev_init(sinfo);
+ 	if (ret < 0) {
+ 		dev_err(dev, "init lcdc dev failed: %d\n", ret);

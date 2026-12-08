@@ -1,0 +1,419 @@
+From c3a8c71981ec57e75ae9865be81db2316742ad9c Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 11:59:19 +1100
+Subject: [PATCH 2/2] UI: "Connecting to <phone>" overlay while a session waits
+ for its picture
+
+Shown over every page from the moment core reports a phone session (sessions.active) until the projection is in front, the session is lost, Back is pressed, or 20 s pass. The --core loop steps the spinner every 100 ms only while it is visible; the overlay has no touch area. Simulator command {"connecting":"name","frame":n} for screenshots. No change to core protocol.
+---
+ .../livi-ui/examples/openmmi/connecting.rs    | 175 ++++++++++++++++++
+ .../livi-ui/examples/openmmi/core_link.rs     |   2 +
+ .../livi-ui/examples/openmmi_simulator.rs     |  43 +++++
+ native/crates/livi-ui/ui/app.slint            |   9 +-
+ native/crates/livi-ui/ui/overlays.slint       |  47 +++++
+ 5 files changed, 275 insertions(+), 1 deletion(-)
+ create mode 100644 native/crates/livi-ui/examples/openmmi/connecting.rs
+
+diff --git a/native/crates/livi-ui/examples/openmmi/connecting.rs b/native/crates/livi-ui/examples/openmmi/connecting.rs
+new file mode 100644
+index 00000000..fae38cea
+--- /dev/null
++++ b/native/crates/livi-ui/examples/openmmi/connecting.rs
+@@ -0,0 +1,175 @@
++// SPDX-FileCopyrightText: 2026 Yoni Gozman
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! The "Connecting to <phone>" overlay of the `--core` UI: when it shows,
++//! how it spins and fades, and when it gives up. Nothing here draws.
++//!
++//! It needs no new message from core. A phone session that core reports
++//! (`state.sessions.active`) but whose picture is not yet in front is
++//! `core_link::Look::Connected`; the overlay shows for that, and ends when the
++//! picture is there (`Streaming`), the session is gone (`None`: the phone
++//! left, or the connection failed), the user presses Back, or `TIMEOUT` has
++//! passed. A session that never gets its picture shows the overlay once, not
++//! again until the next session.
++//!
++//! The simulator's animation clock only moves when a frame is drawn, so the
++//! spinner is stepped here, `TICK` apart, and only while it is visible: the
++//! loop is otherwise idle.
++
++use std::time::{Duration, Instant};
++
++use super::core_link::Look;
++
++/// A session without a picture after this long is given up on.
++pub const TIMEOUT: Duration = Duration::from_secs(20);
++/// Spinner step: 10 frames a second, eight positions.
++pub const TICK: Duration = Duration::from_millis(100);
++/// Fade-out length in ticks.
++const FADE: u8 = 4;
++
++#[derive(Debug, Default)]
++pub struct Connecting {
++    /// When this session was first seen without a picture.
++    since: Option<Instant>,
++    /// Back was pressed: stays hidden for this session.
++    done: bool,
++    /// 0 hidden .. `FADE` fully shown.
++    level: u8,
++    frame: u32,
++}
++
++impl Connecting {
++    /// Core's state changed: `look` is how the phone is now shown.
++    pub fn follow(&mut self, look: Look, now: Instant) {
++        match look {
++            Look::Connected => {
++                self.since.get_or_insert(now);
++            }
++            // The picture is there, or there is no session (any more).
++            Look::Streaming | Look::None => {
++                self.since = None;
++                self.done = false;
++            }
++        }
++        if self.wanted(now) {
++            self.level = FADE;
++        }
++    }
++
++    /// Back dismisses it; the key still goes where it would have.
++    pub fn dismiss(&mut self) {
++        if self.since.is_some() {
++            self.done = true;
++        }
++    }
++
++    fn wanted(&self, now: Instant) -> bool {
++        self.since
++            .is_some_and(|s| !self.done && now.duration_since(s) < TIMEOUT)
++    }
++
++    /// One `TICK` has passed. Returns whether the overlay changed.
++    pub fn tick(&mut self, now: Instant) -> bool {
++        if self.wanted(now) {
++            self.frame = (self.frame + 1) % 8;
++            self.level = FADE;
++            true
++        } else if self.level > 0 {
++            self.level -= 1;
++            true
++        } else {
++            false
++        }
++    }
++
++    /// Something to step: the caller waits `TICK` instead of for ever.
++    pub fn active(&self) -> bool {
++        self.level > 0
++    }
++
++    pub fn alpha(&self) -> f32 {
++        f32::from(self.level) / f32::from(FADE)
++    }
++
++    pub fn frame(&self) -> i32 {
++        self.frame as i32
++    }
++}
++
++/// The text for the phone's name (empty: not known yet).
++pub fn text(phone: &str) -> String {
++    if phone.trim().is_empty() {
++        "Connecting to CarPlay\u{2026}".into()
++    } else {
++        format!("Connecting to {}\u{2026}", phone.trim())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn at(base: Instant, ms: u64) -> Instant {
++        base + Duration::from_millis(ms)
++    }
++
++    fn fade_out(c: &mut Connecting, now: Instant) {
++        for _ in 0..FADE {
++            c.tick(now);
++        }
++    }
++
++    #[test]
++    fn shows_for_a_session_without_a_picture_and_fades_when_it_arrives() {
++        let b = Instant::now();
++        let mut c = Connecting::default();
++        assert!(!c.active());
++        c.follow(Look::Connected, b);
++        assert!((c.alpha() - 1.0).abs() < f32::EPSILON);
++        assert!(c.tick(at(b, 100)) && c.frame() == 1);
++        c.follow(Look::Streaming, at(b, 4000));
++        let mut n = 0;
++        while c.active() {
++            assert!(c.tick(at(b, 4100)));
++            n += 1;
++        }
++        assert_eq!(n, usize::from(FADE));
++        assert!(!c.tick(at(b, 4900)));
++        assert_eq!(c.alpha(), 0.0);
++    }
++
++    #[test]
++    fn ends_on_failure_timeout_or_back_and_not_again_for_the_session() {
++        let b = Instant::now();
++        let mut c = Connecting::default();
++        c.follow(Look::Connected, b);
++        c.follow(Look::None, at(b, 1000)); // the phone left
++        fade_out(&mut c, at(b, 1100));
++        assert!(!c.active());
++
++        let s = at(b, 2000);
++        c.follow(Look::Connected, s);
++        fade_out(&mut c, s + TIMEOUT); // gave up
++        assert!(!c.active());
++        c.follow(Look::Connected, s + TIMEOUT); // same session, still no picture
++        assert!(!c.active(), "does not come back within the session");
++
++        let mut d = Connecting::default();
++        d.follow(Look::Connected, b);
++        d.dismiss();
++        fade_out(&mut d, at(b, 500));
++        assert!(!d.active());
++        d.follow(Look::Connected, at(b, 600));
++        assert!(!d.active(), "back stays dismissed for the session");
++        d.follow(Look::None, at(b, 700));
++        d.follow(Look::Connected, at(b, 800));
++        assert!(d.active(), "a new session shows it again");
++    }
++
++    #[test]
++    fn names_the_phone() {
++        assert_eq!(text("iPhone"), "Connecting to iPhone\u{2026}");
++        assert_eq!(text(" "), "Connecting to CarPlay\u{2026}");
++    }
++}
+diff --git a/native/crates/livi-ui/examples/openmmi/core_link.rs b/native/crates/livi-ui/examples/openmmi/core_link.rs
+index ba77d5c8..108d5e66 100644
+--- a/native/crates/livi-ui/examples/openmmi/core_link.rs
++++ b/native/crates/livi-ui/examples/openmmi/core_link.rs
+@@ -126,6 +126,8 @@ pub enum Msg {
+     State,
+     /// A helper thread finished something the open settings page shows (the Car Setting page).
+     Redraw,
++    /// Nothing arrived for a while: step the connecting overlay.
++    Tick,
+     Gone(String),
+ }
+ 
+diff --git a/native/crates/livi-ui/examples/openmmi_simulator.rs b/native/crates/livi-ui/examples/openmmi_simulator.rs
+index 8e8293c9..25af2222 100644
+--- a/native/crates/livi-ui/examples/openmmi_simulator.rs
++++ b/native/crates/livi-ui/examples/openmmi_simulator.rs
+@@ -31,6 +31,9 @@ slint::include_modules!();
+ // `--core`: this UI as a client of a running livi-core (P2000).
+ #[path = "openmmi/core_link.rs"]
+ mod core_link;
++// `--core`: the "Connecting to <phone>" overlay's timing.
++#[path = "openmmi/connecting.rs"]
++mod connecting;
+ // `--core`: album artwork from core's state, decoded once and scaled down.
+ #[path = "openmmi/artwork.rs"]
+ mod artwork;
+@@ -1229,6 +1232,18 @@ fn state(ui: &AppWindow, c: &Controller, width: u32, height: u32) -> Value {
+         "renderer":"Slint software","hardware_decode_qualified":false})
+ }
+ 
++/// The "Connecting to <phone>" overlay as it is now.
++fn show_connecting(ui: &AppWindow, alpha: f32, phone: &str, frame: i32) {
++    let o = ui.global::<OverlayState>();
++    if o.get_connect_alpha() != alpha {
++        o.set_connect_alpha(alpha);
++    }
++    if alpha > 0.0 {
++        o.set_connect_text(connecting::text(phone).into());
++        o.set_connect_frame(frame);
++    }
++}
++
+ fn atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+     let temp = path.with_extension("tmp");
+     std::fs::write(&temp, data)?;
+@@ -2501,6 +2516,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+                     ui.set_page(Page::Projection);
+                     ui.set_simulator_replay_active(true);
+                 }
++                // The connecting overlay, for screenshots:
++                // {"connecting":"iPhone","frame":2}; null hides it.
++                if let Some(obj) = command.get("connecting") {
++                    let frame = command["frame"].as_i64().unwrap_or(0) as i32;
++                    show_connecting(&ui, if obj.is_null() { 0.0 } else { 1.0 }, obj.as_str().unwrap_or(""), frame);
++                }
+                 if let Some(key) = command["key"].as_str() {
+                     dispatch(&ui, key, command["pressed"].as_bool().unwrap_or(true))?;
+                 }
+@@ -2618,6 +2639,7 @@ fn run_with_core(
+     let mut keys = core_link::Keys::default();
+     let mut seen = core_link::Seen::default();
+     let mut phone = core_link::Phone::default();
++    let mut connecting = connecting::Connecting::default();
+     // True once this connection's state has been applied: only then may the
+     // UI say which side it shows, or it would take the screen from a
+     // projection that was in front before the UI started.
+@@ -2639,6 +2661,12 @@ fn run_with_core(
+                 }
+                 Err(RecvTimeoutError::Disconnected) => break,
+             },
++            // While the connecting overlay shows (or fades) the loop steps it.
++            None if connecting.active() => match rx.recv_timeout(connecting::TICK) {
++                Ok(msg) => msg,
++                Err(RecvTimeoutError::Timeout) => core_link::Msg::Tick,
++                Err(RecvTimeoutError::Disconnected) => break,
++            },
+             None => match rx.recv() {
+                 Ok(msg) => msg,
+                 Err(_) => break,
+@@ -2653,6 +2681,9 @@ fn run_with_core(
+             Msg::Absent => {}
+             Msg::State => controller.borrow_mut().core_state_changed(ui),
+             Msg::Redraw => controller.borrow_mut().redraw_settings(ui),
++            Msg::Tick => {
++                connecting.tick(std::time::Instant::now());
++            }
+             Msg::InputClosed => {
+                 eprintln!("openmmi-ui: key input closed; running without keys");
+                 continue;
+@@ -2676,6 +2707,7 @@ fn run_with_core(
+                 c.core_state_changed(ui);
+                 drop(c);
+                 follow_core(ui, controller, &mut seen, &mut phone, core_link::Seen::default());
++                connecting.follow(core_link::Look::None, std::time::Instant::now());
+             }
+             Msg::Seen(now) => {
+                 if !welcomed {
+@@ -2683,6 +2715,7 @@ fn run_with_core(
+                 }
+                 welcomed = true;
+                 follow_core(ui, controller, &mut seen, &mut phone, now);
++                connecting.follow(phone.look(now), std::time::Instant::now());
+             }
+             Msg::Line(line) => {
+                 let Ok(event) = serde_json::from_str::<Value>(&line) else {
+@@ -2706,6 +2739,10 @@ fn run_with_core(
+                         continue;
+                     };
+                     let pressed = event["pressed"].as_bool().unwrap_or(true);
++                    // Back dismisses the connecting overlay (and still acts).
++                    if pressed && name == "Back" {
++                        connecting.dismiss();
++                    }
+                     let projection =
+                         ui.get_page() == Page::Projection && ui.get_phone() == PhoneState::Streaming;
+                     let route = match &client {
+@@ -2750,6 +2787,12 @@ fn run_with_core(
+         // settings page): the view goes down or up with it.
+         reversing.set_auto(reverse_auto(&controller.borrow()));
+         apply_reverse(ui, &mut reversing);
++        show_connecting(
++            ui,
++            connecting.alpha(),
++            &controller.borrow().status.phone,
++            connecting.frame(),
++        );
+         // What core is asked for: the page shown, or the projection a new
+         // session waits for while the home page stays up.
+         let on_projection = ui.get_page() == Page::Projection;
+diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
+index 55236f3d..ad4f2f6a 100644
+--- a/native/crates/livi-ui/ui/app.slint
++++ b/native/crates/livi-ui/ui/app.slint
+@@ -13,7 +13,7 @@ import { MediaPage, MediaText, Press, DabState, StationData } from "media.slint"
+ import { ProjectionPage, TouchPhase } from "projection.slint";
+ import { SettingsView, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData } from "settings/view.slint";
+ import { Dashboard, DashState, GaugeData, CapData, TrailData, LabelData } from "dashboard.slint";
+-import { LevelOverlay, PhoneOverlay, OverlayState } from "overlays.slint";
++import { LevelOverlay, PhoneOverlay, ConnectOverlay, OverlayState } from "overlays.slint";
+ import { MaskData } from "mask.slint";
+ import { HomePage, HomeTile, MapViewport } from "home.slint";
+ import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
+@@ -306,6 +306,13 @@ export component AppWindow inherits Window {
+         y: 16px;
+     }
+ 
++    ConnectOverlay {
++        window-width: root.width;
++        visible: !root.reversing && OverlayState.connect-alpha > 0;
++        x: (root.width - self.width) / 2;
++        y: (root.height - self.height) / 2;
++    }
++
+     // Over everything, CarPlay's page included.
+     if root.reversing: ReverseView {
+         x: 0px;
+diff --git a/native/crates/livi-ui/ui/overlays.slint b/native/crates/livi-ui/ui/overlays.slint
+index 7aec0b24..21f12a6f 100644
+--- a/native/crates/livi-ui/ui/overlays.slint
++++ b/native/crates/livi-ui/ui/overlays.slint
+@@ -11,6 +11,11 @@ export global OverlayState {
+     in property <bool> phone-shown;
+     in property <image> phone-icon;
+     in property <string> phone-name;
++    // Connecting to the phone: 0 hides it, 1 is fully shown. The framebuffer
++    // UI steps `connect-frame` itself (its animation clock does not run).
++    in property <float> connect-alpha;
++    in property <string> connect-text;
++    in property <int> connect-frame;
+ }
+ 
+ component Card inherits Rectangle {
+@@ -112,3 +117,45 @@ export component PhoneOverlay inherits Card {
+         }
+     }
+ }
++
++// Shown from a phone session's start until its picture, over every page. It
++// holds no touch area, so input goes through to what lies under it.
++export component ConnectOverlay inherits Card {
++    in property <length> window-width;
++
++    width: min(row.preferred-width, root.window-width * 0.8);
++    height: row.preferred-height;
++    opacity: OverlayState.connect-alpha;
++
++    row := HorizontalLayout {
++        padding-left: 24px;
++        padding-right: 28px;
++        padding-top: 16px;
++        padding-bottom: 16px;
++        spacing: 18px;
++
++        // Eight dots on a ring; the bright one moves round, a tail behind it.
++        Rectangle {
++            width: 44px;
++            height: 44px;
++            y: (parent.height - self.height) / 2;
++            for i in 8: Rectangle {
++                width: 8px;
++                height: 8px;
++                border-radius: 4px;
++                x: 22px - 4px + 17px * Math.sin(i * 45deg);
++                y: 22px - 4px - 17px * Math.cos(i * 45deg);
++                background: Theme.highlight;
++                opacity: 1 - 0.115 * Math.mod(OverlayState.connect-frame - i + 8, 8);
++            }
++        }
++        Text {
++            text: OverlayState.connect-text;
++            font-size: 22px;
++            font-weight: 500;
++            color: #ffffffeb;
++            vertical-alignment: center;
++            overflow: elide;
++        }
++    }
++}
+-- 
+2.50.1 (Apple Git-155)
+

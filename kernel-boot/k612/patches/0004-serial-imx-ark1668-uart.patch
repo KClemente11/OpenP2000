@@ -1,0 +1,208 @@
+serial: imx: add the ArkMicro ARK1668 high-speed UART (arkmicro,ark1668-uart)
+
+The ARK1668's "hsuart" blocks (stock /dev/ttyHS0 and ttyHS1, vendor driver
+ark_hsuart.c) are the i.MX21 UART register for register: same offsets
+(URXD 0x00, UTXD 0x40, UCR1..4 0x80..0x8c, UFCR 0x90, USR1/2 0x94/0x98,
+UBIR/UBMR/UBRC 0xa4..0xac, ONEMS 0xb0, UTS 0xb4) and the same bits. This
+makes imx.c usable on them, as a module, without a clock driver (two
+fixed-clock phandles) and without DMA (PIO, as the vendor driver ran it).
+
+"arkmicro,ark1668-uart" selects a small set of quirks so that the driver
+only relies on what the vendor driver is known to exercise on the silicon:
+
+ - baud rate: RFDIV /1, UBIR = 15, UBMR = uartclk / baud - 1, i.e. the
+   values read back from the running unit (UFCR 0x4290, UBIR 0xF, UBMR 0xCF
+   at 115200). Stock i.MX maths would use RFDIV /7 and UBIR 335 / UBMR 624
+   at 115200, neither of which the vendor driver ever programs.
+ - FIFO trigger levels 16/16 (the vendor value; imx.c uses 8/8).
+ - receive: FIFO empty from UTS (RXEMPTY) instead of URXD bit 15, which the
+   vendor driver never looks at; no USR2.WAKE based RX-flood soft reset.
+ - tx_empty from UTS (TXEMPTY), as the vendor driver, not USR2.TXDC.
+ - no ONEMS write, no RI/DCD/DTR delta interrupts (only RX/TX are routed).
+
+Also let SERIAL_IMX be selected for ARCH_ARKMICRO (out-of-tree machine,
+see kernel-boot/k612/src/mach-arkmicro). The symbol is undefined in a
+pristine tree, which Kconfig treats as n.
+
+Applies to pristine Linux 6.12.118 with "git apply". Not run on hardware.
+Compile-checked: ARCH=arm, W=1, no warnings, imx.ko 23972 bytes.
+
+diff --color -ruN -x .git a/drivers/tty/serial/Kconfig b/drivers/tty/serial/Kconfig
+--- a/drivers/tty/serial/Kconfig	2026-11-17 21:07:15
++++ b/drivers/tty/serial/Kconfig	2026-11-22 13:34:56
+@@ -473,7 +473,7 @@
+ 
+ config SERIAL_IMX
+ 	tristate "IMX serial port support"
+-	depends on ARCH_MXC || COMPILE_TEST
++	depends on ARCH_MXC || ARCH_ARKMICRO || COMPILE_TEST
+ 	select SERIAL_CORE
+ 	select RATIONAL
+ 	select SERIAL_MCTRL_GPIO if GPIOLIB
+diff --color -ruN -x .git a/drivers/tty/serial/imx.c b/drivers/tty/serial/imx.c
+--- a/drivers/tty/serial/imx.c	2026-11-17 21:07:15
++++ b/drivers/tty/serial/imx.c	2026-11-22 13:35:17
+@@ -181,8 +181,13 @@
+ enum imx_uart_type {
+ 	IMX1_UART,
+ 	IMX21_UART,
++	/* ArkMicro ARK1668 high-speed UART: i.MX21 register map, see below */
++	ARK1668_UART,
+ };
+ 
++/* FIFO trigger level the vendor driver programs (UFCR reads back 0x4290) */
++#define ARK1668_FIFO_TL		16
++
+ /* device type dependent stuff */
+ struct imx_uart_data {
+ 	unsigned uts_reg;
+@@ -253,6 +258,11 @@
+ 	.devtype = IMX21_UART,
+ };
+ 
++static const struct imx_uart_data imx_uart_ark1668_devdata = {
++	.uts_reg = IMX21_UTS,
++	.devtype = ARK1668_UART,
++};
++
+ static const struct of_device_id imx_uart_dt_ids[] = {
+ 	/*
+ 	 * For reasons unknown to me, some UART devices (e.g. imx6ul's) are
+@@ -263,6 +273,7 @@
+ 	{ .compatible = "fsl,imx6q-uart", .data = &imx_uart_imx21_devdata, },
+ 	{ .compatible = "fsl,imx1-uart", .data = &imx_uart_imx1_devdata, },
+ 	{ .compatible = "fsl,imx21-uart", .data = &imx_uart_imx21_devdata, },
++	{ .compatible = "arkmicro,ark1668-uart", .data = &imx_uart_ark1668_devdata, },
+ 	{ /* sentinel */ }
+ };
+ MODULE_DEVICE_TABLE(of, imx_uart_dt_ids);
+@@ -293,6 +304,17 @@
+ }
+ 
+ /*
++ * ARK1668: the same register map as i.MX21, but only what the vendor driver
++ * (ark_hsuart.c) is known to exercise is relied on: UBIR 15 / UBMR = clk/baud
++ * - 1 with RFDIV /1, FIFO flags in UTS instead of URXD bit 15 and USR2 TXDC,
++ * no ONEMS, no RI/DCD/DTR interrupts and no WAKE-based flood detection.
++ */
++static inline bool imx_uart_is_ark(struct imx_port *sport)
++{
++	return sport->devdata->devtype == ARK1668_UART;
++}
++
++/*
+  * Save and restore functions for UCR1, UCR2 and UCR3 registers
+  */
+ #if IS_ENABLED(CONFIG_SERIAL_IMX_CONSOLE)
+@@ -855,6 +877,21 @@
+ 	}
+ }
+ 
++/* Fetch the next received character; false when the FIFO is empty. */
++static bool imx_uart_rx_pop(struct imx_port *sport, u32 *rx)
++{
++	if (imx_uart_is_ark(sport)) {
++		/* As ark_hsuart.c: emptiness from UTS, not URXD bit 15 */
++		if (imx_uart_readl(sport, IMX21_UTS) & UTS_RXEMPTY)
++			return false;
++		*rx = imx_uart_readl(sport, URXD0) | URXD_CHARRDY;
++		return true;
++	}
++
++	*rx = imx_uart_readl(sport, URXD0);
++	return *rx & URXD_CHARRDY;
++}
++
+ static irqreturn_t __imx_uart_rxint(int irq, void *dev_id)
+ {
+ 	struct imx_port *sport = dev_id;
+@@ -863,10 +900,10 @@
+ 
+ 	/* If we received something, check for 0xff flood */
+ 	usr2 = imx_uart_readl(sport, USR2);
+-	if (usr2 & USR2_RDR)
++	if ((usr2 & USR2_RDR) && !imx_uart_is_ark(sport))
+ 		imx_uart_check_flood(sport, usr2);
+ 
+-	while ((rx = imx_uart_readl(sport, URXD0)) & URXD_CHARRDY) {
++	while (imx_uart_rx_pop(sport, &rx)) {
+ 		unsigned int flg = TTY_NORMAL;
+ 		sport->port.icount.rx++;
+ 
+@@ -1069,7 +1106,10 @@
+ 	struct imx_port *sport = to_imx_port(port);
+ 	unsigned int ret;
+ 
+-	ret = (imx_uart_readl(sport, USR2) & USR2_TXDC) ?  TIOCSER_TEMT : 0;
++	if (imx_uart_is_ark(sport))
++		ret = (imx_uart_readl(sport, IMX21_UTS) & UTS_TXEMPTY) ? TIOCSER_TEMT : 0;
++	else
++		ret = (imx_uart_readl(sport, USR2) & USR2_TXDC) ?  TIOCSER_TEMT : 0;
+ 
+ 	/* If the TX DMA is working, return 0. */
+ 	if (sport->dma_is_txing)
+@@ -1339,6 +1379,9 @@
+ {
+ 	unsigned int val;
+ 
++	if (imx_uart_is_ark(sport))
++		txwl = rxwl = ARK1668_FIFO_TL;
++
+ 	/* set receiver / transmitter trigger level */
+ 	val = imx_uart_readl(sport, UFCR) & (UFCR_RFDIV | UFCR_DCEDTE);
+ 	val |= txwl << UFCR_TXTL_SHF | rxwl;
+@@ -1529,7 +1572,7 @@
+ 	if (sport->inverted_tx)
+ 		ucr3 |= UCR3_INVT;
+ 
+-	if (!imx_uart_is_imx1(sport)) {
++	if (!imx_uart_is_imx1(sport) && !imx_uart_is_ark(sport)) {
+ 		ucr3 |= UCR3_DTRDEN | UCR3_RI | UCR3_DCD;
+ 
+ 		if (sport->dte_mode)
+@@ -1846,6 +1889,20 @@
+ 	rational_best_approximation(16 * div * baud, sport->port.uartclk,
+ 		1 << 16, 1 << 16, &num, &denom);
+ 
++	if (imx_uart_is_ark(sport)) {
++		/*
++		 * The vendor driver's register values, proven on the unit:
++		 * RFDIV /1, UBIR 15, UBMR = uartclk / baud - 1 (UFCR 0x4290,
++		 * UBIR 0xF, UBMR 0xCF at 115200). Neither a /7 reference
++		 * divider nor large UBIR values are known to work.
++		 */
++		div = 1;
++		num = 16;
++		denom = clamp_t(unsigned long,
++				DIV_ROUND_CLOSEST(sport->port.uartclk, baud),
++				16, 1 << 16);
++	}
++
+ 	tdiv64 = sport->port.uartclk;
+ 	tdiv64 *= num;
+ 	do_div(tdiv64, denom * 16 * div);
+@@ -1875,7 +1932,7 @@
+ 		imx_uart_writel(sport, denom, UBMR);
+ 	}
+ 
+-	if (!imx_uart_is_imx1(sport))
++	if (!imx_uart_is_imx1(sport) && !imx_uart_is_ark(sport))
+ 		imx_uart_writel(sport, sport->port.uartclk / div / 1000,
+ 				IMX21_ONEMS);
+ 
+@@ -2498,6 +2555,15 @@
+ 
+ 		if (!imx_uart_is_imx1(sport))
+ 			ucr3 |= IMX21_UCR3_RXDMUXSEL | UCR3_ADNIMP;
++		/*
++		 * ARK1668: the receive line is on the non-muxed input. The
++		 * vendor system leaves RXDMUXSEL clear (UCR3 0x1f00); with it
++		 * set the port sent the Bluetooth chip's H5 sync but received
++		 * nothing, and reception started the moment the bit was
++		 * cleared (P2000, 2026-11-22).
++		 */
++		if (imx_uart_is_ark(sport))
++			ucr3 &= ~IMX21_UCR3_RXDMUXSEL;
+ 		imx_uart_writel(sport, ucr3, UCR3);
+ 	}
+ 

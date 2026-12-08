@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 Yoni Gozman
+menuconfig ARCH_ARKMICRO
+	bool "ArkMicro ARK1668 (P2000 spike)"
+	depends on ARCH_MULTI_V7
+	select ARM_VIC
+	select ARM_AMBA
+	select ARKMICRO_TIMER
+	select CLKSRC_MMIO
+	select TIMER_OF
+	help
+	  Minimal support for the ArkMicro ARK1668 (Cortex-A5, two PL192 VICs,
+	  PL310 L2 cache, ArkMicro timer), as used in the P2000 head unit.

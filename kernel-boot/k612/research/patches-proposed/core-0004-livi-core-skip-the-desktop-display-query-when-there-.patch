@@ -1,0 +1,114 @@
+From a32d03d443f4503a28fe2e2cb5c016b4f09f4c55 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 15:22:46 +1100
+Subject: [PATCH 04/11] livi-core: skip the desktop display query when there is
+ no desktop
+
+At start core asks GNOME Mutter over the session bus for its monitors
+and waits up to 3 s for an answer before it starts the services (helper,
+gst-host, CarPlay). An embedded unit that runs core without the nested
+compositor and without any display server has no Mutter, so the wait
+only delays the helper and with it Bluetooth.
+
+The question is now skipped when LIVI_NO_COMPOSITOR=1 is set and neither
+WAYLAND_DISPLAY nor DISPLAY names a display server. LIVI_HOST_DISPLAYS=0
+skips it always, =1 asks always. Desktop starts (with a compositor or a
+display server) are unchanged.
+---
+ DEBUGGING.md                               |  1 +
+ native/crates/livi-core/src/host_output.rs | 56 ++++++++++++++++++++++
+ 2 files changed, 57 insertions(+)
+
+diff --git a/DEBUGGING.md b/DEBUGGING.md
+index 9649191e..6360105a 100644
+--- a/DEBUGGING.md
++++ b/DEBUGGING.md
+@@ -56,6 +56,7 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
+ | `LIVI_WLR_DEBUG=1`     | Raise the nested wlroots compositor log level to `WLR_DEBUG`.                           |
+ | `LIVI_DEBUG_BG=1`      | Paint a magenta debug background in the compositor, to see the layout and video planes. |
+ | `LIVI_NO_COMPOSITOR=1` | Start without the nested compositor.                                                    |
++| `LIVI_HOST_DISPLAYS=0` | Do not ask the desktop (GNOME Mutter) for its monitors at start; `=1` always asks. By default the question is skipped only with `LIVI_NO_COMPOSITOR=1` and neither `WAYLAND_DISPLAY` nor `DISPLAY` set. |
+ 
+ ### UI
+ 
+diff --git a/native/crates/livi-core/src/host_output.rs b/native/crates/livi-core/src/host_output.rs
+index 455bc7e5..7674a2ac 100644
+--- a/native/crates/livi-core/src/host_output.rs
++++ b/native/crates/livi-core/src/host_output.rs
+@@ -111,10 +111,31 @@ pub async fn pin(connector: &str, current: &str) {
+     }
+ }
+ 
++/// Whether to ask the desktop (GNOME Mutter) for its monitors. `LIVI_HOST_DISPLAYS=0` turns
++/// the query off, `=1` forces it. Otherwise it is skipped only when LIVI runs without its own
++/// compositor (`LIVI_NO_COMPOSITOR=1`) and no display server is named (`WAYLAND_DISPLAY`,
++/// `DISPLAY`): then there is no desktop to answer, and the query would only wait for its
++/// timeout on a session bus that has no Mutter (an embedded unit).
++fn asks_desktop(var: impl Fn(&str) -> Option<String>) -> bool {
++    match var("LIVI_HOST_DISPLAYS").as_deref() {
++        Some("0") => return false,
++        Some("1") => return true,
++        _ => {}
++    }
++    let set = |name: &str| var(name).is_some_and(|v| !v.is_empty());
++    !(var("LIVI_NO_COMPOSITOR").as_deref() == Some("1")
++        && !set("WAYLAND_DISPLAY")
++        && !set("DISPLAY"))
++}
++
+ pub async fn prepare(hub: &Hub) {
+     if !cfg!(target_os = "linux") {
+         return;
+     }
++    if !asks_desktop(|name| std::env::var(name).ok()) {
++        println!("[display] no compositor and no display server, the desktop is not asked");
++        return;
++    }
+     let displays = mutter_displays().await;
+     if !displays.is_empty() {
+         hub.update(|s| s.system.displays = displays);
+@@ -159,6 +180,41 @@ mod tests {
+         assert!(mutter_displays_in(&[]).is_empty());
+     }
+ 
++    #[test]
++    fn the_desktop_is_asked_unless_there_is_none() {
++        let env = |pairs: &'static [(&'static str, &'static str)]| {
++            move |name: &str| {
++                pairs
++                    .iter()
++                    .find(|(k, _)| *k == name)
++                    .map(|(_, v)| v.to_string())
++            }
++        };
++        assert!(asks_desktop(env(&[])));
++        assert!(asks_desktop(env(&[("WAYLAND_DISPLAY", "wayland-0")])));
++        assert!(!asks_desktop(env(&[("LIVI_NO_COMPOSITOR", "1")])));
++        assert!(!asks_desktop(env(&[
++            ("LIVI_NO_COMPOSITOR", "1"),
++            ("DISPLAY", "")
++        ])));
++        assert!(asks_desktop(env(&[
++            ("LIVI_NO_COMPOSITOR", "1"),
++            ("WAYLAND_DISPLAY", "wayland-0")
++        ])));
++        assert!(asks_desktop(env(&[
++            ("LIVI_NO_COMPOSITOR", "1"),
++            ("DISPLAY", ":0")
++        ])));
++        assert!(asks_desktop(env(&[
++            ("LIVI_NO_COMPOSITOR", "1"),
++            ("LIVI_HOST_DISPLAYS", "1")
++        ])));
++        assert!(!asks_desktop(env(&[
++            ("WAYLAND_DISPLAY", "wayland-0"),
++            ("LIVI_HOST_DISPLAYS", "0")
++        ])));
++    }
++
+     #[test]
+     fn the_pin_names_connector_mode_and_rate() {
+         assert_eq!(pin_arg("HDMI-A-1", "1280x720@60"), "HDMI-A-1:1280x720@60");
+-- 
+2.50.1 (Apple Git-155)
+

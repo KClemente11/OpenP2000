@@ -1,0 +1,327 @@
+amba-pl011: P2000 install kernel: a root-only transmit gate on the MCU link.
+
+INSTALL BUILD ONLY, on top of 0002-amba-pl011-p2000-rx-only.patch (applied to
+the spike tree the install build copies). Applies to Linux 6.12.118.
+
+A port whose device tree node has "p2000,tx-gate" behaves like a
+"p2000,rx-only" port (every byte queued for transmission is discarded,
+including tty echo and flow-control characters) except while root has opened
+its gate through /sys/class/tty/ttyAMAn/p2000_tx_gate (mode 0600, and
+CAP_SYS_ADMIN is checked):
+
+  echo "open 9" > p2000_tx_gate   at most 9 bytes may reach UARTDR; refused
+                                  (EBUSY) unless the transmitter is idle and its
+                                  FIFO empty; whatever is queued in the tty
+                                  layer is discarded first ("stale")
+  echo close > p2000_tx_gate      closes; anything still queued is discarded
+  cat p2000_tx_gate               "open budget=.. sent=.. dropped=.. stale=.."
+                                  or "closed sessions=.. sent=.. dropped=..
+                                  stale=.. idle=.." (the last session)
+
+The gate is closed at every boot and closes by itself 1 s after opening.
+Each open and close is logged with the byte counts. The checks sit in
+pl011_start_tx and pl011_tx_chars, the only SBSA paths that write UARTDR
+(no DMA, no console, no break on this port), so nothing written while the
+gate is closed can be left queued to leave later, and no more than the
+budget can leave while it is open. Ports without the property are unchanged;
+"p2000,rx-only" without "p2000,tx-gate" stays receive-only with no gate.
+research/mcu-ready-and-restart.md, section 8.
+
+diff --git a/drivers/tty/serial/amba-pl011.c b/drivers/tty/serial/amba-pl011.c
+index 0bd5167..de73d12 100644
+--- a/drivers/tty/serial/amba-pl011.c
++++ b/drivers/tty/serial/amba-pl011.c
+@@ -41,6 +41,8 @@
+ #include <linux/sizes.h>
+ #include <linux/io.h>
+ #include <linux/acpi.h>
++#include <linux/capability.h>
++#include <linux/workqueue.h>
+ 
+ #define UART_NR			14
+ 
+@@ -254,6 +256,21 @@ struct pl011_dmatx_data {
+ struct uart_amba_port {
+ 	struct uart_port	port;
+ 	bool			rx_only;	/* p2000,rx-only: nothing is ever transmitted */
++	/*
++	 * P2000 transmit gate (p2000,tx-gate, install kernel only): the port
++	 * discards transmit data like rx_only unless root has opened the gate
++	 * through the p2000_tx_gate attribute, and then lets at most
++	 * gate_budget bytes reach the data register before closing again.
++	 */
++	bool			tx_gate;
++	bool			gate_open;
++	unsigned int		gate_budget;
++	unsigned int		gate_sent;	/* bytes written to UARTDR while open */
++	unsigned int		gate_dropped;	/* bytes discarded while open or at close */
++	unsigned int		gate_stale;	/* bytes discarded when it opened */
++	unsigned int		gate_sessions;
++	bool			gate_idle;	/* transmitter idle after the last close */
++	struct delayed_work	gate_timeout;
+ 	const u16		*reg_offset;
+ 	struct clk		*clk;
+ 	const struct vendor_data *vendor;
+@@ -1300,6 +1317,32 @@ static void pl011_rs485_tx_stop(struct uart_amba_port *uap)
+ 	uap->rs485_tx_started = false;
+ }
+ 
++/*
++ * P2000: how many more bytes this port may write to UARTDR now. Ports
++ * without p2000,rx-only or p2000,tx-gate are unlimited; a receive-only port
++ * gets nothing; a gated port gets what is left of the open gate's budget.
++ * Called with the port lock held.
++ */
++static unsigned int pl011_tx_room(struct uart_amba_port *uap)
++{
++	if (!uap->rx_only && !uap->tx_gate)
++		return UINT_MAX;
++	if (!uap->tx_gate || !uap->gate_open || uap->gate_sent >= uap->gate_budget)
++		return 0;
++	return uap->gate_budget - uap->gate_sent;
++}
++
++/* P2000: discard everything queued for transmission. Port lock held. */
++static unsigned int pl011_tx_discard(struct uart_amba_port *uap)
++{
++	struct tty_port *tport = &uap->port.state->port;
++	unsigned int n = kfifo_len(&tport->xmit_fifo) + !!uap->port.x_char;
++
++	uap->port.x_char = 0;
++	uart_xmit_advance(&uap->port, kfifo_len(&tport->xmit_fifo));
++	return n;
++}
++
+ static void pl011_stop_tx(struct uart_port *port)
+ {
+ 	struct uart_amba_port *uap =
+@@ -1358,13 +1401,14 @@ static void pl011_start_tx(struct uart_port *port)
+ 	/*
+ 	 * P2000: a receive-only port (the vehicle MCU link) drops everything
+ 	 * queued for transmission, including tty echo and flow-control
+-	 * characters, so no byte can reach the other side.
++	 * characters, so no byte can reach the other side. A gated port does
++	 * the same while its gate is closed or its budget is spent.
+ 	 */
+-	if (uap->rx_only) {
+-		struct tty_port *tport = &port->state->port;
++	if (!pl011_tx_room(uap)) {
++		unsigned int n = pl011_tx_discard(uap);
+ 
+-		port->x_char = 0;
+-		uart_xmit_advance(port, kfifo_len(&tport->xmit_fifo));
++		if (uap->gate_open)
++			uap->gate_dropped += n;
+ 		return;
+ 	}
+ 
+@@ -1448,6 +1492,8 @@ static bool pl011_tx_char(struct uart_amba_port *uap, unsigned char c,
+ 
+ 	pl011_write(c, uap, REG_DR);
+ 	uap->port.icount.tx++;
++	if (uap->tx_gate)
++		uap->gate_sent++;
+ 
+ 	return true;
+ }
+@@ -1458,6 +1504,16 @@ static bool pl011_tx_chars(struct uart_amba_port *uap, bool from_irq)
+ 	struct tty_port *tport = &uap->port.state->port;
+ 	int count = uap->fifosize >> 1;
+ 
++	/* P2000: nothing may leave a closed or spent gate (also from the IRQ). */
++	if (!pl011_tx_room(uap)) {
++		unsigned int n = pl011_tx_discard(uap);
++
++		if (uap->gate_open)
++			uap->gate_dropped += n;
++		pl011_stop_tx(&uap->port);
++		return false;
++	}
++
+ 	if (uap->port.x_char) {
+ 		if (!pl011_tx_char(uap, uap->port.x_char, from_irq))
+ 			return true;
+@@ -1482,6 +1538,12 @@ static bool pl011_tx_chars(struct uart_amba_port *uap, bool from_irq)
+ 		if (!kfifo_peek(&tport->xmit_fifo, &c))
+ 			break;
+ 
++		/* P2000: the gate's budget is spent: drop the rest. */
++		if (!pl011_tx_room(uap)) {
++			uap->gate_dropped += pl011_tx_discard(uap);
++			break;
++		}
++
+ 		if (!pl011_tx_char(uap, c, from_irq))
+ 			break;
+ 
+@@ -2901,6 +2963,143 @@ static void qpdf2400_erratum44_workaround(struct device *dev,
+ { /* empty */ }
+ #endif
+ 
++/*
++ * P2000 transmit gate (install kernel; research/mcu-ready-and-restart.md).
++ * Only on a port with p2000,tx-gate in its device tree node. Closed at every
++ * boot. Root writes "open N" (1 <= N <= 64 bytes) or "close" to
++ * p2000_tx_gate on the UART's device; reading it gives the state and the
++ * last session's counts. Opening needs an idle transmitter, discards
++ * whatever is queued, and closes by itself after a second.
++ */
++#define P2000_GATE_MAX		64
++#define P2000_GATE_TIMEOUT_MS	1000
++
++static bool pl011_line_idle(struct uart_amba_port *uap)
++{
++	unsigned int fr = pl011_read(uap, REG_FR) ^ uap->vendor->inv_fr;
++
++	return (fr & UART011_FR_TXFE) && !(fr & uap->vendor->fr_busy);
++}
++
++static void pl011_gate_close(struct uart_amba_port *uap, const char *why)
++{
++	unsigned long flags;
++	unsigned int sent, dropped, i;
++	bool was_open;
++
++	uart_port_lock_irqsave(&uap->port, &flags);
++	was_open = uap->gate_open;
++	if (was_open) {
++		uap->gate_open = false;
++		/* Anything still queued is not sent. */
++		uap->gate_dropped += pl011_tx_discard(uap);
++		pl011_stop_tx(&uap->port);
++	}
++	sent = uap->gate_sent;
++	dropped = uap->gate_dropped;
++	uart_port_unlock_irqrestore(&uap->port, flags);
++	if (!was_open)
++		return;
++	/* Bytes already in the hardware FIFO leave within ~3 ms at 115200. */
++	for (i = 0; i < 20 && !pl011_line_idle(uap); i++)
++		usleep_range(500, 1000);
++	uap->gate_idle = pl011_line_idle(uap);
++	dev_info(uap->port.dev, "p2000 tx gate closed (%s): %u bytes sent, %u dropped, transmitter %s\n",
++		 why, sent, dropped, uap->gate_idle ? "idle" : "BUSY");
++}
++
++static void pl011_gate_timeout(struct work_struct *work)
++{
++	struct uart_amba_port *uap =
++		container_of(to_delayed_work(work), struct uart_amba_port, gate_timeout);
++
++	pl011_gate_close(uap, "timeout");
++}
++
++/* The port behind the tty device that carries the attribute. */
++static struct uart_amba_port *pl011_gate_port(struct device *dev)
++{
++	struct tty_port *tport = dev_get_drvdata(dev);
++	struct uart_state *state = container_of(tport, struct uart_state, port);
++
++	if (!state->uart_port)
++		return NULL;
++	return container_of(state->uart_port, struct uart_amba_port, port);
++}
++
++static ssize_t p2000_tx_gate_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct uart_amba_port *uap = pl011_gate_port(dev);
++	unsigned long flags;
++	ssize_t n;
++
++	if (!uap)
++		return -ENODEV;
++	uart_port_lock_irqsave(&uap->port, &flags);
++	if (uap->gate_open)
++		n = sysfs_emit(buf, "open budget=%u sent=%u dropped=%u stale=%u\n",
++			       uap->gate_budget, uap->gate_sent, uap->gate_dropped, uap->gate_stale);
++	else
++		n = sysfs_emit(buf, "closed sessions=%u sent=%u dropped=%u stale=%u idle=%d\n",
++			       uap->gate_sessions, uap->gate_sent, uap->gate_dropped,
++			       uap->gate_stale, uap->gate_idle);
++	uart_port_unlock_irqrestore(&uap->port, flags);
++	return n;
++}
++
++static ssize_t p2000_tx_gate_store(struct device *dev, struct device_attribute *attr,
++				   const char *buf, size_t count)
++{
++	struct uart_amba_port *uap = pl011_gate_port(dev);
++	unsigned long flags;
++	unsigned int budget, stale;
++	char extra;
++
++	if (!uap)
++		return -ENODEV;
++	if (!capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	if (sysfs_streq(buf, "close")) {
++		cancel_delayed_work(&uap->gate_timeout);
++		pl011_gate_close(uap, "request");
++		return count;
++	}
++	if (sscanf(buf, "open %u %c", &budget, &extra) != 1 ||
++	    budget < 1 || budget > P2000_GATE_MAX)
++		return -EINVAL;
++
++	uart_port_lock_irqsave(&uap->port, &flags);
++	if (uap->gate_open || !pl011_line_idle(uap)) {
++		uart_port_unlock_irqrestore(&uap->port, flags);
++		return -EBUSY;
++	}
++	/* Nothing written while closed may follow the gate out. */
++	stale = pl011_tx_discard(uap);
++	uap->gate_budget = budget;
++	uap->gate_sent = 0;
++	uap->gate_dropped = 0;
++	uap->gate_stale = stale;
++	uap->gate_idle = false;
++	uap->gate_sessions++;
++	uap->gate_open = true;
++	uart_port_unlock_irqrestore(&uap->port, flags);
++	schedule_delayed_work(&uap->gate_timeout, msecs_to_jiffies(P2000_GATE_TIMEOUT_MS));
++	dev_info(uap->port.dev, "p2000 tx gate open: budget %u bytes, %u stale bytes discarded\n",
++		 budget, stale);
++	return count;
++}
++static DEVICE_ATTR_ADMIN_RW(p2000_tx_gate);
++
++static struct attribute *pl011_gate_attrs[] = {
++	&dev_attr_p2000_tx_gate.attr,
++	NULL,
++};
++
++/* On the tty device: /sys/class/tty/ttyAMAn/p2000_tx_gate (root only, 0600). */
++static struct attribute_group pl011_gate_group = {
++	.attrs = pl011_gate_attrs,
++};
++
+ static int sbsa_uart_probe(struct platform_device *pdev)
+ {
+ 	struct uart_amba_port *uap;
+@@ -2945,7 +3144,13 @@ static int sbsa_uart_probe(struct platform_device *pdev)
+ 	uap->port.ops	= &sbsa_uart_pops;
+ 	uap->fixed_baud = baudrate;
+ 	uap->rx_only = device_property_read_bool(&pdev->dev, "p2000,rx-only");
+-	if (uap->rx_only)
++	uap->tx_gate = device_property_read_bool(&pdev->dev, "p2000,tx-gate");
++	INIT_DELAYED_WORK(&uap->gate_timeout, pl011_gate_timeout);
++	if (uap->tx_gate)
++		uap->port.attr_group = &pl011_gate_group;
++	if (uap->tx_gate)
++		dev_info(&pdev->dev, "transmit gate: transmit data is discarded unless p2000_tx_gate is open (closed now)\n");
++	else if (uap->rx_only)
+ 		dev_info(&pdev->dev, "receive-only: transmit data is discarded\n");
+ 
+ 	snprintf(uap->type, sizeof(uap->type), "SBSA");
+@@ -2965,6 +3170,11 @@ static void sbsa_uart_remove(struct platform_device *pdev)
+ {
+ 	struct uart_amba_port *uap = platform_get_drvdata(pdev);
+ 
++	if (uap->tx_gate) {
++		cancel_delayed_work_sync(&uap->gate_timeout);
++		pl011_gate_close(uap, "remove");
++	}
++
+ 	uart_remove_one_port(&amba_reg, &uap->port);
+ 	pl011_unregister_port(uap);
+ }

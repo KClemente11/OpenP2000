@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 Yoni Gozman
+"""Mock of openp2000-dsp (research/dsp-eq/README.md section 2.3): the MCU's
+16-band peaking EQ, indexes canonical, gainDb/q accepted as conveniences.
+Subset: status, get, set (stdin), save, reset [--apply] [--save]. Nothing is
+sent anywhere; state in $OPENP2000_DSP_STATE (default ./mock-dsp-state.json).
+One JSON object per call on stdout; exit codes as the real tool
+(0 ok, 2 refused input, 6 busy/rate limited)."""
+import json
+import os
+import sys
+
+STATE = os.environ.get("OPENP2000_DSP_STATE", "mock-dsp-state.json")
+FACTORY_F = [31, 63, 80, 160, 375, 600, 800, 1000, 1250, 1600, 2200, 3150, 4400, 6300, 8000, 16000]
+LIMITS = {"bands": 16, "freqHz": [31, 18000], "qIndex": [1, 295], "gainIndex": [0, 36], "flatGainIndex": 18,
+          "gainDbStep": 0.6667, "minSendIntervalMs": 250, "maxGainIndexPolicy": 36}
+
+
+def q_of(i):
+    i = max(1, i)
+    if i <= 80:
+        return 142.947 / (i + 4.946)
+    if i <= 160:
+        return 131.247 / (i - 2.033)
+    if i <= 240:
+        return 114.02 / (i - 23.067)
+    return 97.048 / (i - 54.356)
+
+
+def q_index(q):
+    return min(range(1, 296), key=lambda i: abs(q_of(i) - q))
+
+
+def band(f, qi, gi):
+    return {"freqHz": f, "qIndex": qi, "gainIndex": gi, "gainDb": round((gi - 18) / 1.5, 2), "q": round(q_of(qi), 3)}
+
+
+def flat():
+    return {"bands": [band(f, 81, 18) for f in FACTORY_F], "preset": "flat"}
+
+
+def load():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"applied": None, "saved": None}
+
+
+def save_state(s):
+    with open(STATE + ".new", "w") as f:
+        json.dump(s, f)
+    os.replace(STATE + ".new", STATE)
+
+
+def reply(cmd, code=0, **kw):
+    out = {"ok": code == 0, "cmd": cmd}
+    out.update(kw)
+    if code:
+        out["exit"] = code
+    print(json.dumps(out))
+    sys.exit(code)
+
+
+def refuse(cmd, msg, field=None):
+    err = {"code": "invalid_value", "message": msg}
+    if field:
+        err["field"] = field
+    reply(cmd, 2, error=err)
+
+
+def norm(cmd, b, i, base):
+    """one input band (indexes or conveniences) merged over base -> canonical"""
+    if not isinstance(b, dict):
+        refuse(cmd, "band is not an object", "bands[%d]" % i)
+    f, qi, gi = base["freqHz"], base["qIndex"], base["gainIndex"]
+    try:
+        if "freqHz" in b:
+            f = int(b["freqHz"])
+        if "qIndex" in b and "q" in b or "gainIndex" in b and "gainDb" in b:
+            refuse(cmd, "both forms given for one field", "bands[%d]" % i)
+        if "qIndex" in b:
+            qi = int(b["qIndex"])
+        if "q" in b:
+            qi = q_index(float(b["q"]))
+        if "gainIndex" in b:
+            gi = int(b["gainIndex"])
+        if "gainDb" in b:
+            gi = round(float(b["gainDb"]) * 1.5) + 18
+    except (TypeError, ValueError):
+        refuse(cmd, "not a number", "bands[%d]" % i)
+    if not 31 <= f <= 18000:
+        refuse(cmd, "frequency out of range", "bands[%d].freqHz" % i)
+    if not 1 <= qi <= 295:
+        refuse(cmd, "Q index out of range", "bands[%d].qIndex" % i)
+    if not 0 <= gi <= 36:
+        refuse(cmd, "gain index out of range", "bands[%d].gainIndex" % i)
+    return band(f, qi, gi)
+
+
+args = [a for a in sys.argv[1:] if a not in ("--json", "--dry-run")]
+cmd = args[0] if args else ""
+s = load()
+if cmd == "status":
+    reply(cmd, version="mock-0.1", gate="mock (nothing is sent)", applied=s["applied"] is not None,
+          saved=s["saved"] is not None, limits=LIMITS)
+elif cmd == "get":
+    reply(cmd, saved=s["saved"], applied=s["applied"], default=flat(), limits=LIMITS)
+elif cmd == "set":
+    try:
+        req = json.load(sys.stdin)
+    except ValueError:
+        reply(cmd, 2, error={"code": "invalid_json", "message": "stdin is not JSON"})
+    base = s["applied"] or s["saved"] or flat()
+    if "eq" in req:
+        bands = req["eq"].get("bands") if isinstance(req["eq"], dict) else None
+        if not isinstance(bands, list) or len(bands) != 16:
+            refuse(cmd, "an eq has exactly 16 bands", "eq.bands")
+        new = [norm(cmd, b, i, base["bands"][i]) for i, b in enumerate(bands)]
+        preset = str(req["eq"].get("preset", "custom"))[:32]
+    elif "bands" in req:
+        new = [dict(b) for b in base["bands"]]
+        for i, b in enumerate(req["bands"]):
+            idx = b.get("index") if isinstance(b, dict) else None
+            if not isinstance(idx, int) or not 0 <= idx < 16:
+                refuse(cmd, "index 0..15 required", "bands[%d].index" % i)
+            new[idx] = norm(cmd, b, i, new[idx])
+        preset = "custom"
+    else:
+        reply(cmd, 2, error={"code": "usage", "message": "expected eq or bands"})
+    eq = {"bands": new, "preset": preset}
+    sent = []
+    if req.get("apply"):
+        old = s["applied"] or {"bands": []}
+        sent = [c for c, k in (("51", "gainIndex"), ("70", "freqHz"), ("71", "qIndex"))
+                if [b[k] for b in new] != [b.get(k) for b in old["bands"]]]
+        s["applied"] = eq
+    if req.get("save"):
+        s["saved"] = eq
+    save_state(s)
+    reply(cmd, applied=s["applied"], saved=s["saved"], sent=sent, dryRun=False)
+elif cmd == "save":
+    if not s["applied"]:
+        reply(cmd, 5, error={"code": "invalid_state_file", "message": "nothing applied this boot"})
+    s["saved"] = s["applied"]
+    save_state(s)
+    reply(cmd, applied=s["applied"], saved=s["saved"])
+elif cmd == "reset":
+    if "--apply" in args:
+        s["applied"] = flat()
+    if "--save" in args:
+        s["saved"] = flat()
+    save_state(s)
+    reply(cmd, applied=s["applied"], saved=s["saved"], sent=["51", "70", "71"] if "--apply" in args else [])
+else:
+    reply(cmd or "?", 2, error={"code": "usage", "message": "unknown command"})

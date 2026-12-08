@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 Yoni Gozman
+menu "ArkMicro ARK1668 audio (P2000 6.12 port)"
+	depends on ARCH_ARKMICRO || COMPILE_TEST
+
+config SND_SOC_ARK1668_I2S
+	tristate "ARK1668 I2S controller"
+	depends on DMADEVICES && OF
+	select SND_SOC_GENERIC_DMAENGINE_PCM
+	select SND_SOC_ARK1668_DAC
+	help
+	  The two I2S blocks (0xE4000000 DAC playback, 0xE8200000 capture)
+	  with the generic dmaengine PCM on the DesignWare DMA controller's
+	  ARK1668 variant (DW_DMAC).
+
+config SND_SOC_ARK1668_DAC
+	tristate "ARK1668 internal DAC"
+	help
+	  Volume controls and mute of the SoC's sigma-delta DAC.
+
+config SND_SOC_ARK1668_ADC
+	tristate "ARK1668 capture codec stub"
+	help
+	  Codec side of the capture link; no hardware access.
+
+endmenu

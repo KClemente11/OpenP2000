@@ -1,0 +1,286 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# openp2000-services start [bt|audio]|stop|restart|status|pairable on|off
+# openp2000-services start web [--if-enabled] | stop web | status web
+# Brings up, in order and without systemd, what LIVI's services expect, in two parts:
+#   bt     system D-Bus -> bluetoothd + avahi-daemon (what livi-core and its helper need
+#          to start CarPlay: BlueZ on the system bus, mDNS on wlan0)
+#   audio  session D-Bus -> pipewire, wireplumber, pipewire-pulse (ALSA nodes from
+#          /etc/pipewire/pipewire.conf.d; needs the sound card's modules loaded first)
+# A third part, web, is separate (never part of `start` alone): the OpenP2000 web page at
+# http://openp2000.local (research/webui, /usr/lib/openp2000/openp2000-webui), started late and
+# only when /var/lib/openp2000/webui.conf says enabled=1 (the on-screen Settings > System >
+# Web interface). Its data lives outside this root (the key listener's log, the autostart
+# status, the Wi-Fi clients), so the part runs there, like the UI: called from inside the
+# root it re-enters through /proc/1/root; called from outside (the UI does) it runs as is.
+# `start` alone = bt, then audio. p2000-autostart starts bt before LIVI and audio after
+# it (research/carplay-startup.md): LIVI opens audio only per stream, at the phone's SETUP.
+# Readiness is checked, not slept for: a socket that appears, a D-Bus name that is owned,
+# a process that is still alive; every wait is bounded and a daemon that died is reported.
+# The PipeWire trio starts niced so that it does not slow LIVI's start: pipewire and
+# pipewire-pulse at 5 (pipewire*.conf.d/45-p2000-nice.conf: module-rt's nice level; their
+# data threads stay real-time), wireplumber at 10 (WirePlumber takes no module-rt override:
+# its threads are reniced once it runs; its data thread stays real-time).
+# Idempotent: a component that is already running is left alone; two runs of the same part
+# at once are serialised (flock). Logs go to /tmp. One "<uptime> services <what>" line per
+# daemon in /run/p2000-boot-times (no secrets).
+# It does not start LIVI, does not power the Bluetooth adapter, and does not make it
+# discoverable or pairable: that is `pairable on`, an explicit separate command.
+# avahi-daemon only answers or announces what clients publish (nothing is published
+# until LIVI runs avahi-publish-service). Run inside the stick root (p2000-root).
+set -u
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH HOME=/root XDG_RUNTIME_DIR=/run/user/0
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+export PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native
+RUN=${OPENP2000_SERVICES_RUN:-/run/openp2000-services}
+SYSBUS=/run/dbus/system_bus_socket
+SESSBUS=$XDG_RUNTIME_DIR/bus
+BLUETOOTHD=/usr/libexec/bluetooth/bluetoothd
+TIMES=${OPENP2000_BOOT_TIMES:-/run/p2000-boot-times}
+# niceness of the PipeWire trio at start (module-rt then applies 45-p2000-nice.conf)
+NICE_PW=${OPENP2000_NICE_PW:-5}
+NICE_WP=${OPENP2000_NICE_WP:-10}
+
+say() { echo "openp2000-services: $*"; }
+die() { echo "openp2000-services: $*" >&2; stamp "failed: $*"; exit 1; }
+# stamp WHAT: one timing line (uptime, then what happened; names only)
+stamp() { echo "$(cut -d' ' -f1 /proc/uptime 2>/dev/null) services $*" >> "$TIMES" 2>/dev/null; return 0; }
+[ "$(id -u)" = 0 ] || [ "${OPENP2000_ALLOW_NONROOT:-0}" = 1 ] || die "must run as root"
+
+# alive NAME: the pid recorded in $RUN/NAME.pid is a live process
+alive() {
+	p=$(cat "$RUN/$1.pid" 2>/dev/null) || return 1
+	[ -n "$p" ] && kill -0 "$p" 2>/dev/null
+}
+# waitfor PATH [DECISECONDS]: wait for a socket/file to exist
+waitfor() {
+	i=0
+	while [ ! -e "$1" ] && [ "$i" -lt "${2:-100}" ]; do sleep 0.1; i=$((i + 1)); done
+	[ -e "$1" ]
+}
+# bg NAME LOG CMD...: start CMD detached, logging to LOG, recording its pid. No wait
+# here: the caller checks readiness with ready(). Returns 1 if it was already running.
+bg() {
+	n=$1; l=$2; shift 2
+	if alive "$n"; then say "$n already running (pid $(cat "$RUN/$n.pid"))"; return 1; fi
+	# (fd 9, the start lock, is not inherited: a daemon must not hold it)
+	nohup "$@" > "$l" 2>&1 < /dev/null 9>&- &
+	echo $! > "$RUN/$n.pid"
+	return 0
+}
+# has_name NAME: NAME is owned on the system bus (dbus-send; without it: not checked)
+has_name() {
+	command -v dbus-send > /dev/null 2>&1 || return 0
+	dbus-send --system --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+		org.freedesktop.DBus.NameHasOwner "string:$1" 2> /dev/null | grep -q 'boolean true'
+}
+# ready NAME LOG TEST [DECISECONDS]: wait until the shell test TEST succeeds while NAME
+# is alive (bounded, polled every 0.1 s); report started / exited / not ready.
+ready() {
+	n=$1; l=$2; t=$3; max=${4:-100}; i=0
+	while alive "$n" && ! eval "$t" && [ "$i" -lt "$max" ]; do sleep 0.1; i=$((i + 1)); done
+	if ! alive "$n"; then
+		rm -f "$RUN/$n.pid"; say "warning: $n exited right after start, see $l"; stamp "$n exited (see $l)"; return 1
+	elif ! eval "$t"; then
+		say "warning: $n running but not ready after $((max / 10)) s (pid $(cat "$RUN/$n.pid"), log $l)"; stamp "$n not ready"; return 0
+	fi
+	say "$n started (pid $(cat "$RUN/$n.pid"), log $l)"; stamp "$n ready"
+}
+# renice_all PID N: every thread of PID to nice N (renice works per thread on Linux)
+renice_all() {
+	for t in /proc/"$1"/task/*; do renice -n "$2" -p "${t##*/}" > /dev/null 2>&1; done
+	return 0
+}
+# lock PART: one start of a part at a time (a second waits, then finds it running)
+lock() {
+	command -v flock > /dev/null 2>&1 || return 0
+	exec 9> "$RUN/start-$1.lock" && flock -w 60 9 || say "warning: could not take the $1 start lock"
+}
+
+prepare() {
+	mkdir -p "$RUN" /run/dbus /run/user/0 /var/lib/dbus
+	chmod 0700 /run/user/0
+	[ -s /etc/machine-id ] || dbus-uuidgen --ensure=/etc/machine-id
+	[ -e /var/lib/dbus/machine-id ] || ln -sf /etc/machine-id /var/lib/dbus/machine-id
+}
+
+start_bt() {
+	prepare; lock bt
+	stamp "bt start"
+	# 1. system bus
+	if [ -S "$SYSBUS" ] && kill -0 "$(cat /run/dbus/pid 2>/dev/null)" 2>/dev/null; then
+		say "system dbus already running"
+	else
+		rm -f "$SYSBUS" /run/dbus/pid
+		dbus-daemon --system --fork 9>&- || die "dbus-daemon --system failed"
+		waitfor "$SYSBUS" || die "system bus socket did not appear"
+		say "system dbus started (pid $(cat /run/dbus/pid 2>/dev/null))"; stamp "system dbus ready"
+	fi
+
+	# 2. bluetoothd (class and policy from /etc/bluetooth/main.conf); not powered, not
+	# discoverable. 3. avahi-daemon: wlan0 only, from /etc/avahi/avahi-daemon.conf;
+	# publishes nothing by itself. Both start at once; then each one's bus name.
+	bg bluetoothd /tmp/bluetoothd.log "$BLUETOOTHD" -n --noplugin=midi,sap; b=$?
+	if ! alive avahi; then
+		id avahi >/dev/null 2>&1 || die "no avahi user in /etc/passwd"
+		mkdir -p /run/avahi-daemon && chown avahi:avahi /run/avahi-daemon
+	fi
+	bg avahi /tmp/avahi-daemon.log avahi-daemon --no-chroot --no-rlimits -f /etc/avahi/avahi-daemon.conf; a=$?
+	[ "$b" = 0 ] && ready bluetoothd /tmp/bluetoothd.log 'has_name org.bluez' 50
+	[ "$a" = 0 ] && ready avahi /tmp/avahi-daemon.log 'has_name org.freedesktop.Avahi' 50
+	stamp "bt up"
+	return 0
+}
+
+start_audio() {
+	prepare; lock audio
+	stamp "audio start"
+	# 4. session bus for PipeWire/WirePlumber
+	if [ -S "$SESSBUS" ] && alive dbus-session; then
+		say "session dbus already running"
+	else
+		rm -f "$SESSBUS"
+		dbus-daemon --session --address="unix:path=$SESSBUS" --fork --nopidfile --print-pid=3 3> "$RUN/dbus-session.pid" 9>&- ||
+			die "dbus-daemon --session failed"
+		waitfor "$SESSBUS" || die "session bus socket did not appear"
+		say "session dbus started (pid $(cat "$RUN/dbus-session.pid"))"; stamp "session dbus ready"
+	fi
+
+	# 5. PipeWire trio, niced
+	bg pipewire /tmp/pipewire.log nice -n "$NICE_PW" pipewire &&
+		ready pipewire /tmp/pipewire.log '[ -S "$XDG_RUNTIME_DIR/pipewire-0" ]' 100
+	# wireplumber has no socket of its own: alive after its start (checked again below)
+	bg wireplumber /tmp/wireplumber.log nice -n "$NICE_WP" wireplumber && ready wireplumber /tmp/wireplumber.log 'true'
+	bg pipewire-pulse /tmp/pipewire-pulse.log nice -n "$NICE_PW" pipewire-pulse &&
+		ready pipewire-pulse /tmp/pipewire-pulse.log '[ -S "$XDG_RUNTIME_DIR/pulse/native" ]' 100
+	[ -S "$XDG_RUNTIME_DIR/pulse/native" ] || say "warning: pulse socket not there (see /tmp/pipewire-pulse.log)"
+	if alive wireplumber; then renice_all "$(cat "$RUN/wireplumber.pid")" "$NICE_WP"
+	else say "warning: wireplumber is not running (see /tmp/wireplumber.log)"; stamp "wireplumber exited"; fi
+	stamp "audio up"
+	return 0
+}
+
+# ---- web part (name, host name and paths in one place for the OpenP2000 -> OpenP2000 rename) ----
+WEB_NAME=web
+WEB_ROOT=${OPENP2000_WEB_ROOT:-/newroot}		# the OpenP2000 root as seen from outside it
+WEB_BIN=/usr/lib/openp2000/openp2000-webui		# inside the root
+WEB_CONF=/var/lib/openp2000/webui.conf		# inside the root; enabled=1 | enabled=0
+WEB_DSP_FLAG=/etc/openp2000/dsp-eq.enable		# inside the root: the separate DSP write switch
+WEB_LISTEN=${OPENP2000_WEB_LISTEN:-192.168.43.1:80}	# the access point's address only
+WEB_RUN=${OPENP2000_WEB_RUN:-/run/openp2000-webui}	# outside: pair-code (0700)
+WEB_LOG=${OPENP2000_WEB_LOG:-/run/openp2000-webui.log}
+WEB_NICE=${OPENP2000_WEB_NICE:-15}
+WEB_KMOD=${OPENP2000_KMOD_BIN:-/run/p2000-modules/bin}	# outside: openp2000-dsp, openp2000-testsignal
+# the command that enters the outside namespace from the root (tests replace it)
+WEB_ENTER=${OPENP2000_WEB_ENTER:-chroot /proc/1/root}
+
+web_outside() { [ -f "$WEB_ROOT/etc/p2000-root" ]; }
+web_enabled() { grep -qx 'enabled=1' "$WEB_ROOT$WEB_CONF" 2>/dev/null; }
+# web_enter ARGS...: this part runs outside the root; from inside, run the same script there
+web_enter() {
+	web_outside && return 0
+	[ "${OPENP2000_WEB_ENTERED:-0}" = 0 ] || die "web: cannot reach the outside namespace ($WEB_ROOT/etc/p2000-root missing)"
+	OPENP2000_WEB_ENTERED=1 exec $WEB_ENTER /bin/sh "$WEB_ROOT/usr/local/sbin/openp2000-services" "$@"
+}
+
+start_web() {
+	if [ "${1:-}" = --if-enabled ] && ! web_enabled; then
+		say "web: off (enabled=1 not set in $WEB_CONF)"; stamp "web off"; return 0
+	fi
+	bin=$WEB_ROOT$WEB_BIN
+	[ -x "$bin" ] || die "web: no $bin in the image"
+	mkdir -p "$RUN"; lock web
+	if alive "$WEB_NAME"; then say "web already running (pid $(cat "$RUN/$WEB_NAME.pid"))"; return 0; fi
+	stamp "web start"
+	rm -rf "$WEB_RUN"; mkdir -p -m 0700 "$WEB_RUN"
+	# The DSP write switch is the file, looked at per request by the server; the backend
+	# tools are given only where they exist. Nothing here sends anything to the MCU.
+	set -- --listen "$WEB_LISTEN" --root "$WEB_ROOT" --pair-file "$WEB_RUN/pair-code" --write-file "$WEB_ROOT$WEB_DSP_FLAG"
+	[ -x "$WEB_KMOD/openp2000-dsp" ] && set -- "$@" --dsp "$WEB_KMOD/openp2000-dsp"
+	[ -x "$WEB_KMOD/openp2000-testsignal" ] && set -- "$@" --tone "$WEB_KMOD/openp2000-testsignal"
+	# niced here and SCHED_IDLE inside the server; HUP ignored (no nohup outside)
+	( trap '' HUP; exec nice -n "$WEB_NICE" "$bin" "$@" > "$WEB_LOG" 2>&1 < /dev/null 9>&- ) &
+	echo $! > "$RUN/$WEB_NAME.pid"
+	ready "$WEB_NAME" "$WEB_LOG" '[ -s "$WEB_RUN/pair-code" ]' 30
+}
+
+stop_web() {
+	stopone "$WEB_NAME"
+	rm -rf "$WEB_RUN"
+	stamp "web stopped"
+}
+
+status_web() {
+	if alive "$WEB_NAME"; then say "web: running (pid $(cat "$RUN/$WEB_NAME.pid"), listening on $WEB_LISTEN)"
+	else say "web: not running"; fi
+	if web_enabled; then say "web: enabled"; else say "web: not enabled"; fi
+}
+
+start() {
+	case ${1:-all} in
+	bt) start_bt ;;
+	audio) start_audio ;;
+	web) shift; start_web "$@"; return 0 ;;
+	all) start_bt && start_audio ;;
+	*) echo "usage: openp2000-services start [bt|audio|web]" >&2; exit 2 ;;
+	esac
+	say "up (${1:-all}). Not powered/discoverable/pairable: use 'openp2000-services pairable on' when wanted."
+}
+
+# stopone NAME
+stopone() {
+	alive "$1" || { rm -f "$RUN/$1.pid"; return 0; }
+	p=$(cat "$RUN/$1.pid"); kill "$p" 2>/dev/null
+	i=0; while kill -0 "$p" 2>/dev/null && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+	kill -0 "$p" 2>/dev/null && kill -9 "$p" 2>/dev/null
+	rm -f "$RUN/$1.pid"; say "$1 stopped"
+}
+
+stop() {
+	for n in pipewire-pulse wireplumber pipewire dbus-session avahi bluetoothd; do stopone "$n"; done
+	rm -f "$SESSBUS"
+	p=$(cat /run/dbus/pid 2>/dev/null) && kill "$p" 2>/dev/null && say "system dbus stopped"
+	return 0
+}
+
+status() {
+	if [ -S "$SYSBUS" ] && kill -0 "$(cat /run/dbus/pid 2>/dev/null)" 2>/dev/null; then say "system dbus: running"; else say "system dbus: not running"; fi
+	for n in bluetoothd avahi dbus-session pipewire wireplumber pipewire-pulse; do
+		if alive "$n"; then say "$n: running (pid $(cat "$RUN/$n.pid"))"; else say "$n: not running"; fi
+	done
+	if alive bluetoothd && [ -S "$SYSBUS" ]; then
+		timeout 10 bluetoothctl show 2>&1 | grep -E 'Controller|Powered|Discoverable:|Pairable|Class' || say "bluetooth: no adapter reported"
+	fi
+	[ -S "$XDG_RUNTIME_DIR/pulse/native" ] && timeout 10 pactl info 2>&1 | grep -E 'Server Name|Default (Sink|Source)'
+	return 0
+}
+
+# pairable on: power the adapter, make it pairable AND discoverable (the radio then transmits
+# inquiry-scan responses; the owner's decision). pairable off: undo both.
+pairable() {
+	case ${1:-} in on | off) ;; *) die "usage: openp2000-services pairable on|off" ;; esac
+	[ -S "$SYSBUS" ] && alive bluetoothd || die "bluetoothd is not running (openp2000-services start bt)"
+	case ${1:-} in
+	on)
+		say "making the adapter discoverable and pairable"
+		timeout 10 bluetoothctl power on && timeout 10 bluetoothctl pairable on && timeout 10 bluetoothctl discoverable on ;;
+	off)
+		timeout 10 bluetoothctl discoverable off; timeout 10 bluetoothctl pairable off ;;
+	*) die "usage: openp2000-services pairable on|off" ;;
+	esac
+}
+
+# the web part runs outside the root (see the top)
+case "${1:-} ${2:-}" in
+"start web" | "stop web" | "status web") web_enter "$@" ;;
+esac
+case ${1:-} in
+start) shift; start "$@" ;;
+stop) shift; if [ "${1:-}" = web ]; then stop_web; else stop; fi ;;
+restart) stop; start ;;
+status) shift; if [ "${1:-}" = web ]; then status_web; else status; fi ;;
+pairable) shift; pairable "$@" ;;
+*) echo "usage: openp2000-services start [bt|audio|web]|stop [web]|restart|status [web]|pairable on|off" >&2; exit 2 ;;
+esac

@@ -1,0 +1,41 @@
+# NOT LOADED (the .example suffix): copy to 60-p2000-mic-left.conf, or load at run time (see
+# research/call-mic-sharp.md, switch S2):
+#   pw-cli load-module libpipewire-module-filter-chain '{ ...the args block below... }'
+#
+# The microphone is on the LEFT channel of ark_adc only; the right channel is silent (docs/KERNEL_612.md:184).
+# A stereo -> mono downmix therefore costs 3 to 6 dB of level and noise floor stays the same. This takes
+# FL alone, applies a fixed gain, and an optional high-shelf cut for a harsh top end, and offers the result
+# as a mono source `p2000_mic`. Point LIVI at it with "audioInputDevice": "p2000_mic" in the LIVI config,
+# or `pactl set-default-source p2000_mic`. (If the echo canceller work offers its own p2000_mic, take its
+# capture from this node instead of ark_adc and rename this one.)
+# Cost: 2 float biquad/gain nodes at 48 kHz mono plus one extra graph node: estimated 1 to 2 % of the A5 [I];
+# adds one quantum (1024 frames, 21 ms) of delay [I].
+context.modules = [
+  { name = libpipewire-module-filter-chain
+    args = {
+      node.description = "Mic (left channel)"
+      media.name       = "Mic (left channel)"
+      filter.graph = {
+        nodes = [
+          # Mult: linear gain. 1.0 = unchanged left channel (6 dB above the stereo downmix). 2.0 = +6 dB more.
+          { type = builtin  name = gain  label = linear  control = { Mult = 1.0  Add = 0.0 } }
+          # High-shelf cut: Gain in dB, negative = softer top end. 0.0 = flat (off). Try -4 at 4000 Hz.
+          { type = builtin  name = hs    label = bq_highshelf  control = { Freq = 4000.0  Q = 0.7  Gain = 0.0 } }
+        ]
+        links = [ { output = "gain:Out"  input = "hs:In" } ]
+        inputs  = [ "gain:In" ]
+        outputs = [ "hs:Out" ]
+      }
+      audio.rate = 48000
+      capture.props = {
+        node.name = "p2000_mic_capture"  node.passive = true
+        audio.position = [ FL ]  target.object = "ark_adc"
+        stream.dont-remix = true
+      }
+      playback.props = {
+        node.name = "p2000_mic"  media.class = Audio/Source
+        audio.position = [ MONO ]
+      }
+    }
+  }
+]

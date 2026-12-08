@@ -1,0 +1,54 @@
+diff --git a/linux/drivers/tty/serial/ark_uart.c b/linux/drivers/tty/serial/ark_uart.c
+index 90c8afe8e..d52b87e90 100755
+--- a/linux/drivers/tty/serial/ark_uart.c
++++ b/linux/drivers/tty/serial/ark_uart.c
+@@ -178,6 +178,7 @@ struct uart_amba_port {
+ 	bool			use_in_kernel;
+ 	bool			use_for_mcu;
+         bool			use_for_tool;
++	bool			rx_only;	/* p2000,rx-only: transmitter never enabled */
+ #ifdef CONFIG_DMA_ENGINE
+ 	/* DMA stuff */
+ 	bool			using_tx_dma;
+@@ -226,6 +227,9 @@ static void pl011_write(unsigned int val, const struct uart_amba_port *uap,
+ {
+ 	void __iomem *addr = uap->port.membase + pl011_reg_to_offset(uap, reg);
+ 
++	/* A receive-only port never sets the transmit enable bit. */
++	if (reg == REG_CR && uap->rx_only)
++		val &= ~UART011_CR_TXE;
+ 	if (uap->port.iotype == UPIO_MEM32)
+ 		writel_relaxed(val, addr);
+ 	else
+@@ -1279,6 +1283,11 @@ static void pl011_start_tx(struct uart_port *port)
+ 	struct uart_amba_port *uap =
+ 	    container_of(port, struct uart_amba_port, port);
+ 
++	/* Receive-only: discard anything queued (for example tty echo). */
++	if (uap->rx_only) {
++		uart_circ_clear(&port->state->xmit);
++		return;
++	}
+ 	if (!pl011_dma_tx_start(uap))
+ 		pl011_start_tx_pio(uap);
+ }
+@@ -1554,6 +1563,8 @@ static void pl011_break_ctl(struct uart_port *port, int break_state)
+ 	unsigned long flags;
+ 	unsigned int lcr_h;
+ 
++	if (uap->rx_only)
++		return;
+ 	spin_lock_irqsave(&uap->port.lock, flags);
+ 	lcr_h = pl011_read(uap, REG_LCRH_TX);
+ 	if (break_state == -1)
+@@ -2670,6 +2681,10 @@ static int ark_uart_probe(struct platform_device *pdev)
+ 	if (!uap)
+ 		return -ENOMEM;
+ 
++	uap->rx_only = of_property_read_bool(pdev->dev.of_node, "p2000,rx-only");
++	if (uap->rx_only)
++		dev_info(&pdev->dev, "receive-only: transmitter disabled\n");
++
+ 	uap->clk = devm_clk_get(&pdev->dev, NULL);
+ 	if (IS_ERR(uap->clk))
+ 		return PTR_ERR(uap->clk);

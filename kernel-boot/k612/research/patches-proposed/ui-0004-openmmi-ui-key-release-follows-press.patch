@@ -1,0 +1,111 @@
+From ecadbf728da338bbc41085ad3aef0f926004df34 Mon Sep 17 00:00:00 2001
+From: OpenMMI contributors <openmmi@localhost>
+Date: Mon, 23 Nov 2026 21:48:22 +1100
+Subject: [PATCH 3/5] openmmi UI: a key release goes where its press went
+
+Selecting the CarPlay tile changes which side has the screen between the
+press and the release of the knob. The release went to core, the UI never
+saw it, took the next push for a repeat of a held key and ignored it: after
+every return from CarPlay the first push of the knob did nothing. The
+other way round (pressed for the phone, released after the phone's car
+icon brought the UI up) core was left with a key down.
+
+The router now remembers where each press went and sends the release
+there.
+---
+ .../livi-ui/examples/openmmi/core_link.rs     | 65 ++++++++++++++++++-
+ 1 file changed, 62 insertions(+), 3 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openmmi/core_link.rs b/native/crates/livi-ui/examples/openmmi/core_link.rs
+index 964c8ff6..3c37e9e4 100644
+--- a/native/crates/livi-ui/examples/openmmi/core_link.rs
++++ b/native/crates/livi-ui/examples/openmmi/core_link.rs
+@@ -130,6 +130,8 @@ fn works_behind(name: &str) -> bool {
+ #[derive(Debug, Default)]
+ pub struct Keys {
+     back_down: Option<Instant>,
++    /// Keys that are down, and whether the press went to the UI (else core).
++    down: std::collections::HashMap<String, bool>,
+ }
+ 
+ impl Keys {
+@@ -147,7 +149,39 @@ impl Keys {
+     ) -> Route {
+         let name = name.to_ascii_lowercase();
+         let name = name.as_str();
+-        let to_core = |down| code_for(config, name).map_or(Route::Drop, |code| Route::Core { code, down });
++        let to_core =
++            |down| code_for(config, name).map_or(Route::Drop, |code| Route::Core { code, down });
++        // A release goes where its press went, whichever side has the screen
++        // by now. Selecting the CarPlay tile changes sides between the two:
++        // without its release the UI took the next push of the knob for a
++        // repeat and ignored it.
++        if !pressed && let Some(to_ui) = self.down.remove(name) {
++            return match ui_key(name) {
++                Some(key) if to_ui => Route::Ui(key),
++                _ => to_core(false),
++            };
++        }
++        let route = self.route_now(name, pressed, projection, config, now);
++        if pressed {
++            match route {
++                Route::Ui(_) => drop(self.down.insert(name.to_string(), true)),
++                Route::Core { .. } => drop(self.down.insert(name.to_string(), false)),
++                _ => {}
++            }
++        }
++        route
++    }
++
++    fn route_now(
++        &mut self,
++        name: &str,
++        pressed: bool,
++        projection: bool,
++        config: &Value,
++        now: Instant,
++    ) -> Route {
++        let to_core =
++            |down| code_for(config, name).map_or(Route::Drop, |code| Route::Core { code, down });
+         if !projection {
+             self.back_down = None;
+             if works_behind(name) {
+@@ -402,8 +436,33 @@ mod tests {
+         // A long one leaves.
+         assert_eq!(keys.route("Back", true, true, &c, t0), Route::Drop);
+         assert_eq!(keys.route("Back", false, true, &c, t0 + LONG_BACK), Route::Leave);
+-        // A release whose press went to the UI is nobody's.
++        // A release whose press went to the UI is the UI's, not a long Back.
+         assert_eq!(keys.route("Back", true, false, &c, t0), Route::Ui("Back"));
+-        assert_eq!(keys.route("Back", false, true, &c, t0 + LONG_BACK), Route::Drop);
++        let late = t0 + LONG_BACK;
++        assert_eq!(keys.route("Back", false, true, &c, late), Route::Ui("Back"));
++        // A stray release is nobody's.
++        assert_eq!(keys.route("Back", false, true, &c, late), Route::Drop);
++    }
++
++    #[test]
++    fn a_release_follows_its_press_across_a_change_of_sides() {
++        let mut keys = Keys::default();
++        let now = Instant::now();
++        let c = config();
++        let mut go = |name, pressed, projection| keys.route(name, pressed, projection, &c, now);
++        // The knob is pushed on the CarPlay tile; the page is the phone's
++        // when it is released. The UI still gets the release.
++        assert_eq!(go("Enter", true, false), Route::Ui("Enter"));
++        assert_eq!(go("Enter", false, true), Route::Ui("Enter"));
++        // The next push is a fresh one for whoever has the screen.
++        assert_eq!(go("Enter", true, true), core("Enter", true));
++        // Pressed for the phone, released after the UI came to the front
++        // (the phone's car icon): the phone gets its release.
++        assert_eq!(go("Enter", false, false), core("Enter", false));
++        assert_eq!(go("Left", true, true), core("ArrowLeft", true));
++        assert_eq!(go("Left", false, false), core("ArrowLeft", false));
++        // And then the UI is driven as usual.
++        assert_eq!(go("Left", true, false), Route::Ui("Left"));
++        assert_eq!(go("Left", false, false), Route::Ui("Left"));
+     }
+ }
+-- 
+2.50.1 (Apple Git-155)
+

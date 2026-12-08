@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-2.0
+// Copyright (C) 2026 Yoni Gozman
+/*
+ * P2000 Linux 6.12 INSTALL image, MCU TRANSMIT variant (zImage-install-mcutx,
+ * built only with MCU_TX=1 in install/build.sh). The install device tree with
+ * the two changes research/cold-boot-contract.md (section 2, MCU UART) and
+ * research/mcu-ready-and-restart.md (section 2) name for the 13/59 ready
+ * sender:
+ *
+ * - serial@e8000000 (uart2, the MCU link) keeps p2000,rx-only and gets
+ *   p2000,tx-gate: the driver (patches/install-mcu-tx-gate.patch) discards
+ *   transmit data as on a receive-only port unless root has opened
+ *   /sys/class/tty/ttyAMAn/p2000_tx_gate (at most 64 bytes, closes itself
+ *   after 1 s); p2000-mcu-ready opens it for its 9 bytes only
+ *   (research/mcu-ready-and-restart.md section 8). A kernel without the
+ *   patch still sees rx-only and transmits nothing;
+ * - the cold-boot fixup leaves uart2's control register at 0x301 (UARTEN,
+ *   TXE, RXE) instead of 0x201 (receive only).
+ *
+ * Everything else, including the kernel itself, is the default image's. The
+ * gate closes the echo hazard of section 2 (cooked-mode echo while the gate is
+ * closed is discarded). Choosing this image is the user's decision; the
+ * autostart still sends only with p2000-mcu-ready.enable on the stick.
+ */
+#include "ark1668-p2000-install.dts"
+
+/ {
+	model = "P2000 Linux 6.12 install (MCU transmit)";
+
+	serial@e8000000 {
+		p2000,tx-gate;	/* discard unless p2000_tx_gate is open (patches/install-mcu-tx-gate.patch) */
+	};
+
+	coldboot {
+		uart2 {
+			p2000,rmw =
+				<0x030 0xffffffff 0x00000000>,
+				<0x024 0x0000ffff 0x0000000d>,
+				<0x028 0x0000003f 0x00000001>,
+				<0x02c 0x000000ff 0x00000070>,
+				<0x044 0x000007ff 0x000007ff>,
+				<0x030 0xffffffff 0x00000301>;
+		};
+	};
+};

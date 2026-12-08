@@ -1,0 +1,392 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-only
+     Copyright (C) 2026 Yoni Gozman -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenP2000</title>
+<style>
+:root{--bg:#0f1115;--card:#181b21;--line:#2a2f38;--fg:#e8eaee;--dim:#9aa3af;--acc:#4f9cff;--ok:#3fbf7f;--warn:#e0a030;--bad:#e05a5a;--m:#ffb44f;--t:#8a93a0;--e:#4f9cff;--p:#3fbf7f}
+@media (prefers-color-scheme:light){:root{--bg:#f4f5f7;--card:#fff;--line:#dde1e6;--fg:#15181d;--dim:#5b6470;--t:#7a8390}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+header h1{font-size:17px;margin:0;font-weight:600}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--dim)}
+.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}
+header .sp{flex:1}
+nav{display:flex;gap:4px;overflow-x:auto;padding:8px 12px;border-bottom:1px solid var(--line)}
+nav button{background:none;border:0;color:var(--dim);padding:7px 12px;border-radius:8px;font:inherit;cursor:pointer;white-space:nowrap}
+nav button.on{background:var(--card);color:var(--fg)}
+main{max-width:1000px;margin:0 auto;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--dim);margin:0 0 10px;font-weight:600}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px}
+.kv dt{color:var(--dim)}.kv dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.big{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin:4px 0 8px}
+.bar i{display:block;height:100%;background:var(--acc)}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:var(--line);color:var(--dim)}
+.pill.ok{background:color-mix(in srgb,var(--ok) 20%,transparent);color:var(--ok)}
+.pill.warn{background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--warn)}
+.pill.bad{background:color-mix(in srgb,var(--bad) 20%,transparent);color:var(--bad)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
+th{color:var(--dim);font-weight:500}
+td.n{text-align:right}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;max-height:60vh;font:12px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;margin:0}
+.b{display:inline-block;background:var(--acc);color:#fff;border:0;border-radius:8px;padding:9px 14px;font:inherit;cursor:pointer}
+.b.sec{background:var(--line);color:var(--fg)}
+button.b:disabled{opacity:.45;cursor:default}
+input,select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit}
+input.code{font-size:28px;letter-spacing:.3em;width:9.5em;text-align:center}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.muted{color:var(--dim);font-size:13px}
+.err{color:var(--bad)}
+canvas{width:100%;height:260px;display:block;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+.legend span{margin-right:12px;font-size:12px;color:var(--dim)}
+.legend b{display:inline-block;width:10px;height:3px;vertical-align:middle;margin-right:4px}
+.lm{background:var(--m)}.lt{background:var(--t)}.le{background:var(--e)}.lp{background:var(--p)}
+ol.steps{padding-left:20px;margin:6px 0}ol.steps li{margin:4px 0}
+.hide{display:none!important}
+#pair{max-width:420px;margin:40px auto;text-align:center}
+</style>
+</head>
+<body>
+<header><span class="dot" id="dot"></span><h1>OpenP2000</h1><span class="sp"></span><span class="muted" id="hdr"></span></header>
+
+<section id="pair" class="hide">
+  <div class="card">
+    <h2>Pair this browser</h2>
+    <p class="muted">Enter the six-digit code shown on the unit's screen (Settings, Developer, Web access).</p>
+    <div class="row" id="pairrow"><input class="code" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000"></div>
+    <div class="row" id="pairbtn"><button class="b" id="pairgo">Pair</button></div>
+    <p class="err" id="pairerr"></p>
+  </div>
+</section>
+
+<div id="app" class="hide">
+<nav id="tabs">
+  <button data-t="overview" class="on">Overview</button>
+  <button data-t="carplay">CarPlay</button>
+  <button data-t="car">Car</button>
+  <button data-t="storage">Storage</button>
+  <button data-t="sound">Sound</button>
+  <button data-t="logs">Logs</button>
+</nav>
+<main>
+  <section data-p="overview">
+    <div class="grid">
+      <div class="card"><h2>Unit</h2><dl class="kv" id="unit"></dl></div>
+      <div class="card"><h2>CPU</h2><div class="big" id="cpu">-</div><div class="bar"><i id="cpubar"></i></div><dl class="kv" id="cpukv"></dl></div>
+      <div class="card"><h2>Memory</h2><div class="big" id="mem">-</div><div class="bar"><i id="membar"></i></div><dl class="kv" id="memkv"></dl></div>
+      <div class="card"><h2>Network</h2><dl class="kv" id="net"></dl></div>
+      <div class="card"><h2>Start-up</h2><dl class="kv" id="boot"></dl></div>
+      <div class="card"><h2>Temperatures</h2><dl class="kv" id="temps"></dl></div>
+    </div>
+    <div class="card"><h2>Processes (largest memory)</h2><table id="procs"></table></div>
+  </section>
+  <section data-p="carplay" class="hide">
+    <div class="grid">
+      <div class="card"><h2>Session</h2><dl class="kv" id="cp"></dl></div>
+      <div class="card"><h2>Now playing</h2><dl class="kv" id="np"></dl></div>
+      <div class="card"><h2>Known phones</h2><table id="devs"></table></div>
+    </div>
+  </section>
+  <section data-p="car" class="hide">
+    <div class="grid">
+      <div class="card"><h2>Car signals (MCU)</h2><dl class="kv" id="mcu"></dl><p class="muted">From the MCU listener's log; the key line to the UI is never read here.</p></div>
+    </div>
+  </section>
+  <section data-p="storage" class="hide">
+    <div class="card"><h2>File systems</h2><table id="fs"></table></div>
+    <div class="card"><h2>NAND (UBI)</h2><table id="ubi"></table></div>
+  </section>
+  <section data-p="sound" class="hide">
+    <div class="card">
+      <h2>Equaliser</h2>
+      <p class="muted" id="dspstate">Loading...</p>
+      <canvas id="chart" width="900" height="260"></canvas>
+      <div class="legend"><span><b class="lm"></b>measured</span><span><b class="lt"></b>target</span><span><b class="le"></b>EQ</span><span><b class="lp"></b>predicted</span></div>
+      <table id="bands"></table>
+      <div class="row"><button class="b sec" id="reset">Reset to flat</button><button class="b sec" id="keep">Keep for start-up</button><span class="muted" id="wnote"></span></div>
+    </div>
+    <div class="card">
+      <h2>Auto-tune</h2>
+      <p class="muted" id="micmode"></p>
+      <ol class="steps">
+        <li>Engine off or idling, windows and doors shut, CarPlay audio paused.</li>
+        <li>Set the volume to your usual listening level (the test signal plays at a fixed, quiet level).</li>
+        <li>Hold the phone at head height in the seat being tuned, microphone up, away from your body.</li>
+        <li>Measure 3-5 positions about 20-30 cm apart around the head position.</li>
+      </ol>
+      <div class="row">
+        <label class="muted">Target <select id="tgt"><option value="car">Car (bass +4 dB, gentle treble tilt)</option><option value="flat">Flat</option></select></label>
+        <label class="muted">Bands <select id="nb"><option>6</option><option selected>8</option><option>10</option></select></label>
+      </div>
+      <div class="row" id="liveRow"><button class="b" id="measure">Measure this position</button><span class="muted" id="mstat"></span></div>
+      <div class="row" id="fileRow"><button class="b sec" id="playpink">Play pink noise (20 s)</button>
+        <label class="b sec">Add a recording<input type="file" id="file" accept="audio/*,video/*" class="hide"></label><span class="muted" id="fstat"></span></div>
+      <div class="row"><span class="muted" id="npos">No positions measured.</span></div>
+      <div class="row"><button class="b" id="fit" disabled>Propose EQ</button><button class="b" id="apply" disabled>Apply</button><button class="b sec" id="undo" disabled>Undo</button><button class="b sec" id="clear">Clear</button></div>
+      <p class="muted" id="fitnote"></p>
+    </div>
+  </section>
+  <section data-p="logs" class="hide">
+    <div class="card">
+      <div class="row"><select id="logname"></select><select id="loglines"><option>100</option><option selected>200</option><option>500</option><option>1000</option></select><button class="b sec" id="logload">Refresh</button><span class="muted" id="logmeta"></span></div>
+      <pre id="logtext"></pre>
+    </div>
+  </section>
+  <p class="row"><button class="b sec" id="logout">Unpair this browser</button><span class="muted">Data refreshes every 3 s while this page is visible; nothing runs on the unit otherwise.</span></p>
+</main>
+</div>
+
+<script src="tune.js"></script>
+<script>
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id)};
+var csrf=null,writeOn=false,tab='overview',timer=null,dsp=null,prevEq=null,positions=[],proposal=null;
+var demo=/[?&]demo\b/.test(location.search);
+var C=Tune.thirdOctaveCenters(20,20000);
+
+function api(method,path,body){
+  var h={};
+  if(body!==undefined){h['Content-Type']='application/json';h['X-CSRF-Token']=csrf||'';}
+  return fetch(path,{method:method,headers:h,body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',cache:'no-store'})
+    .then(function(r){return r.json().catch(function(){return{}}).then(function(j){j._status=r.status;return j;});});
+}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return'&#'+c.charCodeAt(0)+';'});}
+function kv(el,rows){el.innerHTML=rows.map(function(r){return'<dt>'+esc(r[0])+'</dt><dd>'+(r[2]?r[1]:esc(r[1]))+'</dd>'}).join('');}
+function pill(t,cls){return'<span class="pill '+(cls||'')+'">'+esc(t)+'</span>';}
+function yn(v,on,off){return v==null?pill('unknown'):v?pill(on||'on','ok'):pill(off||'off');}
+function kib(k){if(k==null)return'-';return k>=1024?(k/1024).toFixed(k>=10240?0:1)+' MiB':k+' KiB';}
+function dur(s){s=Math.floor(s);var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return(d?d+'d ':'')+(h?h+'h ':'')+m+'m '+(s%60)+'s';}
+
+/* ---- pairing ---- */
+function start(){
+  api('GET','/api/info').then(function(j){
+    if(j._status!==200){$('hdr').textContent='unit not reachable';return;}
+    if(j.paired){csrf=j.csrf;writeOn=j.write;showApp();}else showPair();
+  }).catch(function(){$('hdr').textContent='unit not reachable';});
+}
+function showPair(){$('pair').classList.remove('hide');$('app').classList.add('hide');$('code').focus();}
+$('pairgo').addEventListener('click',pair);
+$('code').addEventListener('keydown',function(e){if(e.key==='Enter')pair();});
+function pair(){
+  $('pairerr').textContent='';
+  fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('code').value.trim()}),credentials:'same-origin'})
+  .then(function(r){return r.json().then(function(j){j._status=r.status;return j;});})
+  .then(function(j){
+    if(j._status===200){csrf=j.csrf;writeOn=j.write;showApp();}
+    else $('pairerr').textContent=j.retry_s?('Too many wrong codes; wait '+j.retry_s+' s.'):(j.error||'Pairing failed');
+  });
+}
+$('logout').addEventListener('click',function(){api('POST','/api/logout',{}).then(function(){csrf=null;showPair();});});
+
+function showApp(){
+  $('pair').classList.add('hide');$('app').classList.remove('hide');
+  refresh();schedule();
+}
+
+/* ---- tabs ---- */
+$('tabs').addEventListener('click',function(e){
+  var t=e.target.getAttribute('data-t');if(!t)return;tab=t;
+  [].forEach.call($('tabs').children,function(b){b.classList.toggle('on',b.getAttribute('data-t')===t);});
+  [].forEach.call(document.querySelectorAll('section[data-p]'),function(s){s.classList.toggle('hide',s.getAttribute('data-p')!==t);});
+  if(t==='logs')loadLogList();
+  if(t==='sound')loadDsp();
+});
+
+/* ---- polling: only while visible ---- */
+function schedule(){clearTimeout(timer);if(document.visibilityState==='visible'&&csrf)timer=setTimeout(function(){refresh();schedule();},3000);}
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&csrf){refresh();}schedule();});
+
+function refresh(){
+  api('GET','/api/status').then(function(s){
+    if(s._status===401){csrf=null;showPair();return;}
+    if(s._status!==200){$('dot').className='dot bad';return;}
+    $('dot').className='dot ok';$('hdr').textContent='up '+dur(s.uptime_s);
+    render(s);
+  }).catch(function(){$('dot').className='dot bad';$('hdr').textContent='connection lost';});
+}
+
+function render(s){
+  var v=s.versions||{};
+  kv($('unit'),[['Kernel',v.kernel||'-'],['Kernel id',(v.kernel_id||'-').slice(0,12)],['Root',v.root||'-'],['Root from',v.root_source||'-'],['livi-core',v.core||'-'],['Web UI',v.webui],['Uptime',dur(s.uptime_s)]]);
+  var c=s.cpu||{};$('cpu').textContent=c.busy_pct==null?'-':c.busy_pct.toFixed(0)+' %';$('cpubar').style.width=(c.busy_pct||0)+'%';
+  kv($('cpukv'),[['Load 1/5/15',(c.load||[]).join(' / ')],['Window',c.window_s?c.window_s.toFixed(1)+' s':'-']]);
+  var m=s.memory_kib||{},used=m.MemTotal&&m.MemAvailable!=null?m.MemTotal-m.MemAvailable:null;
+  $('mem').textContent=used==null?'-':kib(used)+' / '+kib(m.MemTotal);$('membar').style.width=(used&&m.MemTotal?100*used/m.MemTotal:0)+'%';
+  kv($('memkv'),[['Available',kib(m.MemAvailable)],['Free',kib(m.MemFree)],['Page cache',kib(m.Cached)],['tmpfs (Shmem)',kib(m.Shmem)]]);
+  var w=s.wifi||{},bt=s.bluetooth||{};
+  kv($('net'),[['Access point',w.net_status==='0'?pill('up','ok'):pill(w.net_status||'unknown','warn'),1],['Wi-Fi clients',w.count],].concat((w.clients||[]).map(function(x){return[x.ip,x.mac];})).concat([['Bluetooth adapters',bt.adapters],['Bluetooth links',bt.connections]]));
+  var a=s.autostart||{};kv($('boot'),[['Autostart',a.done?pill('done','ok'):pill('running','warn'),1],['Failed steps',a.failed_steps?pill(a.failed_steps,'bad'):pill('0','ok'),1]]);
+  kv($('temps'),(s.temperatures||[]).length?(s.temperatures.map(function(t){return[t.zone,t.celsius.toFixed(1)+' C'];})):[['-',s.temperatures_note||'none']]);
+  $('procs').innerHTML='<tr><th>Process</th><th class="n">RSS</th><th class="n">CPU</th></tr>'+(s.processes||[]).map(function(p){return'<tr><td>'+esc(p.name)+' <span class="muted">'+p.pid+'</span></td><td class="n">'+kib(p.rss_kib)+'</td><td class="n">'+(p.cpu_pct==null?'-':p.cpu_pct.toFixed(1)+' %')+'</td></tr>';}).join('');
+  var cp=s.carplay||{};
+  if(!cp.reachable)kv($('cp'),[['livi-core',pill(cp.error||'not reachable','bad'),1]]);
+  else if(cp.refused)kv($('cp'),[['livi-core',pill('refused: '+cp.refused,'bad'),1]]);
+  else{var se=cp.sessions||{},fr=cp.front||{};
+    kv($('cp'),[['livi-core',pill(cp.version||'running','ok'),1],['Active session',se.active?pill(se.active,'ok'):pill('none'),1],['Main screen shows',fr.main||'-'],['Sessions',(se.total||0)]]);}
+  var np=cp.now_playing||{};
+  kv($('np'),np.title||np.app?[['Title',np.title||'-'],['Artist',np.artist||'-'],['Album',np.album||'-'],['App',np.app||'-'],['State',np.playing?pill('playing','ok'):pill('paused'),1]]:[['-','nothing']]);
+  var dv=cp.devices||[];$('devs').innerHTML=dv.length?'<tr><th>Phone</th><th>Link</th><th>Status</th></tr>'+dv.map(function(d){return'<tr><td>'+esc(d.name||'phone')+' <span class="muted">'+esc(d.model||'')+'</span></td><td>'+esc((d.protocol||'')+(d.lastTransport?' / '+d.lastTransport:''))+'</td><td>'+esc(typeof d.status==='object'?JSON.stringify(d.status):d.status)+(d.batteryLevel!=null?' <span class="muted">'+Math.round(d.batteryLevel<=1?d.batteryLevel*100:d.batteryLevel)+' %</span>':'')+'</td></tr>';}).join(''):'<tr><td class="muted">none</td></tr>';
+  var mc=s.mcu||{};
+  kv($('mcu'),mc.present?[['Ignition (ACC)',yn(mc.acc),1],['Reverse (MCU)',yn(mc.reverse,'engaged','no'),1],['Reverse (GPIO 5)',yn(mc.reverse_gpio,'engaged','no'),1],['Headlights',yn(mc.headlight),1],['MCU version',mc.version||'-'],['Listener',mc.stats||'-'],['Last status at',mc.status_t!=null?mc.status_t.toFixed(1)+' s':'-']]:[['MCU log',pill('absent','warn'),1]]);
+  $('fs').innerHTML='<tr><th>Name</th><th>Type</th><th class="n">Free</th><th class="n">Size</th></tr>'+(s.storage||[]).map(function(f){return'<tr><td>'+esc(f.name)+' <span class="muted">'+esc(f.path||'/')+'</span></td><td>'+(f.mounted?esc(f.type)+(f.rw?' rw':' ro'):pill('not mounted','warn'))+'</td><td class="n">'+kib(f.free_kib)+'</td><td class="n">'+kib(f.size_kib)+'</td></tr>';}).join('');
+  var u=s.ubi||[];
+  $('ubi').innerHTML=u.length?'<tr><th>Device</th><th class="n">Bad PEBs</th><th class="n">Reserved</th><th class="n">Max erase</th><th>Volumes</th></tr>'+u.map(function(d){return'<tr><td>'+esc(d.dev)+' <span class="muted">mtd'+esc(d.mtd_num)+'</span></td><td class="n">'+(d.bad_peb_count?pill(d.bad_peb_count,'warn'):'0')+'</td><td class="n">'+esc(d.reserved_for_bad)+'</td><td class="n">'+esc(d.max_ec)+'</td><td>'+(d.volumes||[]).map(function(v){return esc(v.name)+(v.corrupted?' '+pill('corrupted','bad'):'');}).join(', ')+'</td></tr>';}).join(''):'<tr><td class="muted">no UBI devices attached</td></tr>';
+}
+
+/* ---- logs ---- */
+var logsListed=false;
+function loadLogList(){
+  if(logsListed){loadLog();return;}
+  api('GET','/api/logs').then(function(j){
+    $('logname').innerHTML=(j.logs||[]).map(function(l){return'<option value="'+esc(l.name)+'">'+esc(l.name)+' - '+esc(l.what)+'</option>';}).join('');
+    logsListed=true;loadLog();
+  });
+}
+function loadLog(){
+  api('GET','/api/logs/'+encodeURIComponent($('logname').value)+'?lines='+$('loglines').value).then(function(j){
+    $('logtext').textContent=j.present?(j.lines||[]).join('\n'):'(not present on this unit)';
+    $('logmeta').textContent=(j.lines||[]).length+' lines'+(j.withheld?', '+j.withheld+' withheld (might contain a secret)':'');
+    var p=$('logtext');p.scrollTop=p.scrollHeight;
+  });
+}
+$('logload').addEventListener('click',loadLog);$('logname').addEventListener('change',loadLog);$('loglines').addEventListener('change',loadLog);
+
+/* ---- sound ---- */
+/* openp2000-dsp get: {saved, applied, default, limits}; the MCU EQ is 16 peaking bands */
+function curEq(){return dsp?(dsp.applied||dsp.saved||dsp.default):null;}
+function simple(eq){return eq?eq.bands.filter(function(b){return b.gainDb;}).map(function(b){return{type:'peaking',freq:b.freqHz,gain_db:b.gainDb,q:b.q};}):[];}
+function errText(j){return j.error?(j.error.message||j.error):('HTTP '+j._status);}
+function loadDsp(){
+  api('GET','/api/dsp').then(function(j){
+    if(j._status!==200){$('dspstate').textContent='Equaliser: '+errText(j);dsp=null;draw();return;}
+    dsp=j;var e=curEq();
+    $('dspstate').textContent='MCU equaliser, 16 bands, '+simple(e).length+' not flat; '+(j.applied?'applied this boot':'not sent this boot')+', '+(j.saved?'saved for start-up':'nothing saved')+'.';
+    renderBands(e?e.bands:[]);draw();
+  });
+  $('wnote').textContent=writeOn?'':'Changes are off on this unit (read-only).';
+  ['reset','keep','apply','playpink','measure'].forEach(function(id){$(id).disabled=!writeOn;});
+  var live=window.isSecureContext&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia;
+  $('liveRow').classList.toggle('hide',!live&&!demo);
+  $('micmode').textContent=live?'Live measurement with this device\'s microphone.':
+    (demo?'Demo mode: a simulated cabin replaces the microphone.':'The microphone is not available on a plain http:// page. Play the pink noise, record it with the phone\'s voice recorder (or camera), then add the recording here; or open this page over the SSH tunnel on a laptop (http://localhost:8080) to measure live.');
+}
+function renderBands(b){
+  $('bands').innerHTML=b.length?'<tr><th>#</th><th class="n">Freq</th><th class="n">Gain</th><th class="n">Q</th></tr>'+b.map(function(x,i){return'<tr'+(x.gainDb?'':' class="muted"')+'><td>'+(i+1)+'</td><td class="n">'+esc(x.freqHz)+' Hz</td><td class="n">'+(x.gainDb>0?'+':'')+esc(x.gainDb)+' dB</td><td class="n">'+esc(x.q)+'</td></tr>';}).join(''):'<tr><td class="muted">no equaliser</td></tr>';
+}
+$('reset').addEventListener('click',function(){prevEq=curEq();api('POST','/api/dsp/reset',{}).then(function(j){if(j._status!==200)alert(errText(j));loadDsp();$('undo').disabled=!prevEq;});});
+$('keep').addEventListener('click',function(){api('POST','/api/dsp/save',{}).then(function(j){$('fitnote').textContent=j._status===200?'Saved: this equaliser is sent again at every start.':'Not saved: '+errText(j);loadDsp();});});
+
+/* chart: log frequency 20 Hz-20 kHz, -15..+15 dB */
+function draw(){
+  var cv=$('chart'),dpr=window.devicePixelRatio||1,W=cv.clientWidth||900,H=cv.clientHeight||260;
+  cv.width=W*dpr;cv.height=H*dpr;var g=cv.getContext('2d');g.scale(dpr,dpr);
+  var cs=getComputedStyle(document.documentElement),col=function(n){return cs.getPropertyValue(n).trim();};
+  var X=function(f){return 34+(W-44)*Math.log(f/20)/Math.log(1000);},Y=function(d){return 10+(H-30)*(15-d)/30;};
+  g.clearRect(0,0,W,H);g.strokeStyle=col('--line');g.fillStyle=col('--dim');g.font='11px sans-serif';g.lineWidth=1;
+  [50,100,200,500,1000,2000,5000,10000].forEach(function(f){g.beginPath();g.moveTo(X(f),10);g.lineTo(X(f),H-20);g.stroke();g.fillText(f>=1000?f/1000+'k':f,X(f)-8,H-6);});
+  [-12,-6,0,6,12].forEach(function(d){g.beginPath();g.moveTo(34,Y(d));g.lineTo(W-10,Y(d));g.stroke();g.fillText((d>0?'+':'')+d,4,Y(d)+4);});
+  function line(fs,ds,c,wd){g.strokeStyle=col(c);g.lineWidth=wd||2;g.beginPath();fs.forEach(function(f,i){var y=Y(Math.max(-15,Math.min(15,ds[i])));i?g.lineTo(X(f),y):g.moveTo(X(f),y);});g.stroke();}
+  var tg=$('tgt').value;
+  line(C,C.map(function(f){return Tune.target(tg,f);}),'--t',1.5);
+  if(proposal){var meas=proposal.error.map(function(e,i){return e+Tune.target(tg,C[i]);});line(C,meas,'--m');line(C,meas.map(function(m,i){return m+proposal.eq[i];}),'--p');}
+  var bands=proposal?proposal.bands:simple(curEq());
+  var dense=[];for(var f=20;f<=20000;f*=1.03)dense.push(f);
+  line(dense,Tune.eqResponse(bands,dense),'--e');
+}
+window.addEventListener('resize',draw);$('tgt').addEventListener('change',function(){if(positions.length)propose();else draw();});
+
+function posNote(){$('npos').textContent=positions.length?positions.length+' position'+(positions.length>1?'s':'')+' measured.':'No positions measured.';$('fit').disabled=!positions.length;}
+
+/* live: noise floor 3 s, then pink noise, average 8 s of analyser frames */
+var stream=null,actx=null;
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+function captureBands(an,secs){
+  var bins=new Float32Array(an.frequencyBinCount),acc=new Float64Array(bins.length),n=0,t0=performance.now();
+  return new Promise(function(res){
+    (function tick(){
+      an.getFloatFrequencyData(bins);for(var i=0;i<bins.length;i++)acc[i]+=Math.pow(10,bins[i]/10);n++;
+      if(performance.now()-t0<secs*1000)setTimeout(tick,100);
+      else{var db=new Float32Array(acc.length);for(var k=0;k<acc.length;k++)db[k]=10*Math.log10(acc[k]/n+1e-20);res(Tune.bandLevelsFromDb(db,actx.sampleRate,C));}
+    })();
+  });
+}
+$('measure').addEventListener('click',function(){
+  var b=$('measure');b.disabled=true;
+  if(demo){var r=demoRecording(positions.length);positions.push(r);posNote();$('mstat').textContent='simulated position added';b.disabled=!writeOn&&!demo;return;}
+  var floor,an;
+  (stream?Promise.resolve(stream):navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}))
+  .then(function(s){stream=s;actx=actx||new AudioContext();an=actx.createAnalyser();an.fftSize=16384;an.smoothingTimeConstant=0;actx.createMediaStreamSource(s).connect(an);
+    $('mstat').textContent='noise floor...';return captureBands(an,3);})
+  .then(function(f){floor=f;$('mstat').textContent='pink noise...';return api('POST','/api/dsp/test',{signal:'pink',seconds:14,level_dbfs:-20});})
+  .then(function(j){if(j._status!==200)throw new Error(j.error||'test signal refused');return sleep(2000);})
+  .then(function(){$('mstat').textContent='measuring...';return captureBands(an,8);})
+  .then(function(lv){api('POST','/api/dsp/test',{signal:'stop'});
+    positions.push({levels:lv,floor:floor});posNote();$('mstat').textContent='done';})
+  .catch(function(e){$('mstat').textContent=String(e.message||e);api('POST','/api/dsp/test',{signal:'stop'});})
+  .then(function(){b.disabled=false;});
+});
+
+/* recording upload (works on plain http): decode, skip 1.5 s at both ends */
+$('playpink').addEventListener('click',function(){api('POST','/api/dsp/test',{signal:'pink',seconds:20,level_dbfs:-20}).then(function(j){$('fstat').textContent=j._status===200?'playing 20 s: record now':(j.error||'refused');});});
+$('file').addEventListener('change',function(e){
+  var f=e.target.files[0];if(!f)return;$('fstat').textContent='analysing '+f.name+'...';
+  f.arrayBuffer().then(function(buf){var ctx=new (window.AudioContext||window.webkitAudioContext)();return new Promise(function(res,rej){ctx.decodeAudioData(buf,res,rej);});})
+  .then(function(ab){
+    var x=ab.getChannelData(0),sr=ab.sampleRate,a=Math.floor(1.5*sr),z=x.length-a;
+    if(z-a<4*sr)throw new Error('recording too short (need 7 s or more)');
+    var psd=Tune.welchPSD(x.subarray(a,z),8192);positions.push({levels:Tune.bandLevels(psd,sr,C),floor:null});posNote();
+    $('fstat').textContent='added ('+(ab.duration).toFixed(1)+' s at '+sr+' Hz)';e.target.value='';
+  }).catch(function(err){$('fstat').textContent='cannot use this file: '+(err&&err.message||err);});
+});
+
+function propose(){
+  var lv=Tune.powerAverage(positions.map(function(p){return p.levels;}));
+  /* the MCU equaliser is in the measured path: take its response out first */
+  var active=Tune.eqResponse(simple(curEq()),C);lv=lv.map(function(v,i){return v-active[i];});
+  var valid=C.map(function(f,i){return positions.every(function(p){return !p.floor||p.levels[i]-p.floor[i]>=10;});});
+  var fit=Tune.fitEQ(C,lv,{target:$('tgt').value,maxBands:+$('nb').value,maxBoost:2,maxCut:9,valid:valid});
+  var slots=(curEq()||{bands:[]}).bands;
+  if(!slots.length){$('fitnote').textContent='No equaliser to fill.';return;}
+  var packed=Tune.packBands(fit.bands,slots),eq=Tune.eqResponse(packed.bands,C);
+  proposal={bands:packed.bands,send:packed.send,error:fit.error,eq:eq};
+  var use=C.map(function(f,i){return valid[i]&&f>=60&&f<=10000;}),after=0,n=0;
+  fit.error.forEach(function(e,i){if(use[i]){after+=(e+eq[i])*(e+eq[i]);n++;}});
+  renderBands(packed.send);draw();
+  var bad=valid.filter(function(v){return!v;}).length;
+  $('fitnote').textContent='Deviation from target (60 Hz-10 kHz): '+fit.deviation_before_db.toFixed(1)+' dB rms now, '+Math.sqrt(after/n).toFixed(1)+' dB predicted with '+packed.bands.length+' bands (2/3 dB steps). This equaliser has no preamp, so boosts are held to +2 dB.'+(bad?' '+bad+' bands below the noise margin were ignored.':'');
+  $('apply').disabled=!writeOn;
+}
+$('fit').addEventListener('click',propose);
+$('apply').addEventListener('click',function(){
+  if(!proposal)return;prevEq=curEq();
+  api('POST','/api/dsp/eq',{eq:{bands:proposal.send,preset:'autotune'},apply:true,save:false}).then(function(j){
+    if(j._status!==200){alert('Not applied: '+errText(j));return;}
+    proposal=null;$('undo').disabled=!prevEq;$('keep').disabled=!writeOn;
+    $('fitnote').textContent='Applied (not saved: the start-up equaliser is unchanged until you press Keep). Measure again to verify.';loadDsp();});
+});
+$('undo').addEventListener('click',function(){if(!prevEq)return;
+  api('POST','/api/dsp/eq',{eq:{bands:prevEq.bands.map(function(b){return{freqHz:b.freqHz,qIndex:b.qIndex,gainIndex:b.gainIndex};}),preset:prevEq.preset||'custom'},apply:true,save:false})
+  .then(function(j){if(j._status!==200)alert(errText(j));prevEq=null;$('undo').disabled=true;loadDsp();});});
+$('clear').addEventListener('click',function(){positions=[];proposal=null;posNote();$('fitnote').textContent='';loadDsp();});
+
+/* demo cabin: a bass boom at 90 Hz, a dip at 400 Hz, a peak at 2.5 kHz, treble roll-off, per-position scatter */
+function demoRecording(k){
+  var sr=48000,x=Tune.pinkNoise(sr*6,7+k);
+  x=Tune.filterPeaking(x,90+k*7,8,1.4,sr);x=Tune.filterPeaking(x,400,-6,2,sr);x=Tune.filterPeaking(x,2500-k*90,5,2.5,sr);x=Tune.filterPeaking(x,12000,-8,0.7,sr);
+  return{levels:Tune.bandLevels(Tune.welchPSD(x,8192),sr,C),floor:null};
+}
+
+start();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,93 @@
+# Kernel configuration of the NAND-ROOT variant (zImage-install-nand, built
+# only with NAND=1 in install/build.sh): the install configuration
+# (config.fragment) plus what reading the root file system from NAND needs.
+# Applied by install/inner.sh after config.fragment (later lines win); every
+# line must hold after olddefconfig, or the build stops.
+# research/install-nand-kernel.md (2026-12-06).
+
+# Its own version: modules of zImage-install (or the spike) are refused by
+# this kernel's vermagic check and its own by theirs.
+CONFIG_LOCALVERSION="-install-nand"
+
+# ---- PARAMETERS (one place; init reads them back from /proc/cmdline) -----------
+# The install command line (config.fragment) plus:
+# - ark_nand_ro.register_mtd=1: the read-only NAND driver (built in) scans the
+#   chip and registers its fixed, read-only partition table (stock mtdparts
+#   names; mtd6 = "rootfs"). rb_poll, init_regs, chip_delay_us stay at the
+#   defaults proven on the unit (2026-11-25).
+# - ubi.mtd=rootfs: UBI attaches mtd6 at late_initcall; the partition is not
+#   writeable, so UBI attaches read-only (drivers/mtd/ubi/build.c:754-757).
+# - ubi.mtd=userdata,0,0,1: UBI also attaches mtd7 ("userdata", the stock
+#   system's /data: SSH host key and login) read-only, as ubi1 (number fixed so
+#   that it stays ubi1 when the rootfs attach fails; 0,0 = default VID header
+#   offset and bad-block reserve, build.c:859-860). init reads it once with
+#   UBIFS mounted read-only (install/flash-carry.sh,
+#   research/cold-start-credentials.md). A failed attach of one partition does
+#   not stop the other or the boot (built-in UBI, build.c ubi_init_attach).
+# - ubi.block=0,rootfs: the ubiblock device for volume "rootfs" of ubi0,
+#   created when the volume appears (drivers/mtd/ubi/block.c:604-611).
+#   VOLUME NAME: change "rootfs" here if the root image names it otherwise.
+# - loglevel=4 instead of the install line's 8 (research/carplay-startup.md):
+#   only warnings and worse are drawn on the console (the hidden fbcon page cost
+#   about 4.6 ms per kernel line, ~0.6 s of CPU per boot); the kernel log itself
+#   (dmesg, /proc/kmsg, the diagnostic dump, pstore) still holds every message.
+#   Panics and oopses are KERN_EMERG/ALERT and still reach the screen.
+# - lpj=2297856: the delay-loop calibration this kernel measured on the unit
+#   ("Calibrating delay loop... 459.57 BogoMIPS (lpj=2297856)", 6.12 NAND boot,
+#   2026-12-07; stock 3.4 uses 2285568 for the same CPU): skips the ~59 ms
+#   calibration. HZ=100; must change if CONFIG_HZ or the CPU clock changes.
+# - driver_async_probe=hci_uart_h5: the Bluetooth chip's serdev driver (built in
+#   by install/nand-builtin.fragment) probes outside the init thread. Its probe
+#   holds the chip in reset and waits 0.6 s (hci_h5.c h5_btrtl_open: msleep 100
+#   + 500); asynchronous, that wait runs beside the UBI attach (late_initcall,
+#   about 1.1 s) instead of before it. kernel_init still waits for it before
+#   /init (async_synchronize_full), so nothing in user space sees a half-probed
+#   device; the firmware download after it is hci0's own work, not waited for.
+#   Without a built-in hci_uart the name matches nothing at boot (an insmod of the
+#   module would probe asynchronously too; the autostart waits for hci0 either way).
+# oops=panic, mem=, the regulatory domain and the rest are the install line's.
+CONFIG_CMDLINE="console=tty0 loglevel=4 lpj=2297856 mem=180M rdinit=/init oops=panic fbcon=font:VGA8x8 cfg80211.ieee80211_regdom=AU ark1668_lcdfb.boot=0 ark_nand_ro.register_mtd=1 ubi.mtd=rootfs ubi.mtd=userdata,0,0,1 ubi.block=0,rootfs driver_async_probe=hci_uart_h5"
+
+# ---- MTD core and the read-only controller driver (built in) -------------------
+CONFIG_MTD=y
+# (The /dev/mtdN character devices are part of the MTD core in 6.12,
+# drivers/mtd/Makefile:8; writes and erases through them end in EROFS like
+# every other MTD write, mtdcore.c:1405/1765.)
+# Nothing that writes panic or oops logs to flash.
+# CONFIG_MTD_OOPS is not set
+# CONFIG_MTD_PSTORE is not set
+# CONFIG_MTD_BLOCK is not set
+# No partition parser: the driver's table is the only one (ark_no_parsers).
+# CONFIG_MTD_CMDLINE_PARTS is not set
+# CONFIG_MTD_OF_PARTS is not set
+# CONFIG_MTD_PARTITIONED_MASTER is not set
+CONFIG_MTD_RAW_NAND=y
+# kernel-boot/k612/nand/ark_nand_ro.c, copied into drivers/mtd/nand/raw/ by
+# install/inner.sh (the same file as the module proven on the unit).
+CONFIG_MTD_NAND_ARK_RO=y
+# CONFIG_MTD_NAND_NANDSIM is not set
+# CONFIG_MTD_NAND_ECC_SW_BCH is not set
+
+# ---- UBI, read through ubiblock; squashfs (already built in) on top ---------
+CONFIG_MTD_UBI=y
+CONFIG_MTD_UBI_BLOCK=y
+# No fastmap (it writes a fastmap on attach/detach when the device is writable;
+# images must not carry one), no gluebi.
+# CONFIG_MTD_UBI_FASTMAP is not set
+# CONFIG_MTD_UBI_GLUEBI is not set
+
+# ---- UBIFS, read-only use only (research/cold-start-credentials.md) ---------
+# init mounts the stock UBIFS volumes (userdata on ubi1, and the stock root on
+# ubi0 while mtd6 still holds it) with -o ro on read-only UBI devices, copies
+# the cold-start credentials into RAM and unmounts. Both stock volumes use LZO
+# (superblock default_compr 1: the vendor userdata.img and rootfs.img; stock
+# mounts /data with "-o sync" only, rcS:40), so only the LZO compressor; no
+# xattrs (nothing read here uses them), no authentication, no atime.
+CONFIG_UBIFS_FS=y
+CONFIG_UBIFS_FS_ADVANCED_COMPR=y
+CONFIG_UBIFS_FS_LZO=y
+# CONFIG_UBIFS_FS_ZLIB is not set
+# CONFIG_UBIFS_FS_ZSTD is not set
+# CONFIG_UBIFS_FS_XATTR is not set
+# CONFIG_UBIFS_ATIME_SUPPORT is not set
+# CONFIG_UBIFS_FS_AUTHENTICATION is not set

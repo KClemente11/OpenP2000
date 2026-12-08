@@ -1,0 +1,44 @@
+usb: musb: musbhsdma: per-controller ARK1668 channel count and length
+
+Limcet's linux-arkmicro 4.19 musbhsdma.c (fee2b89e) differs from upstream
+4.19.192 in exactly two values: 4 channels instead of 8, and
+channel->max_len 0x400 instead of 0x100000. The ARK1668's RAMINFO register
+also reports 4 DMA channels (0x4c). Apply both only to a controller with the
+MUSB_ARK_VENDOR_XFERS quirk (defined by 0006, which must be applied first);
+other controllers keep mainline's 8 channels and 1 MiB.
+
+Applies to pristine Linux 6.12.118 after 0006 with "git apply".
+Compile-checked (ARM, W=1).
+
+diff --git a/drivers/usb/musb/musbhsdma.c b/drivers/usb/musb/musbhsdma.c
+index 7acd163..85c7424 100644
+--- a/drivers/usb/musb/musbhsdma.c
++++ b/drivers/usb/musb/musbhsdma.c
+@@ -100,11 +100,17 @@ static struct dma_channel *dma_channel_allocate(struct dma_controller *c,
+ {
+ 	struct musb_dma_controller *controller = container_of(c,
+ 			struct musb_dma_controller, controller);
++	struct musb *musb = controller->private_data;
+ 	struct musb_dma_channel *musb_channel = NULL;
+ 	struct dma_channel *channel = NULL;
++	/*
++	 * MUSB_ARK_VENDOR_XFERS: 4 channels of at most 1 KiB, as Limcet's 4.19
++	 * core (the ARK1668's RAMINFO also reports 4 DMA channels).
++	 */
++	bool vendor = musb_ark_vendor_xfers(musb);
+ 	u8 bit;
+ 
+-	for (bit = 0; bit < MUSB_HSDMA_CHANNELS; bit++) {
++	for (bit = 0; bit < (vendor ? 4 : MUSB_HSDMA_CHANNELS); bit++) {
+ 		if (!(controller->used_channels & (1 << bit))) {
+ 			controller->used_channels |= (1 << bit);
+ 			musb_channel = &(controller->channel[bit]);
+@@ -115,7 +121,7 @@ static struct dma_channel *dma_channel_allocate(struct dma_controller *c,
+ 			channel = &(musb_channel->channel);
+ 			channel->private_data = musb_channel;
+ 			channel->status = MUSB_DMA_STATUS_FREE;
+-			channel->max_len = 0x100000;
++			channel->max_len = vendor ? 0x400 : 0x100000;
+ 			/* Tx => mode 1; Rx => mode 0 */
+ 			channel->desired_mode = transmit;
+ 			channel->actual_len = 0;

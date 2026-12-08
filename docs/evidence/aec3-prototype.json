@@ -1,0 +1,262 @@
+{
+  "format": 1,
+  "date": "2026-11-02",
+  "status": "last_known_hardware_trial_kept_by_user_unit_now_offline",
+  "implementation": "AEC3 / freedesktop webrtc-audio-processing 2.1 / WebRTC M131",
+  "source": {
+    "webrtc": {
+      "archive": "webrtc-audio-processing-2.1.tar.xz",
+      "root": "webrtc-audio-processing-2.1",
+      "url": "https://freedesktop.org/software/pulseaudio/webrtc-audio-processing/webrtc-audio-processing-2.1.tar.xz",
+      "commit": "846fe90a289f58b7c9303a635142aa2c7caa93e5",
+      "upstream": "WebRTC M131"
+    },
+    "abseil": {
+      "archive": "abseil-cpp-20240722.0.tar.gz",
+      "root": "abseil-cpp-20240722.0",
+      "url": "https://github.com/abseil/abseil-cpp/releases/download/20240722.0/abseil-cpp-20240722.0.tar.gz"
+    },
+    "abseil_meson": {
+      "archive": "abseil-cpp_20240722.0-3_patch.zip",
+      "url": "https://wrapdb.mesonbuild.com/v2/abseil-cpp_20240722.0-3/get_patch"
+    }
+  },
+  "processing": {
+    "sample_rate_hz": 16000,
+    "channels": 1,
+    "frame_samples": 160,
+    "resampling": false,
+    "legacy_aec_replaced_not_stacked": true,
+    "existing_hpf_ns_agc_retained": true,
+    "rnnoise_enabled": false,
+    "newer_ns_or_agc2_enabled": true,
+    "newer_ns_or_agc2_available": true,
+    "profiles": {
+      "none": {
+        "echo": "AEC3",
+        "noise_suppression": "vendor",
+        "gain": "vendor"
+      },
+      "ns": {
+        "echo": "AEC3",
+        "noise_suppression": "M131 High",
+        "gain": "vendor"
+      },
+      "ns-agc2": {
+        "echo": "AEC3",
+        "noise_suppression": "M131 High",
+        "gain": "M131 AGC2; vendor gain disabled"
+      }
+    },
+    "first_live_test_profile": "ns-agc2",
+    "old_ns_analysis_retained": true,
+    "modern_ns_analysis_boundary": "After AEC/HPF at existing NS processing seam",
+    "agc2_vad_analysis_rate_hz": 24000,
+    "audio_output_rate_hz": 16000,
+    "live_profile": "ns-agc2",
+    "live_old_gain_disabled": true,
+    "selection_reason": "Requested ns profile failed native timing; user explicitly selected brief all-modern test and later requested keeping it."
+  },
+  "synthetic_arm_probe": {
+    "implementation": "AEC3-M131",
+    "echo_attenuation_db": 17.921,
+    "no_reference_nearend_rms_ratio": 0.997979,
+    "no_reference_lag_samples": 128,
+    "no_reference_correlation": 1.0,
+    "no_reference_gain": 1.0,
+    "doubletalk_lag_samples": 128,
+    "doubletalk_correlation": 0.920422,
+    "doubletalk_nearend_gain": 0.806522,
+    "reset_cycles": 20,
+    "contract_checks": "passed"
+  },
+  "synthetic_measured_delay_ms": 8.0,
+  "runtime_abi": {
+    "needed": [
+      "libdl.so.2",
+      "libpthread.so.0",
+      "libm.so.6",
+      "libc.so.6",
+      "ld-linux-armhf.so.3"
+    ],
+    "required_versions": [
+      "GLIBC_2.17",
+      "GLIBC_2.27",
+      "GLIBC_2.4",
+      "GLIBC_2.7"
+    ],
+    "exports": [
+      "p2000_aec3_hook_snapshot",
+      "dlopen"
+    ]
+  },
+  "integration": {
+    "cases": [
+      "enabled",
+      "indirect",
+      "startup",
+      "format",
+      "reinit",
+      "fallback",
+      "missing-render",
+      "invalid-render",
+      "invalid-capture",
+      "disabled",
+      "stock",
+      "constructor-only",
+      "ns-enabled",
+      "ns-indirect",
+      "ns-startup",
+      "ns-format",
+      "ns-reinit",
+      "ns-post-reconfigure",
+      "ns-disabled",
+      "ns-stock",
+      "ns-constructor-only",
+      "ns-agc2-enabled",
+      "ns-agc2-indirect",
+      "ns-agc2-startup",
+      "ns-agc2-format",
+      "ns-agc2-reinit",
+      "ns-agc2-post-reconfigure",
+      "ns-agc2-disabled",
+      "ns-agc2-stock",
+      "ns-agc2-constructor-only"
+    ],
+    "passed": 30,
+    "same_wrapper_format_restoration_tested": true,
+    "old_gain_off_after_every_apm_frame_in_agc2_profile": true,
+    "old_gain_retained_in_ns_profile": true
+  },
+  "watchdog": {
+    "status": "PASS",
+    "exit_code": 124
+  },
+  "scope": {
+    "device_contacted": true,
+    "firmware_image_modified": false,
+    "live_activated": true,
+    "device_connection_attempt": "Pinned SSH timed out; user confirmed unavailable and requested offline preparation.",
+    "previous_rnnoise_currently_loaded": false,
+    "previous_rnnoise_note": "Unit freshly booted with baseline launch; rejected RNNoise was absent before deployment."
+  },
+  "limitations": [
+    "One short call with positive operator/caller feedback; slight feedback and occasional chop remain.",
+    "Operator reported70-80%CPU; diagnostic-heavy observation measured98.73%. Passive in-call CPU measurement remains pending and user deferred another call.",
+    "Full ns+oldgain pipeline failed native timing; all-modern variant passed one30s run, with limited CPUheadroom.",
+    "Current deployment is one nativeCarPlay session; restart/reboot restores baseline. Public package persists but does not auto-enable.",
+    "Actual live capture batch deadlines/XRUNs are not measured by the error counters.",
+    "Synthetic legacyAECNaN does not establish a defect causing actual call audio symptoms.",
+    "No recorded-call media analysis performed for this new trial."
+  ],
+  "next_steps": [
+    "Keep the selected current test configuration as requested.",
+    "Take a low-overhead single-SSH in-call CPU sample on a later call.",
+    "Review the received recording if provided; investigate slight feedback and occasional chop.",
+    "Require broader call/video/echo testing and CPU margin before permanent startup or firmware integration."
+  ],
+  "modern_post_probe": {
+    "implementation": "M131-NS-AGC2",
+    "modes": [
+      {
+        "mode": 1,
+        "stationary_noise_attenuation_db": 17.699,
+        "voice_rms_ratio": 0.9746,
+        "quiet_voice_rms_ratio": 0.90262,
+        "loud_voice_rms_ratio": 0.99714,
+        "peak_pcm": 23843
+      },
+      {
+        "mode": 2,
+        "stationary_noise_attenuation_db": 17.699,
+        "voice_rms_ratio": 1.01495,
+        "quiet_voice_rms_ratio": 2.28982,
+        "loud_voice_rms_ratio": 1.52265,
+        "peak_pcm": 32768
+      }
+    ],
+    "contract_checks": "passed",
+    "reset_cycles_per_mode": 13
+  },
+  "native_capture_quantum": {
+    "sample_rate_hz": 16000,
+    "channels": 1,
+    "batch_samples": 320,
+    "batch_bytes": 640,
+    "batch_ms": 20,
+    "dsp_frames_per_phone_callback": 2,
+    "evidence": "AudioStreamPrepare RVA0x22f60..0x22fa8, capture accumulation0x21c70..0x21d1c, speex_rec0x21d6c, callback0x21da4",
+    "note": "Individual10ms block maxima are not a native capture-batch deadline measurement."
+  },
+  "physical_trials": {
+    "standalone_smoke_profiles_passed": [
+      "none",
+      "ns",
+      "ns-agc2"
+    ],
+    "ns_native_batch": {
+      "batches": 1500,
+      "compute_deadline_misses": 3,
+      "completion_deadline_misses": 7,
+      "max_batch_ms": 25.412444999999998,
+      "overall_cpu_percent": 87.91,
+      "qualified": false
+    },
+    "ns_agc2_native_batch": {
+      "batches": 1500,
+      "compute_deadline_misses": 0,
+      "completion_deadline_misses": 0,
+      "max_batch_ms": 17.224494,
+      "overall_cpu_percent": 88.78,
+      "qualified_for_user_selected_brief_test": true,
+      "permanent_qualification": false
+    },
+    "legacy_comparison": "Physical andQEMUsynthetic legacy fixture producedNaN atframe136 despite success status; longlegacycomparisoninvalid. Not proof of the cause of real call complaints."
+  },
+  "live_test": {
+    "profile": "ns-agc2",
+    "ram_stage": "/tmp/p2000-aec3-test-c2173d640f23",
+    "native_service_restored": true,
+    "root_read_only": true,
+    "persistent_startup_enabled": false,
+    "restart_returns_to_baseline": true,
+    "current_stats": {
+      "pid": 25583,
+      "mode": "aec3-stats",
+      "coherent_snapshot": false,
+      "version": 2,
+      "creates": 1,
+      "initializations": 1,
+      "renders": 8072,
+      "captures": 8072,
+      "legacy": 0,
+      "bypasses": 0,
+      "busy": 0,
+      "failures": 0,
+      "transitions": 0,
+      "rejected": 0,
+      "destroys": 1,
+      "post_mode": 2,
+      "ns_processed": 8072,
+      "agc2_processed": 8072,
+      "post_epochs": 1,
+      "post_releases": 1,
+      "post_fallback": 0,
+      "post_failures": 0,
+      "post_busy": 0,
+      "post_degraded": 0
+    },
+    "operator_feedback": {
+      "call_completed": true,
+      "operator_cpu_percent_reported": "70-80",
+      "operator_video_choppy": false,
+      "remote_voice_report": "Clear audio and improved quality; very good conversation; slight feedback and perhaps an occasional chop.",
+      "assistant_cpu_percent_during_diagnostics": 98.73,
+      "cpu_interpretation": "Measurement included repeated SSH and counter hash verification; low-overhead in-call sample pending.",
+      "user_requested_keep_current_test": true,
+      "passive_retest_deferred_by_user": true
+    },
+    "reason_kept": "User explicitly requested keeping current test after a clear improved call."
+  },
+  "note": "Recorded while the unit ran its original vendor firmware with experimental changes that have since been removed from this repository. Build identities, file hashes and local paths were removed; measurements and findings are kept as research."
+}

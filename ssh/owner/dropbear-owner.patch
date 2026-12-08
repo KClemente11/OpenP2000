@@ -1,0 +1,49 @@
+--- a/src/svr-auth.c
++++ b/src/svr-auth.c
+@@ -71,4 +71,6 @@
+ /* handle a userauth request, check validity, pass to password or pubkey
+  * checking, and handle success or failure */
++#include "p2000-ssh-credential.h"
++
+ void recv_msg_userauth_request() {
+ 
+@@ -113,6 +115,20 @@
+ 	 * avoid giving away which users exist on the system through
+ 	 * the time delay. */
+-	if (checkusername(username, userlen) == DROPBEAR_SUCCESS) {
+-		valid_user = 1;
++	/* Only the locally enrolled maintenance account can authenticate. Read
++	 * the private credential for every request, including public key auth,
++	 * so disabling access also rejects new auth on pre-existing sockets. */
++	if (userlen == 4 && memcmp(username, "root", 4) == 0 &&
++			checkusername(username, userlen) == DROPBEAR_SUCCESS && ses.authstate.pw_uid == 0) {
++		char owner_hash[P2000_SSH_HASH_LENGTH + 1];
++		int directory = p2000_ssh_open_directory(AT_FDCWD, P2000_SSH_STATE);
++		if (directory >= 0) {
++			if (p2000_ssh_read_credential(directory, owner_hash) == 0) {
++				m_free(ses.authstate.pw_passwd);
++				ses.authstate.pw_passwd = m_strdup(owner_hash[0] == '!' ? "!!" : owner_hash);
++				valid_user = 1;
++			}
++			close(directory);
++		}
++		m_burn(owner_hash, sizeof owner_hash);
+ 	}
+ 
+--- a/src/common-session.c
++++ b/src/common-session.c
+@@ -674,4 +674,8 @@
+ 	ses.authstate.pw_dir = m_strdup(pw->pw_dir);
+ 	ses.authstate.pw_shell = m_strdup(pw->pw_shell);
++#if P2000_SSH_OWNER_AUTH
++	/* The owner server never loads a native system password. */
++	ses.authstate.pw_passwd = m_strdup("!!");
++#else
+ 	{
+ 		char *passwd_crypt = pw->pw_passwd;
+@@ -695,4 +699,5 @@
+ 		ses.authstate.pw_passwd = m_strdup(passwd_crypt);
+ 	}
++#endif
+ }
+ 

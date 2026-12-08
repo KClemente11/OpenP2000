@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: GPL-2.0
+// Copyright (C) 2026 Yoni Gozman
+/*
+ * P2000 Linux 6.12 INSTALL image: the spike device tree plus what a cold start
+ * from the vendor U-Boot (nand read 0x1000000 ...; bootz 0x1000000, ATAGs, no
+ * FDT argument) needs. The spike was only ever started by kboot from the
+ * running stock Linux 3.4 and inherited its hardware state; U-Boot leaves a
+ * different one. Every difference and its source is listed in
+ * research/cold-boot-contract.md (2026-12-06); this file closes the ones that
+ * are register state:
+ *
+ * - /coldboot: register fixups applied by src/ark1668-coldboot.c before any
+ *   driver probes (clock gates, soft resets, pad mux, the MCU UART, the display
+ *   layer of the boot console), each one the value read on the unit after stock
+ *   Linux. The driver logs what it found, so the first cold boot records
+ *   U-Boot's real state in the kernel log (screen and stick).
+ * - one boot framebuffer for the console, on the second half of the stock
+ *   buffer (0x0B658000); the first half (where U-Boot points OSD1) holds the
+ *   OpenP2000 boot splash, drawn by /coldboot.
+ * - the ARK watchdog node for the restart handler (src/ark-restart,
+ *   research/mcu-ready-and-restart.md); never armed as a watchdog.
+ *
+ * The command line below is documentation: the install configuration forces
+ * the same string (CONFIG_CMDLINE_FORCE, install/config.fragment), so U-Boot's
+ * stock bootargs (console=ttyS0, root=ubi0:rootfs, ...) never reach the kernel.
+ *
+ * With kboot this image behaves like a cold start as far as software goes
+ * (no carry archive, no command line from kboot); every fixup should then
+ * report "as after stock Linux", which is the rehearsal to run before flashing.
+ */
+#include "ark1668-p2000-spike.dts"
+
+/ {
+	model = "P2000 Linux 6.12 install";
+
+	chosen {
+		bootargs = "console=tty0 loglevel=8 mem=180M rdinit=/init oops=panic fbcon=font:VGA8x8 cfg80211.ieee80211_regdom=AU ark1668_lcdfb.boot=0";
+	};
+
+	/*
+	 * memory@0 stays 0..0x0B400000 (180 MiB) from the spike. U-Boot's
+	 * ATAG_MEM says 64 MiB (uboot.bin 0x67cbc: gd->ram_size = 0x4000000)
+	 * and stock relies on mem=180M; the install configuration turns
+	 * ARM_ATAG_DTB_COMPAT off so that tag cannot replace this node, and
+	 * the command line repeats mem=180M.
+	 */
+
+	/*
+	 * U-Boot's "disconfig" sets OSD1 to ARGB8888 1280x480 at 0x0B400000
+	 * (uboot.bin 0x688d0-0x68918) and clears it; the boot logo is on OSD2
+	 * at 0x0BE00000. /coldboot draws the OpenP2000 splash into 0x0B400000 and
+	 * points OSD1 there; the text console runs on the second half of the
+	 * vendor buffer (0x0B658000, the spike's first node), hidden until it
+	 * is asked for or something fails (research/boot-branding.md). So the
+	 * node at 0x0B400000 goes.
+	 */
+	/delete-node/ framebuffer@b400000;
+
+	/*
+	 * The PL310 L2 cache as the stock 3.4 kernel sets it up
+	 * (research/l2-cache-cold-boot.md). Mainline only applies device-tree
+	 * settings and otherwise keeps the hardware's: after kboot that was
+	 * stock's set-up (AUX_CTRL 0x2e020000, "I prefetch enabled, offset 1
+	 * lines"), after U-Boot (L2 never enabled) the reset values
+	 * (AUX_CTRL 0x06020000, no prefetch). Stock's L2 init (vendor Image
+	 * 0x80018778-0x80018830): tag and data RAM latency fields cleared
+	 * (1 cycle each), then l2x0_init with aux 0x6c000001 | way size, mask
+	 * 0x8200c3fe: instruction prefetch on, data prefetch off. It never
+	 * writes the prefetch control register (offset 0 = "1 lines", no
+	 * double linefill). Early BRESP and full line of zeros (also set by
+	 * stock) are Cortex-A9 features mainline drops on this Cortex-A5 after
+	 * kboot too. Clock gating and standby are mainline's defaults (stock's
+	 * kboot state printed them enabled as well).
+	 */
+	cache-controller@70000000 {
+		prefetch-instr = <1>;
+		prefetch-data = <0>;
+		arm,prefetch-offset = <0>;
+		arm,tag-latency = <1 1 1>;
+		arm,data-latency = <1 1 1>;
+		arm,dynamic-clock-gating = <1>;
+		arm,standby-mode = <1>;
+	};
+
+	/*
+	 * ARK watchdog timer. Only the ark-restart module (src/ark-restart)
+	 * binds it, as the restart path; it is never armed as a watchdog.
+	 * U-Boot does not arm it either (its only writes to 0xE4B00000 are in
+	 * reset_cpu, uboot.bin 0x30600-0x30624).
+	 */
+	watchdog@e4b00000 {
+		compatible = "arkmicro,ark-wdt";
+		reg = <0xe4b00000 0x20>;
+		interrupt-parent = <&vicl>;
+		interrupts = <3>;
+		clocks = <&pclk>;
+	};
+
+	/*
+	 * Cold-boot register fixups (src/ark1668-coldboot.c, postcore initcall).
+	 * Children are handled in this order; p2000,rmw entries are
+	 * <offset mask value>: reg = (reg & ~mask) | value, written only if
+	 * that changes the register, and logged. Values marked [stock] were
+	 * read on the unit under 4.19/6.12 right after a kboot jump from stock
+	 * Linux (validation/kboot-20261116/lcdc-regs-live.txt and
+	 * lcdc-regs-before-start2.txt in the main checkout,
+	 * build/k612/logs/audio-step1-regs.txt). Adding "p2000,dry-run;" here
+	 * logs everything and writes nothing.
+	 */
+	coldboot {
+		compatible = "p2000,ark1668-coldboot";
+
+		/*
+		 * The OpenP2000 boot splash (research/boot-branding.md): drawn into
+		 * the buffer OSD1 shows (1280x480 ARGB8888, 5120 bytes a line)
+		 * before the blocks below switch the display from U-Boot's logo
+		 * to OSD1, so it replaces the logo directly. The picture is
+		 * branding/splash.oms (OMS1, copied here by install/inner.sh).
+		 * The console (simplefb at 0x0B658000) draws as before but stays
+		 * hidden; OSD1's address register (lcdc +0x080) is pointed at it
+		 * on request (init: p2000-diag.on, no root, autostart off or
+		 * failed), on a panic, if the LCD driver fails, or when nothing
+		 * has taken the display over after 60 s. The LCD driver binding
+		 * releases the display for good.
+		 */
+		p2000,splash = <0x0b400000 1280 480 5120>;
+		p2000,splash-image = /incbin/("openp2000-splash.oms");
+		p2000,splash-console = <0x0b658000 0xe0500080>;
+		p2000,splash-timeout-ms = <60000>;
+
+		/* System control block: clock gates, soft resets, clock selects, pad mux. */
+		sys {
+			p2000,base = <0xe4900000 0x200>;
+			p2000,dump = <0x040 0x07c>, <0x140 0x158>, <0x170 0x17c>,
+				     <0x190 0x198>, <0x1c0 0x1f0>;
+			p2000,rmw =
+				/*
+				 * Clock gates: all four registers read FFFFFFFF
+				 * [stock]. U-Boot only sets bits in 0x50; the
+				 * blocks it never uses (usb1, I2S, hsuart, I2C,
+				 * DMA, video decoder) depend on the reset value.
+				 */
+				<0x044 0xffffffff 0xffffffff>,
+				<0x048 0xffffffff 0xffffffff>,
+				<0x04c 0xffffffff 0xffffffff>,
+				<0x050 0xffffffff 0xffffffff>,
+				/*
+				 * Soft resets, 1 = released: 0x74 FFFFFFFF, 0x78
+				 * FFFFFFFB [stock] (bit 2 of 0x78 stays as found).
+				 */
+				<0x074 0xffffffff 0xffffffff>,
+				<0x078 0xfffffffb 0xfffffffb>,
+				/*
+				 * Video decoder clock: source [19:16] = 1, divider
+				 * [22:20] = 2 (0x64 = 002101DE [stock]; the stock
+				 * kernel writes it, U-Boot never does). hantro only
+				 * checks the gates.
+				 */
+				<0x064 0x007f0000 0x00210000>,
+				/*
+				 * uart4/uart5 clock: 24 MHz crystal, divider 1 (bits
+				 * 17..8 clear; 0x6C = 00080000 [stock]). The I2S
+				 * driver clears bits 0 and 2 itself.
+				 */
+				<0x06c 0x0003ff00 0x00000000>,
+				/*
+				 * Panel clock, LCD fields only (source [10:7] = 1,
+				 * dividers [22:19] = 8 and [6:4] = 1, bits 23, 2, 0):
+				 * 0x54 = 58C10095 [stock]. U-Boot computes the same
+				 * fields from the same arkdata (uboot.bin 0x6e07c),
+				 * so this should find nothing to change.
+				 */
+				<0x054 0x00f807ff 0x00c00095>,
+				<0x060 0x0f000000 0x04000000>,
+				/* LCD pads (r, g, b, DE/CLK/VS/HS) [stock], as U-Boot sets them. */
+				<0x1c0 0xffffffff 0x11111111>,
+				<0x1c4 0xffffffff 0x11111111>,
+				<0x1c8 0xffffffff 0x11111111>,
+				<0x1cc 0x0000ffff 0x00001111>,
+				/*
+				 * 0x1E0 = 000A5555 [stock]: pads 66/67 = uart2 (MCU
+				 * link, [11:8] = 0101) and pads 70/71 = I2C0 (MFi
+				 * chip, [19:16] = 1010, written by the stock board
+				 * code). U-Boot sets neither (its uart2 routine is
+				 * dead code).
+				 */
+				<0x1e0 0x000f0f00 0x000a0500>,
+				/*
+				 * 0x1E4 = 3F140000 [stock]: pads 76 (usb0 ID) and 1
+				 * (usb1 ID) as GPIO; pad 80 on function 1, which the
+				 * stock audio board code sets ([21:20] = 01). Pad 79
+				 * ([19:18], probably the backlight PWM) is left as
+				 * found: there is no PWM driver to feed it. The I2S
+				 * driver sets its own pads (bits 24, 26, 28).
+				 */
+				<0x1e4 0x0030300c 0x00100000>,
+				/*
+				 * Pads 91 (Bluetooth enable) and 95 (MFi reset) as
+				 * GPIO: bits 6 and 10 clear (0x1EC = 00000BBF
+				 * [stock]). U-Boot's MMC init sets bits 0..11 at
+				 * every start (uboot.bin 0x42a44-0x42a80); stock
+				 * clears these two when the lines are requested, our
+				 * GPIO driver has no pad mux.
+				 */
+				<0x1ec 0x00000440 0x00000000>,
+				/*
+				 * 0x1F0: pads 123/124 = uart5 TX/RX (Bluetooth), bits
+				 * 6 and 7 set, as the stock hsuart board code does;
+				 * pad 117 (usb1 VBUS = Wi-Fi power) as GPIO, bit 0
+				 * clear [stock 555547EC]. Bit 9 (pad 126, usb0 VBUS)
+				 * is left as found: stock has it on the pad function,
+				 * U-Boot drives the GPIO, and the port works in both.
+				 */
+				<0x1f0 0x000000c1 0x000000c0>;
+		};
+
+		/*
+		 * The MCU link, uart2 (PL011 layout). As "arm,sbsa-uart" the
+		 * driver programs neither baud rate nor line control, and
+		 * U-Boot's uart2 set-up is dead code (0x6eedc, no caller), so
+		 * after a cold start the port is still in reset state. Same
+		 * sequence and divisors as U-Boot's own console set-up
+		 * (0x5309c-0x530ec) and its uart2 routine: off, 24 MHz /
+		 * (16 x 115200) = 13 + 1/64, 8N1 with FIFO, pending interrupts
+		 * cleared, then UARTEN | RXE. TXE stays off: the port is
+		 * receive-only (p2000,rx-only). When the 13/59 ready sender is
+		 * allowed to transmit, the last value becomes 0x301.
+		 * Left alone when the port is already enabled for receive
+		 * (after a kboot jump: stock's set-up).
+		 */
+		uart2 {
+			p2000,base = <0xe8000000 0x48>;
+			/*
+			 * Touched only once the sys block above has opened all
+			 * clock gates and released the resets (which gate is
+			 * uart2's is not known, so all of them): a read from an
+			 * unclocked block can hang the bus. In a dry run on a
+			 * cold start this block is therefore skipped.
+			 */
+			p2000,require = <0xe4900044 0xffffffff 0xffffffff>,
+					<0xe4900048 0xffffffff 0xffffffff>,
+					<0xe490004c 0xffffffff 0xffffffff>,
+					<0xe4900050 0xffffffff 0xffffffff>,
+					<0xe4900074 0xffffffff 0xffffffff>,
+					<0xe4900078 0xfffffffb 0xfffffffb>;
+			p2000,skip-if = <0x030 0x00000201 0x00000201>;
+			p2000,dump = <0x018 0x018>, <0x024 0x038>;
+			p2000,rmw =
+				<0x030 0xffffffff 0x00000000>,
+				<0x024 0x0000ffff 0x0000000d>,
+				<0x028 0x0000003f 0x00000001>,
+				<0x02c 0x000000ff 0x00000070>,
+				<0x044 0x000007ff 0x000007ff>,
+				<0x030 0xffffffff 0x00000201>;
+		};
+
+		/*
+		 * LCD controller: only the layer the boot console draws on.
+		 * Timing, panel clock and pads are U-Boot's (it shows the logo
+		 * with them) until the ARK LCD driver starts and programs its
+		 * own. OSD1: buffer 0x0B400000, 1280x480, ARGB8888 with global
+		 * alpha FF (0x74 = 000260FF), layer priorities and CONTROL as
+		 * read after stock [stock]: OSD1 on, OSD2 (U-Boot's logo),
+		 * OSD3 and video off. The console then covers the logo, which
+		 * is itself the sign that this kernel is running.
+		 */
+		lcdc {
+			p2000,base = <0xe0500000 0x200>;
+			/* The LCD clock gate U-Boot opens (0x50 bit 4, uboot.bin 0x6e06c). */
+			p2000,require = <0xe4900050 0x00000010 0x00000010>;
+			p2000,dump = <0x000 0x1dc>;
+			p2000,rmw =
+				<0x080 0xffffffff 0x0b400000>,
+				<0x078 0xffffffff 0x001e0500>,
+				<0x170 0xffffffff 0x001e0500>,
+				<0x07c 0xffffffff 0x00000000>,
+				<0x160 0xffffffff 0x00000000>,
+				<0x074 0x007ff0ff 0x000260ff>,
+				<0x060 0xffffffff 0x03000204>,
+				<0x064 0xffffffff 0x00033001>,
+				<0x068 0xffffffff 0x03020100>,
+				<0x06c 0xffffffff 0x00033004>,
+				<0x004 0x000003c0 0x00000080>;
+		};
+
+		/* GPIO banks: nothing is written, the cold state is only logged. */
+		gpio {
+			p2000,base = <0xe4600000 0x80>;
+			p2000,dump = <0x000 0x004>, <0x020 0x024>, <0x040 0x044>, <0x060 0x064>;
+		};
+	};
+};

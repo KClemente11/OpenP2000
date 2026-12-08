@@ -1,0 +1,137 @@
+From 97102cdec707e87f02127cea68bece0a7a263647 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 11:53:50 +1100
+Subject: [PATCH 1/2] Name the system for BMW CIC in user-facing text (desktop
+ entry, metainfo, README, Wi-Fi name fixtures)
+
+---
+ README.md                                                 | 4 ++--
+ assets/linux/dev.f-io.livi.metainfo.xml                   | 4 ++--
+ native/Cargo.toml                                         | 2 +-
+ native/crates/livi-ui-model/src/settings/custom/system.rs | 4 ++--
+ native/crates/livi-ui-model/src/settings/sysinfo.rs       | 4 ++--
+ native/crates/livi-ui/examples/openmmi_simulator.rs       | 4 ++--
+ native/xtask/src/package_linux.rs                         | 2 +-
+ 7 files changed, 12 insertions(+), 12 deletions(-)
+
+diff --git a/README.md b/README.md
+index 42aa6cca..7602b9dd 100644
+--- a/README.md
++++ b/README.md
+@@ -14,9 +14,9 @@ qualification remain pending.
+ 
+ The inherited LIVI baseline and its attribution follow below.
+ 
+-# OpenMMI interface for the BMW E90 (Pi 5 baseline)
++# OpenMMI interface for the BMW CIC (Pi 5 baseline)
+ 
+-An open-source **BMW E90 infotainment interface**, starting with an E90 M3,
++An open-source **BMW CIC infotainment interface**, starting with an E90 M3,
+ with an NBT Evo ID6-inspired native interface and wireless Apple CarPlay.
+ 
+ Based on LIVI by Lasse Heitgres (https://github.com/f-io/LIVI).
+diff --git a/assets/linux/dev.f-io.livi.metainfo.xml b/assets/linux/dev.f-io.livi.metainfo.xml
+index c73adad6..991c0f3f 100644
+--- a/assets/linux/dev.f-io.livi.metainfo.xml
++++ b/assets/linux/dev.f-io.livi.metainfo.xml
+@@ -2,10 +2,10 @@
+ <component type="desktop-application">
+   <id>dev.f-io.livi</id>
+   <name>OpenMMI</name>
+-  <summary>BMW E90 infotainment with native phone projection</summary>
++  <summary>BMW CIC infotainment with native phone projection</summary>
+   <description>
+     <p>
+-      OpenMMI is an independent BMW E90-focused infotainment interface based on LIVI.
++      OpenMMI is an independent BMW CIC-focused infotainment interface based on LIVI.
+       It provides native Apple CarPlay and Android Auto connectivity on Linux.
+       It supports hardware-accelerated video decoding, low-latency audio, multitouch
+       and D-Pad navigation.
+diff --git a/native/Cargo.toml b/native/Cargo.toml
+index f7c0188f..7743e954 100644
+--- a/native/Cargo.toml
++++ b/native/Cargo.toml
+@@ -9,7 +9,7 @@ femtovg = { path = "vendor/femtovg" }
+ [workspace.package]
+ version = "10.2.0"
+ edition = "2024"
+-description = "OpenMMI - BMW E90 infotainment"
++description = "OpenMMI - BMW CIC infotainment"
+ homepage = "https://github.com/gozmanyoni/LIVI"
+ authors = ["Lasse Heitgres"]
+ license = "GPL-3.0-or-later"
+diff --git a/native/crates/livi-ui-model/src/settings/custom/system.rs b/native/crates/livi-ui-model/src/settings/custom/system.rs
+index 9eca970c..a3249166 100644
+--- a/native/crates/livi-ui-model/src/settings/custom/system.rs
++++ b/native/crates/livi-ui-model/src/settings/custom/system.rs
+@@ -469,7 +469,7 @@ mod tests {
+                 bt_firmware: Some("0xdfc6d922".into()),
+                 wifi_driver: Some("rtw_8821cu".into()),
+                 wifi_firmware: Some("24.11.0".into()),
+-                ssid: Some("OpenMMI-E90".into()),
++                ssid: Some("OpenMMI-CIC".into()),
+                 uptime_secs: Some(7500),
+                 ..Default::default()
+             }),
+@@ -491,7 +491,7 @@ mod tests {
+         assert_eq!(get("BlueZ"), Some(DASH), "unknown, not hidden");
+         assert_eq!(get("Wi-Fi driver"), Some("rtw_8821cu"));
+         assert_eq!(get("Wi-Fi firmware"), Some("24.11.0"));
+-        assert_eq!(get("Wi-Fi network"), Some("OpenMMI-E90"));
++        assert_eq!(get("Wi-Fi network"), Some("OpenMMI-CIC"));
+         assert_eq!(get("Uptime"), Some("2 h 5 min"));
+         assert!(
+             rows.iter().any(|r| r.value.contains("Lasse Heitgres")),
+diff --git a/native/crates/livi-ui-model/src/settings/sysinfo.rs b/native/crates/livi-ui-model/src/settings/sysinfo.rs
+index f0cad4c5..79cb999e 100644
+--- a/native/crates/livi-ui-model/src/settings/sysinfo.rs
++++ b/native/crates/livi-ui-model/src/settings/sysinfo.rs
+@@ -376,8 +376,8 @@ modules_sha256=8f1c\nkmod_tar_sha256=becb\nkernel_ids=ae9ee292 eb99c8a1 \nmcu_re
+     #[test]
+     fn the_ssid_is_only_the_ssid_line() {
+         let conf =
+-            "interface=wlan0\nssid=OpenMMI-E90\nignore_broadcast_ssid=0\nwpa_passphrase=secret\n";
+-        assert_eq!(parse_ssid(conf).as_deref(), Some("OpenMMI-E90"));
++            "interface=wlan0\nssid=OpenMMI-CIC\nignore_broadcast_ssid=0\nwpa_passphrase=secret\n";
++        assert_eq!(parse_ssid(conf).as_deref(), Some("OpenMMI-CIC"));
+         assert_eq!(parse_ssid("ssid2=6162\nignore_broadcast_ssid=0\n"), None);
+     }
+ 
+diff --git a/native/crates/livi-ui/examples/openmmi_simulator.rs b/native/crates/livi-ui/examples/openmmi_simulator.rs
+index a046e9e8..8e8293c9 100644
+--- a/native/crates/livi-ui/examples/openmmi_simulator.rs
++++ b/native/crates/livi-ui/examples/openmmi_simulator.rs
+@@ -1754,7 +1754,7 @@ fn info_test_files(output: &Path) -> std::io::Result<()> {
+         "6,120,5000000,-;Bluetooth: hci0: RTL: examining hci_ver=0a hci_rev=000b lmp_ver=0a lmp_subver=8761\n6,122,5200000,-;Bluetooth: hci0: RTL: loading rtl_bt/rtl8761b_fw.bin\n6,124,5400000,-;Bluetooth: hci0: RTL: fw version 0xdfc6d922\n6,200,9000000,-;rtw_8821cu 2-1:1.0: Firmware version 24.11.0, H2C version 12\n",
+     )?;
+     put("newroot/var/lib/dpkg/status", "Package: bluez\nStatus: install ok installed\nVersion: 5.82-1\n\n")?;
+-    put("carry/hostapd.conf", "interface=wlan0\nssid=OpenMMI-E90\nwpa_passphrase=not-shown\n")?;
++    put("carry/hostapd.conf", "interface=wlan0\nssid=OpenMMI-CIC\nwpa_passphrase=not-shown\n")?;
+     put("proc/uptime", "7512.31 14000.00\n")?;
+     std::fs::create_dir_all(dir.join("sys/class/net/wlan0/device"))?;
+     std::os::unix::fs::symlink(
+@@ -1789,7 +1789,7 @@ fn about_checks(
+     assert_eq!(value("BlueZ").as_deref(), Some("5.82"));
+     assert_eq!(value("Wi-Fi driver").as_deref(), Some("rtw_8821cu"));
+     assert_eq!(value("Wi-Fi firmware").as_deref(), Some("24.11.0"));
+-    assert_eq!(value("Wi-Fi network").as_deref(), Some("OpenMMI-E90"));
++    assert_eq!(value("Wi-Fi network").as_deref(), Some("OpenMMI-CIC"));
+     assert_eq!(value("Uptime").as_deref(), Some("2 h 5 min"));
+     assert!(c.borrow().rows.iter().any(|r| r.value.contains("Lasse Heitgres")), "the LIVI credit stays");
+     assert_eq!(value("OpenMMI").map(|v| v.starts_with("0.1.0")), Some(true), "OpenMMI's own version");
+diff --git a/native/xtask/src/package_linux.rs b/native/xtask/src/package_linux.rs
+index 95da9d62..354fce5e 100644
+--- a/native/xtask/src/package_linux.rs
++++ b/native/xtask/src/package_linux.rs
+@@ -18,7 +18,7 @@ exec "$HERE/resources/core/livi-core"
+ 
+ const DESKTOP: &str = "[Desktop Entry]
+ Name=OpenMMI
+-Comment=BMW E90 infotainment
++Comment=BMW CIC infotainment
+ Exec=AppRun %U
+ Icon=livi
+ Type=Application
+-- 
+2.50.1 (Apple Git-155)
+

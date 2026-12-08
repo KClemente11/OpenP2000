@@ -1,0 +1,120 @@
+From 72797035cd45e5d46be5e56e207dcf7326dfdc68 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 15:37:20 +1100
+Subject: [PATCH 2/2] About: OpenMMI's URL and Source code rows show one
+ placeholder address (OPENMMI_SOURCE_URL, default
+ https://github.com/gozmanyoni/OpenMMI; repository planned, not created yet);
+ LIVI attribution row unchanged
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ NOTICE                                              | 2 ++
+ README.md                                           | 4 +++-
+ native/crates/livi-ui-model/src/settings/view.rs    | 9 +++++++++
+ native/crates/livi-ui/examples/openmmi_simulator.rs | 9 ++++++---
+ platform/p2000/build.sh                             | 4 ++++
+ 5 files changed, 24 insertions(+), 4 deletions(-)
+
+diff --git a/NOTICE b/NOTICE
+index 52f76498..eec88b68 100644
+--- a/NOTICE
++++ b/NOTICE
+@@ -23,5 +23,7 @@ OpenMMI is a derivative of LIVI (https://github.com/f-io/LIVI): LIVI, including
+ its CarPlay and Android Auto stacks, is the work of Lasse Heitgres and the LIVI
+ authors. OpenMMI adds its own design and platform support for the P2000 MMI.
+ OpenMMI additions Copyright (C) 2026 Yoni Gozman.
++OpenMMI source: https://github.com/gozmanyoni/OpenMMI (planned; placeholder
++address, the repository does not exist yet).
+ OpenMMI's additions are licensed under the same GNU General Public License v3.0
+ or later as LIVI.
+diff --git a/README.md b/README.md
+index 578eb0b9..42aa6cca 100644
+--- a/README.md
++++ b/README.md
+@@ -6,7 +6,9 @@ OpenMMI is [LIVI](https://github.com/f-io/LIVI) (the native Rust/Slint software
+ with the CarPlay and Android Auto stacks, by Lasse Heitgres and the LIVI authors),
+ combined with OpenMMI's own design and platform support for the P2000 MMI. For the
+ Mr12Volt P2000 the port retains Linux 3.4 and uses an ARK Hantro backend. Start
+-with [the P2000 port notes](docs/OPENMMI.md). This first branch provides a tested
++with [the P2000 port notes](docs/OPENMMI.md). OpenMMI's own source address is planned as
++https://github.com/gozmanyoni/OpenMMI (placeholder, the repository does not exist yet).
++The About page shows it from one constant, `OPENMMI_SOURCE_URL`. This first branch provides a tested
+ CIC-sized simulator UI and H.264 ingress; connected phone and actual accelerator
+ qualification remain pending.
+ 
+diff --git a/native/crates/livi-ui-model/src/settings/view.rs b/native/crates/livi-ui-model/src/settings/view.rs
+index 29328c20..de3d41f0 100644
+--- a/native/crates/livi-ui-model/src/settings/view.rs
++++ b/native/crates/livi-ui-model/src/settings/view.rs
+@@ -110,6 +110,15 @@ pub struct Dialog {
+     pub key: String,
+ }
+ 
++/// Where OpenMMI's own source is published; the About page's URL and Source
++/// code rows show it. PLACEHOLDER: OpenMMI will get its own repository, which
++/// does not exist yet. Change this default, or set `OPENMMI_SOURCE_URL` at
++/// build time (`platform/p2000/build.sh`), once it does.
++pub const OPENMMI_SOURCE_URL: &str = match option_env!("OPENMMI_SOURCE_URL") {
++    Some(url) if !url.is_empty() => url,
++    _ => "https://github.com/gozmanyoni/OpenMMI",
++};
++
+ #[derive(Debug, Clone, PartialEq, Default)]
+ pub struct Facts {
+     pub name: String,
+diff --git a/native/crates/livi-ui/examples/openmmi_simulator.rs b/native/crates/livi-ui/examples/openmmi_simulator.rs
+index a00c4333..a046e9e8 100644
+--- a/native/crates/livi-ui/examples/openmmi_simulator.rs
++++ b/native/crates/livi-ui/examples/openmmi_simulator.rs
+@@ -1707,13 +1707,14 @@ fn reverse_checks(
+ /// What Settings > System > About says about this build: LIVI's credits and
+ /// version from the crate, OpenMMI's own version (`OPENMMI_VERSION`, default
+ /// 0.1.0), our commit and its date from `platform/p2000/build.sh`
+-/// (`OPENMMI_BUILD_SHA`, `OPENMMI_BUILD_DATE`; "dev" and a dash without).
++/// (`OPENMMI_BUILD_SHA`, `OPENMMI_BUILD_DATE`; "dev" and a dash without), and
++/// the placeholder source address (`OPENMMI_SOURCE_URL`, see `view.rs`).
+ fn about_facts() -> livi_ui_model::settings::view::Facts {
+     let year = option_env!("OPENMMI_BUILD_DATE").and_then(|d| d.get(..4)).filter(|y| *y > "2025");
+     livi_ui_model::settings::view::Facts {
+         name: env!("CARGO_PKG_DESCRIPTION").into(),
+-        homepage: env!("CARGO_PKG_HOMEPAGE").into(),
+-        source: "https://github.com/gozmanyoni/LIVI".into(),
++        homepage: livi_ui_model::settings::view::OPENMMI_SOURCE_URL.into(),
++        source: livi_ui_model::settings::view::OPENMMI_SOURCE_URL.into(),
+         copyright: year.map_or("© 2025 Lasse Heitgres".into(), |y| format!("© 2025–{y} Lasse Heitgres")),
+         license: env!("CARGO_PKG_LICENSE").into(),
+         version: env!("CARGO_PKG_VERSION").into(),
+@@ -1795,6 +1796,8 @@ fn about_checks(
+     assert_eq!(value("LIVI").as_deref(), Some(env!("CARGO_PKG_VERSION")), "LIVI's version beside it");
+     assert_eq!(value("Copyright").as_deref(), Some("© 2026 Yoni Gozman (OpenMMI)"));
+     assert!(value("LIVI copyright").is_some_and(|v| v.contains("Lasse Heitgres")));
++    assert_eq!(value("URL").as_deref(), Some("https://github.com/gozmanyoni/OpenMMI"), "OpenMMI's own (placeholder) address");
++    assert_eq!(value("Source code").as_deref(), Some("https://github.com/gozmanyoni/OpenMMI"));
+     assert_eq!(value("Based on").as_deref(), Some("LIVI by Lasse Heitgres (https://github.com/f-io/LIVI)"));
+     assert_eq!(value("License").as_deref(), Some(env!("CARGO_PKG_LICENSE")));
+     assert!(c.borrow().rows.iter().all(|r| !r.value.contains("not-shown")), "no passphrase");
+diff --git a/platform/p2000/build.sh b/platform/p2000/build.sh
+index 45ca62c1..2b3c5318 100644
+--- a/platform/p2000/build.sh
++++ b/platform/p2000/build.sh
+@@ -16,6 +16,9 @@ if [ -z "${OPENMMI_BUILD_SHA:-}" ] && [ -n "$build_sha" ] && [ -n "$(git -C "$so
+ build_date=${OPENMMI_BUILD_DATE:-$(git -C "$source" log -1 --format=%cs 2>/dev/null || true)}
+ # OpenMMI's own version (LIVI's crate versions stay untouched for rebasing).
+ openmmi_version=${OPENMMI_VERSION:-0.1.0}
++# Source address shown in About. PLACEHOLDER: OpenMMI's own repository does not
++# exist yet; change this default (the one place besides the code fallback) then.
++openmmi_source_url=${OPENMMI_SOURCE_URL:-https://github.com/gozmanyoni/OpenMMI}
+ set -- docker run --rm --network none \
+     -v "$source:/src" -v "$cache/cargo:/cargo" -v "$cache/rustup:/rustup" \
+     -v "$cache/target:/target" -v "$cache/artifacts:/artifacts" \
+@@ -23,6 +26,7 @@ set -- docker run --rm --network none \
+     -v "$repo/firmware/extracted/rootfs/1659688843/rootfs:/vendor-root:ro" \
+     -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e CARGO_TARGET_DIR=/target \
+     -e "OPENMMI_VERSION=$openmmi_version" -e "OPENMMI_BUILD_SHA=$build_sha" -e "OPENMMI_BUILD_DATE=$build_date" \
++    -e "OPENMMI_SOURCE_URL=$openmmi_source_url" \
+     -e SLINT_EMBED_RESOURCES=true -e RUST_FONTCONFIG_DLOPEN=1 -w /src
+ case "$mode" in
+     ui)
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: GPL-2.0
+// Copyright (C) 2026 Yoni Gozman
+/*
+ * P2000 (ARK1680/ARK1668) diagnostic boot through kboot, from a running vendor 3.4
+ * kernel. Only what the logger needs: timer, interrupt controllers, GPIO, uart0,
+ * the external USB port (usb0) in host mode, and a simple framebuffer on the
+ * buffer the vendor display controller is already scanning out.
+ *
+ * Nothing here reprograms the display, clocks, PLLs, NAND, MMC, PWM or watchdog.
+ * The clock nodes lose every value the ArkMicro clock driver would write at boot
+ * (index/div/inv values) and their rate-change permission, so it only reads them.
+ */
+/dts-v1/;
+#include "ark1668.dtsi"
+#include "ark1668-pinctrl.dtsi"	/* pin groups only; nothing here is applied unless a node references it */
+
+/ {
+	model = "P2000 kboot diagnostic";
+	compatible = "arkmicro,ark1668-p2000-diag", "arkmicro,ark1668";
+
+	chosen {
+		bootargs = "console=tty0 loglevel=8 clk_ignore_unused rdinit=/init";
+	};
+
+	/* Replaced by the kboot ATAG (mem=180 MiB) through ARM_ATAG_DTB_COMPAT. */
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x0b400000>;
+	};
+
+	/*
+	 * Vendor fb0: 0x0B400000, ARGB8888, stride 5120, 1280x960 virtual, panned to
+	 * y = 480 when measured. It lies above mem=180M, so it is not kernel RAM.
+	 * Two simple framebuffers, one per half: the first (fb0, lower half, the one
+	 * shown when measured) carries the console; the init script copies it to the
+	 * second (fb1, upper half), so the text shows whichever half is scanned out.
+	 */
+	framebuffer@b658000 {
+		compatible = "simple-framebuffer";
+		reg = <0x0b658000 0x258000>;
+		width = <1280>;
+		height = <480>;
+		stride = <5120>;
+		format = "a8r8g8b8";
+	};
+
+	framebuffer@b400000 {
+		compatible = "simple-framebuffer";
+		reg = <0x0b400000 0x258000>;
+		width = <1280>;
+		height = <480>;
+		stride = <5120>;
+		format = "a8r8g8b8";
+	};
+};
+
+/*
+ * Both NOP transceivers, as in Limcet's board tree. musb_ark looks its PHY up
+ * by node name ("usb0-phy" for usb0), and in ark1668.dtsi that node carries the
+ * label usb1_phy. With only one enabled, usb0 never probed (first 4.19 jump).
+ * Neither node has hardware behind it.
+ */
+&usb0_phy { status = "okay"; };
+&usb1_phy { status = "okay"; };
+&usb0 {
+	status = "okay";
+	dr_mode = "host";
+};
+
+/*
+ * usb1 has no external connector: it carries the internal RTL8811CU Wi-Fi
+ * chip (USB 0bda:c811). Its probe power-cycles the chip through GPIO 117, so
+ * the 4.19 driver starts it from reset.
+ */
+&usb1 {
+	status = "okay";
+	dr_mode = "host";
+};
+
+&nfc { status = "disabled"; };
+/*
+ * The P2000's own panel: parallel RGB888 1280x480, read back from the live
+ * LCD controller registers the stock kernel programmed (2026-11-18,
+ * validation/kboot-20261116/lcdc-regs-live.txt): TIMING0 0x40F0243B,
+ * TIMING1 0x002884FF, TIMING2 0x00477C04, lcdclk 324 MHz / 8 = 40.5 MHz,
+ * 60.02 Hz. HSYNC active high, VSYNC active low, DE and pixel clock not
+ * inverted. The colour-adjust (VP) registers read 0x0040807B.
+ *
+ * Left out on purpose: lcdcon-backlight (PWM), power-control-gpio and
+ * pinctrl states, so the driver touches neither the backlight nor the panel
+ * power nor the pin multiplexing (its one-shot r0-r7 reclaim writes
+ * 0x11111111 to 0xE49001C0, the value already there). The clock divider
+ * stays as found: lcdclk has no clk-can-change here.
+ */
+&lcdc {
+	status = "okay";
+	display = <&display0>;
+
+	display0: display@0 {
+		interface-type = "TTL";
+		lcd-wiring-mode = "RGB";
+		bits-per-pixel = <32>;
+		osd1-vp = <0x0040807b>;
+		osd2-vp = <0x0040807b>;
+		osd3-vp = <0x0040807b>;
+		video1-vp = <0x0040807b>;
+		video2-vp = <0x0040807b>;
+
+		display-timings {
+			native-mode = <&p2000_timing>;
+			p2000_timing: timing0 {
+				clock-frequency = <40500000>;
+				hactive = <1280>;
+				vactive = <480>;
+				hfront-porch = <60>;
+				hback-porch = <10>;
+				hsync-len = <16>;
+				vfront-porch = <5>;
+				vback-porch = <4>;
+				vsync-len = <5>;
+				hsync-active = <1>;
+				vsync-active = <0>;
+				de-active = <0>;
+				pixelclk-active = <0>;
+			};
+		};
+	};
+};
+&mmc0 { status = "disabled"; };
+&mmc1 { status = "disabled"; };
+&watchdog { status = "disabled"; };
+&rtc { status = "disabled"; };
+&pwm0 { status = "disabled"; };
+&i2c0 { status = "disabled"; };
+&gpu { status = "disabled"; };
+&jpeg { status = "disabled"; };
+/* The Hantro hx170 (G1) video decoder, for the stock libmfc.so (H264Dec API 1.1). */
+&vdec0 { status = "okay"; };
+&i2s_dac { status = "disabled"; };
+&i2s_adc { status = "disabled"; };
+&sddac { status = "disabled"; };
+&sdadc { status = "disabled"; };
+&uart1 { status = "disabled"; };
+/*
+ * uart2 (0xE8000000) is the vehicle MCU link (stock /dev/ttyS2, 115200 8N1).
+ * Receive-only (patch 0005): the transmitter is never enabled, so nothing,
+ * not even tty echo, reaches the MCU. No pinctrl state: the stock boot
+ * already muxed its pins, and applying a state would rewrite them.
+ */
+&uart2 {
+	status = "okay";
+	/delete-property/ pinctrl-names;
+	/delete-property/ pinctrl-0;
+	p2000,rx-only;
+};
+&uart3 { status = "disabled"; };
+&uart4 { status = "disabled"; };
+&uart5 { status = "disabled"; };
+&cpupll {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&syspll {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&audpll {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&ddsclk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&ddrclk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&cpuclk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&axiclk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&ahbclk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&pclk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&uart4clk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&uart5clk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&gpuclk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&gpiodebounceclk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&lcdclk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&mfcclk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&rtc_clk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&spi_clk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&i2s_dac_clk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};
+&i2s_adc_clk {
+	/delete-property/ index-value;
+	/delete-property/ div-value;
+	/delete-property/ inv-value;
+	/delete-property/ clk-can-change;
+};

@@ -1,0 +1,130 @@
+{
+  "format": 1,
+  "date": "2026-11-02",
+  "status": "MCU_UART_RX_HARDWARE_CAPTURED_RAW_CAN_NOT_EXPOSED",
+  "unit": {
+    "kernel": "Linux CarPlay 3.4.0 #396 armv7l",
+    "product": "Box-P260",
+    "mcu_type": 16,
+    "can_type": 0,
+    "sound_type": 5,
+    "mcu_version": "bmwCIC_250707B000",
+    "msn_mcu_version": "V5.0.0",
+    "network_interfaces": [
+      "lo",
+      "usb0",
+      "wlan0",
+      "wlan1"
+    ],
+    "can_network_interface_present": false,
+    "vehicle_power": "user reported ignition/accessory on",
+    "active_mcu_adapter_class": "MCUAdapter_MsnDecoder"
+  },
+  "method": {
+    "ssh_host_pin_required": true,
+    "duration_seconds": 50,
+    "uart_fd": 41,
+    "uart_device": "/dev/ttyS2",
+    "observation": "PTRACE_SEIZE of one serial worker; copy successful read buffers; no competing UART reader",
+    "uart_opened_by_observer": false,
+    "uart_transmitted_by_observer": false,
+    "persistent_changes": false
+  },
+  "capture": {
+    "rx_chunks": 60,
+    "rx_bytes": 336,
+    "valid_frames": 38,
+    "group_command_counts": {
+      "13/13": 6,
+      "13/21": 32
+    },
+    "key_state_payload_counts": {
+      "01 04": 7,
+      "03 04": 7,
+      "01 03": 9,
+      "03 03": 9
+    },
+    "sequence_contiguous": true,
+    "skipped_bytes": 0,
+    "invalid_checksum_candidates": 0,
+    "trailing_bytes": ""
+  },
+  "uart_counters": {
+    "rx_before": 15214,
+    "rx_after": 15550,
+    "rx_delta_matches_capture": true,
+    "tx_before": 437,
+    "tx_after": 437
+  },
+  "framing": {
+    "format": "FA packet_id group command payload_length payload... xor AF",
+    "total_length": "payload_length + 7",
+    "checksum": "XOR of all bytes preceding checksum, including FA and packet ID",
+    "sequence_first": 167,
+    "sequence_last": 204,
+    "examples": [
+      "fa a7 13 13 01 0c 50 af",
+      "fa a9 13 21 02 01 04 66 af",
+      "fa aa 13 21 02 03 04 67 af"
+    ]
+  },
+  "interpretation": {
+    "user_actions": "rotated controller left/right, then pressed Menu, then CD",
+    "13/21": "key-state reports; state01 press,03 release; keys03 and04",
+    "13/13": "payload0c; recurring approximately8seconds; complete meaning unresolved",
+    "menu_cd_separately_identified": false,
+    "raw_can_ids_or_frames_observed": false,
+    "logical_key_mapping": {
+      "03": "Qt Left (0x01000012)",
+      "04": "Qt Right (0x01000014)"
+    },
+    "logical_key_pair_counts": {
+      "Left": 9,
+      "Right": 7
+    },
+    "physical_direction_mapping_isolated_by_action": false,
+    "static_key_map_addresses": {
+      "MsnCoreApp_key03": "0x20674",
+      "MsnCoreApp_key04": "0x20694",
+      "MsnCoreApp_state_handler": "0x3e344"
+    }
+  },
+  "cleanup": {
+    "observer_detached": true,
+    "native_worker_state": "S (sleeping)",
+    "temporary_unit_files_removed": true
+  },
+  "verification": {
+    "arm_build": "static, -O2 -Wall -Wextra -Werror, existing offline musl toolchain",
+    "native_lifecycle_tests": [
+      "deadline detach/resume",
+      "SIGTERM detach/resume",
+      "output failure detach/resume",
+      "SIGUSR1 delivery preserved"
+    ],
+    "decoder_checks": [
+      "valid packets",
+      "fragment reassembly",
+      "multiple packets",
+      "leading noise",
+      "truncated tail",
+      "corrupt checksum resynchronization"
+    ],
+    "live_checks": [
+      "38 valid XOR checksums",
+      "consecutive packet IDs",
+      "336 captured bytes equals kernel RX delta",
+      "no truncation or skipped bytes",
+      "TracerPid0 after capture"
+    ],
+    "independent_static_review": "Second agent independently reassembled all38packets and confirmed native Left/Right/state mappings"
+  },
+  "limits": [
+    "MCU-forwarded UART events are not raw CAN visibility",
+    "No isolated action-by-action correlation or distinct Menu/CD identification; logical Left/Right mapping is established by native code",
+    "Single-thread observation does not guarantee coverage of all transmitters",
+    "Syscall tracing perturbs scheduling; timestamps are approximate",
+    "No MCU firmware modification or raw-bus capture attempted"
+  ],
+  "note": "Recorded while the unit ran its original vendor firmware with experimental changes that have since been removed from this repository. Build identities, file hashes and local paths were removed; measurements and findings are kept as research."
+}

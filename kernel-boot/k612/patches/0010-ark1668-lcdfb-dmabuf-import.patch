@@ -1,0 +1,547 @@
+ark1668_lcdfb: import a dmabuf on the video layers (P2000 6.12 spike).
+
+Applies after k612/patches/0001 (same file set: k419 patches 0002-0004 on
+Limcet's 4.19 driver, then the 6.12 port).
+
+ARKFB_SET_FB_DMABUF (_IOWR('O', 64, struct ark_fb_dmabuf), video layers
+only) takes a dmabuf fd and byte offsets of Y, Cb and Cr, attaches the LCD
+controller to it, maps it, checks that it is one physically contiguous
+chunk of RAM below 4 GiB whose DMA address equals its physical address and
+that it is large enough for the layer's source size, and queues the
+addresses exactly as ARKFB_SET_FB_ADDR does (render_addr, written by the
+frame interrupt). The driver holds the reference, attachment and mapping
+while the layer may read the buffer:
+
+- queued but replaced before any frame interrupt wrote it: released at once;
+- written and then replaced (by another dmabuf or a raw address): released
+  by a work item after the next frame interrupt;
+- fd -1, ARKFB_HIDE_WINDOW, or the last close of the layer's fb: the layer is
+  disabled and the shown buffer released after the second frame interrupt;
+- driver removal: layers hidden, 70 ms, everything released.
+
+Every accepted buffer gets a sequence number; the ioctl and
+ARKFB_GET_FB_DMABUF (_IOR('O', 65, ...)) report done_seq, the highest
+sequence number the layer no longer reads, so userspace knows when it may
+hand a buffer back to its producer (holding a dmabuf reference does not stop
+a V4L2 decoder from rewriting the buffer).
+
+The frame interrupt now takes a spinlock around its render_addr loop, which
+the new ioctl also takes. See k612/research/video-display-dmabuf.md.
+
+diff --git a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc.h b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc.h
+index 3045777..edec724 100644
+--- a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc.h
++++ b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc.h
+@@ -67,6 +67,24 @@ struct ark1668_lcdfb_pdata {
+         u32	video2_vp;
+ };
+ 
++/* P2000: a dmabuf held for a video layer (ARKFB_SET_FB_DMABUF). */
++struct ark1668_dmabuf {
++	struct list_head	node;	/* on dmabuf_retired */
++	struct dma_buf		*buf;
++	struct dma_buf_attachment *att;
++	struct sg_table		*sgt;
++	u32			yaddr;
++	u32			seq;
++	u32			stamp;	/* not read once frames - stamp > 0 */
++	int			vlayer;
++};
++
++struct ark1668_dmabuf_layer {
++	struct ark1668_dmabuf	*pending;	/* in render_addr, not yet written */
++	struct ark1668_dmabuf	*scan;		/* in the address registers */
++	int			users;		/* opens, under the layer's fb_info lock */
++};
++
+  /* LCD Controller info data structure, stored in device platform_data */
+ struct ark1668_lcdfb_info {
+ 	spinlock_t		lock;
+@@ -90,9 +108,21 @@ struct ark1668_lcdfb_info {
+     u8 atomic_flag;
+     struct ark_disp_atomic patomic[ARK1668_LAYER_MAX];
+ 	struct ark_disp_addr render_addr[ARK1668_LAYER_MAX];
++	/* P2000: dmabuf import (ARKFB_SET_FB_DMABUF) */
++	spinlock_t		dmabuf_lock;	/* also guards render_addr */
++	struct ark1668_dmabuf_layer dmabuf[VIDEO_LAYER_MAX];
++	struct list_head	dmabuf_retired;
++	struct work_struct	dmabuf_work;
++	u32			frames;		/* frame interrupts */
++	u32			dmabuf_seq;
+ };
+ 
+ int ark1668_lcdc_funcs_init(struct ark1668_lcdfb_info *info);
++void ark1668_dmabuf_latched(struct ark1668_lcdfb_info *sinfo, int vlayer, u32 yaddr);
++void ark1668_dmabuf_frame(struct ark1668_lcdfb_info *sinfo);
++void ark1668_dmabuf_shutdown(struct ark1668_lcdfb_info *sinfo);
++int ark1668_lcdfb_open(struct fb_info *info, int user);
++int ark1668_lcdfb_release(struct fb_info *info, int user);
+ int ark1668_lcdc_wait_for_vsync(void);
+ int ark1668_lcdfb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long arg);
+ void ark1668_lcdc_set_osd_addr(int id, unsigned int addr);
+diff --git a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc_funcs.c b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc_funcs.c
+index f5b3f00..846760a 100644
+--- a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc_funcs.c
++++ b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdc_funcs.c
+@@ -7,8 +7,17 @@
+ #include <linux/kernel.h>
+ #include <linux/fb.h>
+ #include <linux/poll.h>
++#include <linux/delay.h>
++#include <linux/dma-buf.h>
++#include <linux/dma-direct.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/scatterlist.h>
++#include <linux/slab.h>
+ #include "ark1668_lcdc.h"
+ 
++MODULE_IMPORT_NS(DMA_BUF);
++
+ #define DEBUG
+ 
+ static int lcdc_width;
+@@ -17,6 +26,8 @@ static void *lcdc_base = NULL;
+ 
+ static struct ark1668_lcdfb_info *lcdfb_info;
+ 
++static void ark1668_dmabuf_work(struct work_struct *work);
++
+ int ark1668_lcdc_funcs_init(struct ark1668_lcdfb_info *sinfo)
+ {
+ 	struct fb_info *info = sinfo->info;
+@@ -28,6 +39,11 @@ int ark1668_lcdc_funcs_init(struct ark1668_lcdfb_info *sinfo)
+ 	lcdc_height = var->yres;
+ 	lcdc_base = sinfo->mmio;
+ 
++	/* P2000: dmabuf state; probe calls this before request_irq(). */
++	spin_lock_init(&sinfo->dmabuf_lock);
++	INIT_LIST_HEAD(&sinfo->dmabuf_retired);
++	INIT_WORK(&sinfo->dmabuf_work, ark1668_dmabuf_work);
++
+ 	return 0;
+ }
+ 
+@@ -1195,6 +1211,285 @@ int ark1668_lcdc_wait_for_vsync(void)
+ }
+ EXPORT_SYMBOL(ark1668_lcdc_wait_for_vsync);
+ 
++/*
++ * P2000: dmabuf import for the video layers (ARKFB_SET_FB_DMABUF).
++ *
++ * A new buffer is queued exactly like ARKFB_SET_FB_ADDR queues an address:
++ * in render_addr[], which the frame interrupt writes to the address
++ * registers. Each held buffer is in one of three places:
++ *   pending  queued, not yet written: the layer has never read it;
++ *   scan     written by the frame interrupt: the layer reads it;
++ *   retired  replaced or hidden: the layer may still read it until the
++ *            frame counter passes its stamp.
++ * Retiring stamps frames + 1. From the interrupt (before it increments
++ * frames) that frees the buffer at the next frame interrupt; from process
++ * context (hide, fd -1, last close) at the second one, because there the
++ * write's position relative to the controller's latch point is unknown.
++ * Exactly one frame boundary lies between two frame interrupts, so a buffer
++ * is released only after a frame that no longer reads it has started,
++ * whether the address registers act immediately or latch at a frame
++ * boundary. Unmapping can sleep, so a work item does it.
++ */
++static bool ark1668_dmabuf_due(struct ark1668_lcdfb_info *sinfo, struct ark1668_dmabuf *b)
++{
++	return (s32)(sinfo->frames - b->stamp) > 0;
++}
++
++/* Under dmabuf_lock. */
++static void ark1668_dmabuf_retire(struct ark1668_lcdfb_info *sinfo, struct ark1668_dmabuf *b)
++{
++	if (!b)
++		return;
++	b->stamp = sinfo->frames + 1;
++	list_add_tail(&b->node, &sinfo->dmabuf_retired);
++}
++
++static void ark1668_dmabuf_put(struct ark1668_dmabuf *b)
++{
++	dma_buf_unmap_attachment_unlocked(b->att, b->sgt, DMA_TO_DEVICE);
++	dma_buf_detach(b->buf, b->att);
++	dma_buf_put(b->buf);
++	kfree(b);
++}
++
++static void ark1668_dmabuf_work(struct work_struct *work)
++{
++	struct ark1668_lcdfb_info *sinfo = container_of(work, struct ark1668_lcdfb_info, dmabuf_work);
++	struct ark1668_dmabuf *b, *n;
++	LIST_HEAD(done);
++
++	spin_lock_irq(&sinfo->dmabuf_lock);
++	list_for_each_entry_safe(b, n, &sinfo->dmabuf_retired, node)
++		if (ark1668_dmabuf_due(sinfo, b))
++			list_move_tail(&b->node, &done);
++	spin_unlock_irq(&sinfo->dmabuf_lock);
++	list_for_each_entry_safe(b, n, &done, node)
++		ark1668_dmabuf_put(b);
++}
++
++/* Frame interrupt, under dmabuf_lock: render_addr for video layer vlayer
++ * (address yaddr) has just been written to the registers. */
++void ark1668_dmabuf_latched(struct ark1668_lcdfb_info *sinfo, int vlayer, u32 yaddr)
++{
++	struct ark1668_dmabuf_layer *l = &sinfo->dmabuf[vlayer];
++	struct ark1668_dmabuf *now = NULL;
++
++	if (l->pending && l->pending->yaddr == yaddr)
++		now = l->pending;
++	else
++		ark1668_dmabuf_retire(sinfo, l->pending);	/* overridden by a raw address */
++	l->pending = NULL;
++	ark1668_dmabuf_retire(sinfo, l->scan);
++	l->scan = now;
++}
++
++/* Frame interrupt, after the address writes. */
++void ark1668_dmabuf_frame(struct ark1668_lcdfb_info *sinfo)
++{
++	bool work;
++
++	spin_lock(&sinfo->dmabuf_lock);
++	sinfo->frames++;
++	work = !list_empty(&sinfo->dmabuf_retired);
++	spin_unlock(&sinfo->dmabuf_lock);
++	if (work)
++		schedule_work(&sinfo->dmabuf_work);
++}
++
++/* Under dmabuf_lock: every buffer of vlayer with seq <= this is not read. */
++static u32 ark1668_dmabuf_done_seq(struct ark1668_lcdfb_info *sinfo, int vlayer)
++{
++	struct ark1668_dmabuf_layer *l = &sinfo->dmabuf[vlayer];
++	u32 done = sinfo->dmabuf_seq;
++	struct ark1668_dmabuf *b;
++
++	if (l->pending)
++		done = min(done, l->pending->seq - 1);
++	if (l->scan)
++		done = min(done, l->scan->seq - 1);
++	list_for_each_entry(b, &sinfo->dmabuf_retired, node)
++		if (b->vlayer == vlayer && !ark1668_dmabuf_due(sinfo, b))
++			done = min(done, b->seq - 1);
++	return done;
++}
++
++/* Process context: hide the layer if it reads a held buffer, release the
++ * queued one now and the shown one after two frame interrupts. */
++static void ark1668_dmabuf_drop(struct ark1668_lcdfb_info *sinfo, int vlayer)
++{
++	struct ark1668_dmabuf_layer *l = &sinfo->dmabuf[vlayer];
++	struct ark_disp_addr *ra = &sinfo->render_addr[vlayer + OSD_LAYER_MAX];
++	struct ark1668_dmabuf *pend;
++	unsigned long flags;
++
++	spin_lock_irqsave(&sinfo->dmabuf_lock, flags);
++	pend = l->pending;
++	l->pending = NULL;
++	if (pend && ra->yaddr == pend->yaddr)
++		ra->yaddr = 0;
++	if (l->scan) {
++		ark1668_lcdc_set_video_en(vlayer, 0);
++		ark1668_dmabuf_retire(sinfo, l->scan);
++		l->scan = NULL;
++	}
++	spin_unlock_irqrestore(&sinfo->dmabuf_lock, flags);
++	if (pend)
++		ark1668_dmabuf_put(pend);
++}
++
++static int ark1668_dmabuf_set(struct ark1668_lcdfb_info *sinfo, int layer, struct ark_fb_dmabuf *req)
++{
++	int vlayer = layer - OSD_LAYER_MAX;
++	struct device *dev = &sinfo->pdev->dev;
++	struct ark1668_dmabuf_layer *l = &sinfo->dmabuf[vlayer];
++	struct ark_disp_addr *ra = &sinfo->render_addr[layer];
++	struct ark1668_dmabuf *b, *old;
++	struct scatterlist *sg;
++	dma_addr_t base, end;
++	unsigned long flags;
++	u32 size, w, h, i;
++	int ret;
++
++	if (req->fd == -1) {
++		ark1668_dmabuf_drop(sinfo, vlayer);
++		req->seq = 0;
++		spin_lock_irqsave(&sinfo->dmabuf_lock, flags);
++		req->done_seq = ark1668_dmabuf_done_seq(sinfo, vlayer);
++		spin_unlock_irqrestore(&sinfo->dmabuf_lock, flags);
++		return 0;
++	}
++
++	/* The layer's source size, as ARKFB_INIT_VIDEO_DISPLAY set it. */
++	size = readl(lcdc_base + (vlayer == VIDEO_LAYER1 ? ARK1668_LCDC_VIDEO_SOURCE_SIZE
++							 : ARK1668_LCDC_VIDEO2_SOURCE_SIZE));
++	w = size & 0xfff;
++	h = (size >> 12) & 0xfff;
++	if (!w || !h)
++		return -EINVAL;
++
++	b = kzalloc(sizeof(*b), GFP_KERNEL);
++	if (!b)
++		return -ENOMEM;
++	b->vlayer = vlayer;
++	b->buf = dma_buf_get(req->fd);
++	if (IS_ERR(b->buf)) {
++		ret = PTR_ERR(b->buf);
++		goto free;
++	}
++	b->att = dma_buf_attach(b->buf, dev);
++	if (IS_ERR(b->att)) {
++		ret = PTR_ERR(b->att);
++		goto put;
++	}
++	b->sgt = dma_buf_map_attachment_unlocked(b->att, DMA_TO_DEVICE);
++	if (IS_ERR(b->sgt)) {
++		ret = PTR_ERR(b->sgt);
++		goto detach;
++	}
++
++	/* One contiguous chunk, addressed physically, in RAM below 4 GiB. */
++	ret = -EINVAL;
++	base = end = sg_dma_address(b->sgt->sgl);
++	for_each_sgtable_dma_sg(b->sgt, sg, i) {
++		if (sg_dma_address(sg) != end) {
++			dev_dbg(dev, "dmabuf: not contiguous\n");
++			goto unmap;
++		}
++		end += sg_dma_len(sg);
++	}
++	if (end <= base || base == 0 || (u64)end - 1 > U32_MAX ||
++	    dma_to_phys(dev, base) != base ||
++	    !pfn_valid(PHYS_PFN(base)) || !pfn_valid(PHYS_PFN(end - 1))) {
++		dev_dbg(dev, "dmabuf: %pad..%pad is not usable RAM\n", &base, &end);
++		goto unmap;
++	}
++	/* Lower bounds for any format the layer may have: one byte per pixel
++	 * of luma, a 4:2:0 chroma plane. */
++	if ((u64)req->y_offset + (u64)w * h > end - base ||
++	    (req->cb_offset && (u64)req->cb_offset + (u64)w * h / 4 > end - base) ||
++	    (req->cr_offset && (u64)req->cr_offset + (u64)w * h / 4 > end - base)) {
++		dev_dbg(dev, "dmabuf: %u bytes too small for %ux%u at offsets %u/%u/%u\n",
++			(u32)(end - base), w, h, req->y_offset, req->cb_offset, req->cr_offset);
++		goto unmap;
++	}
++	b->yaddr = base + req->y_offset;
++
++	spin_lock_irqsave(&sinfo->dmabuf_lock, flags);
++	b->seq = ++sinfo->dmabuf_seq;
++	old = l->pending;
++	l->pending = b;
++	ra->yaddr = b->yaddr;
++	ra->cbaddr = req->cb_offset ? base + req->cb_offset : 0;
++	ra->craddr = req->cr_offset ? base + req->cr_offset : 0;
++	ra->wait_vsync = 0;
++	req->seq = b->seq;
++	req->done_seq = ark1668_dmabuf_done_seq(sinfo, vlayer);
++	spin_unlock_irqrestore(&sinfo->dmabuf_lock, flags);
++	if (old)
++		ark1668_dmabuf_put(old);	/* queued but never written */
++	return 0;
++
++unmap:
++	dma_buf_unmap_attachment_unlocked(b->att, b->sgt, DMA_TO_DEVICE);
++detach:
++	dma_buf_detach(b->buf, b->att);
++put:
++	dma_buf_put(b->buf);
++free:
++	kfree(b);
++	return ret;
++}
++
++/* Driver removal, with the clock and frame interrupt still running: hide
++ * the layers that read imported buffers, give the hardware more than three
++ * frames, then release everything. */
++void ark1668_dmabuf_shutdown(struct ark1668_lcdfb_info *sinfo)
++{
++	struct ark1668_dmabuf *b, *n;
++	LIST_HEAD(done);
++	int i;
++
++	for (i = 0; i < VIDEO_LAYER_MAX; i++)
++		ark1668_dmabuf_drop(sinfo, i);
++	spin_lock_irq(&sinfo->dmabuf_lock);
++	list_splice_init(&sinfo->dmabuf_retired, &done);
++	spin_unlock_irq(&sinfo->dmabuf_lock);
++	if (list_empty(&done))
++		return;
++	msleep(70);
++	cancel_work_sync(&sinfo->dmabuf_work);
++	spin_lock_irq(&sinfo->dmabuf_lock);
++	list_splice_init(&sinfo->dmabuf_retired, &done);
++	spin_unlock_irq(&sinfo->dmabuf_lock);
++	list_for_each_entry_safe(b, n, &done, node)
++		ark1668_dmabuf_put(b);
++}
++
++static int ark1668_lcdfb_layer(struct fb_info *info)
++{
++	return info->node - lcdfb_info->info->node;
++}
++
++/* fb_open/fb_release run under the fb's own lock, as its ioctls do. */
++int ark1668_lcdfb_open(struct fb_info *info, int user)
++{
++	int layer = ark1668_lcdfb_layer(info);
++
++	if (user && layer > OSD_LAYER3 && layer < ARK1668_LAYER_MAX)
++		lcdfb_info->dmabuf[layer - OSD_LAYER_MAX].users++;
++	return 0;
++}
++
++int ark1668_lcdfb_release(struct fb_info *info, int user)
++{
++	int layer = ark1668_lcdfb_layer(info);
++
++	if (user && layer > OSD_LAYER3 && layer < ARK1668_LAYER_MAX &&
++	    --lcdfb_info->dmabuf[layer - OSD_LAYER_MAX].users == 0)
++		ark1668_dmabuf_drop(lcdfb_info, layer - OSD_LAYER_MAX);
++	return 0;
++}
++
+ int ark1668_lcdfb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long arg)
+ {
+ 	struct ark1668_lcdfb_info *sinfo = info->par;
+@@ -1231,8 +1526,11 @@ int ark1668_lcdfb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long ar
+                  */
+                 if(layer <= OSD_LAYER3)
+                         ark1668_lcdc_set_osd_en(layer, 0);
+-                else
++                else {
+                         ark1668_lcdc_set_video_en(layer-OSD_LAYER_MAX, 0);
++                        /* P2000: release imported buffers (patch 0010). */
++                        ark1668_dmabuf_drop(sinfo, layer-OSD_LAYER_MAX);
++                }
+ 
+                 printk(KERN_DEBUG "layer=%d: hide window.\n ",layer);
+                 break;
+@@ -1798,6 +2096,45 @@ int ark1668_lcdfb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long ar
+         }
+         break;
+ 
++        case ARKFB_SET_FB_DMABUF:
++        case ARKFB_GET_FB_DMABUF:
++        {
++                /* P2000 (patch 0010): see ark1668_dmabuf_set(). */
++                struct ark_fb_dmabuf req;
++                unsigned long flags;
++                int ret;
++
++                if(layer <= OSD_LAYER3 || layer >= ARK1668_LAYER_MAX){
++                        error = -EINVAL;
++                        goto end;
++                }
++                memset(&req, 0, sizeof(req));
++                if(cmd == ARKFB_SET_FB_DMABUF){
++                        if(copy_from_user(&req, (void __user *)arg, sizeof(req))){
++                                error = -EFAULT;
++                                goto end;
++                        }
++                        ret = ark1668_dmabuf_set(sinfo, layer, &req);
++                        if(ret){
++                                error = ret;
++                                goto end;
++                        }
++                }else{
++                        struct ark1668_dmabuf_layer *l = &sinfo->dmabuf[layer-OSD_LAYER_MAX];
++
++                        req.fd = -1;
++                        spin_lock_irqsave(&sinfo->dmabuf_lock, flags);
++                        req.seq = l->pending ? l->pending->seq : l->scan ? l->scan->seq : 0;
++                        req.done_seq = ark1668_dmabuf_done_seq(sinfo, layer-OSD_LAYER_MAX);
++                        spin_unlock_irqrestore(&sinfo->dmabuf_lock, flags);
++                }
++                if(copy_to_user((void __user *)arg, &req, sizeof(req))){
++                        error = -EFAULT;
++                        goto end;
++                }
++        }
++        break;
++
+         default:
+             printk("%s %d: unknown ioctl %08x\n",__FUNCTION__, __LINE__, cmd);
+             break;
+diff --git a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c
+index 8521dbc..e6fe3dc 100644
+--- a/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c
++++ b/linux/drivers/video/fbdev/arkmicro/ark1668_lcdfb.c
+@@ -678,6 +678,8 @@ static int ark1668_lcdfb_setcolreg(unsigned int regno, unsigned int red,
+ static struct fb_ops ark1668_lcdfb_ops = {
+ 	.fb_setcolreg	= ark1668_lcdfb_setcolreg,
+ 	.owner		= THIS_MODULE,
++	.fb_open	= ark1668_lcdfb_open,		/* P2000: dmabuf release on last close */
++	.fb_release	= ark1668_lcdfb_release,
+ 	.fb_check_var	= ark1668_lcdfb_check_var,
+ 	.fb_set_par	= ark1668_lcdfb_set_par,
+ 	//.fb_blank	= ark1668_lcdfb_blank,
+@@ -701,16 +703,21 @@ static irqreturn_t ark1668_lcdfb_interrupt(int irq, void *dev_id)
+ 	lcdc_writel(sinfo, ARK1668_LCDC_INT_STATUS, ARK1668_LCDC_INT_SCAL_WB);
+ 
+ 	if (status & ARK1668_LCDC_INT_LCD_FRAME) {
++		spin_lock(&sinfo->dmabuf_lock);
+ 		for (i = 0; i < ARK1668_LAYER_MAX; i++) {
+ 			if (sinfo->render_addr[i].yaddr) {
+ 				if(i <= OSD_LAYER3)
+ 					ark1668_lcdc_set_osd_addr(i, sinfo->render_addr[i].yaddr);
+-				else
++				else {
+ 					ark1668_lcdc_set_video_addr(i-OSD_LAYER_MAX, sinfo->render_addr[i].yaddr,
+ 						sinfo->render_addr[i].cbaddr, sinfo->render_addr[i].craddr);
++					ark1668_dmabuf_latched(sinfo, i-OSD_LAYER_MAX, sinfo->render_addr[i].yaddr);
++				}
+ 				sinfo->render_addr[i].yaddr = 0;
+ 			}
+ 		}
++		spin_unlock(&sinfo->dmabuf_lock);
++		ark1668_dmabuf_frame(sinfo);
+ 
+ 		sinfo->vsync_flag = 1;
+ 		wake_up_interruptible(&sinfo->vsync_waitq);
+@@ -1446,6 +1453,7 @@ static void ark1668_lcdfb_remove(struct platform_device *pdev)
+ 	pdata = &sinfo->pdata;
+ 
+ 	cancel_work_sync(&sinfo->task);
++	ark1668_dmabuf_shutdown(sinfo);	/* P2000: while the clock and interrupt still run */
+ 	ark1668_lcdfb_power_control(sinfo, 0);
+ 	unregister_framebuffer(info);
+ 	ark1668_lcdfb_stop_clock(sinfo);
+diff --git a/linux/drivers/video/fbdev/arkmicro/ark_lcdc_common.h b/linux/drivers/video/fbdev/arkmicro/ark_lcdc_common.h
+index 5096712..777044d 100644
+--- a/linux/drivers/video/fbdev/arkmicro/ark_lcdc_common.h
++++ b/linux/drivers/video/fbdev/arkmicro/ark_lcdc_common.h
+@@ -317,6 +317,29 @@ struct ark_disp_atomic {
+ #define ARKFB_SET_FB_ADDR				ARK_IOW(42, struct ark_fb_set_video_addr)
+ #define ARKFB_GET_FB_ADDR				ARK_IOR(54, struct ark_fb_set_video_addr)
+ 
++/* P2000 (k612 patch 0010): show a dmabuf (for example a V4L2 capture buffer
++ * exported with VIDIOC_EXPBUF) on a video layer without copying it. The
++ * buffer must be one physically contiguous chunk. The driver keeps its
++ * reference and DMA mapping while the layer may still read the buffer and
++ * releases them after the next frame interrupt that follows the switch to
++ * another buffer. fd -1 hides the layer and drops the held buffers, as do
++ * ARKFB_HIDE_WINDOW and the last close of the layer's fb.
++ * seq numbers are per driver and increase by one per accepted buffer; the
++ * layer no longer reads any of its buffers whose seq <= done_seq, so those
++ * may be handed back to their producer. ARKFB_GET_FB_DMABUF fills only
++ * seq (newest buffer on the layer, 0 if none) and done_seq.
++ */
++struct ark_fb_dmabuf {
++	__s32 fd;
++	__u32 y_offset;
++	__u32 cb_offset;	/* 0: chroma address register not written */
++	__u32 cr_offset;	/* 0: third address register not written */
++	__u32 seq;		/* out */
++	__u32 done_seq;		/* out */
++};
++#define ARKFB_SET_FB_DMABUF				ARK_IOWR(64, struct ark_fb_dmabuf)
++#define ARKFB_GET_FB_DMABUF				ARK_IOR(65, struct ark_fb_dmabuf)
++
+ #define VIN_SHOW_WINDOW	        			ARK_IO(55)
+ #define VIN_HIDE_WINDOW	        			ARK_IO(56)
+ #define VIN_SET_WINDOW_POS					ARK_IO(57)

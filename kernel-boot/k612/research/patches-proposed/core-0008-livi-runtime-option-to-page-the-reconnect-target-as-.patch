@@ -1,0 +1,168 @@
+From 36455c602241f47230d60de9dac5a029c96faddf Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 15:27:47 +1100
+Subject: [PATCH 08/11] livi-runtime: option to page the reconnect target as
+ soon as BT is up
+
+The reconnect loop slept its 1 s interval before its first look, so the
+first page of a known phone came at least a second after the adapter
+was up, and up to a second after core named the targets.
+
+With LIVI_BT_PAGE_AT_ONCE=1 the first look comes at once, and while
+there are no targets the loop also wakes when core sets them
+(HelperState::targets_changed, a Notify that keeps a setting made before
+the wait). The 1 s interval between attempts and the backoff after 15
+failed pages are unchanged; default unchanged.
+---
+ DEBUGGING.md                                |  1 +
+ native/crates/livi-runtime/src/reconnect.rs | 80 ++++++++++++++++++++-
+ native/crates/livi-runtime/src/state.rs     |  8 +++
+ 3 files changed, 88 insertions(+), 1 deletion(-)
+
+diff --git a/DEBUGGING.md b/DEBUGGING.md
+index c95526fd..7049d965 100644
+--- a/DEBUGGING.md
++++ b/DEBUGGING.md
+@@ -81,6 +81,7 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
+ | `LIVI_CP_SYSLOG=1` | Tap the CarPlay helper output into syslog.                      |
+ | `LIVI_HELPER_FIRST=1` | Start the helper as soon as core listens, before core's other start work (device and Wi-Fi watchers, setup checks, the display query, the UI). |
+ | `LIVI_WIFI_AP_EXTERNAL=1` | The access point is managed outside LIVI (an image's own hostapd): core leaves `livi-wifi-ap.service` alone and does not poll `livi-helperd --wifi-ap-status`. Keep the Wi-Fi settings equal to what it runs. |
++| `LIVI_BT_PAGE_AT_ONCE=1` | Page the first reconnect target as soon as the adapter is up (no first 1 s wait), and as soon as core names one while there is none. The 1 s interval and the backoff stay. |
+ 
+ ## Common workflows
+ 
+diff --git a/native/crates/livi-runtime/src/reconnect.rs b/native/crates/livi-runtime/src/reconnect.rs
+index 3a482ad1..a31b660a 100644
+--- a/native/crates/livi-runtime/src/reconnect.rs
++++ b/native/crates/livi-runtime/src/reconnect.rs
+@@ -17,18 +17,59 @@ const FAST_ATTEMPTS: u32 = 15;
+ const SLOW_INTERVAL: Duration = Duration::from_secs(30);
+ const STALE: Duration = Duration::from_secs(10);
+ 
++/// `LIVI_BT_PAGE_AT_ONCE=1`: page the first reconnect target as soon as the adapter is up
++/// instead of one interval later, and while there is none, look again as soon as core names
++/// one. The interval and the backoff between attempts stay as they are. Off by default.
++fn pages_at_once(var: Option<String>) -> bool {
++    var.is_some_and(|v| v.trim() == "1")
++}
++
++/// How long the loop waits before its next look: one interval, except for the very first
++/// look with `at_once`.
++struct Pace {
++    at_once: bool,
++    first: bool,
++}
++
++impl Pace {
++    fn new(at_once: bool) -> Self {
++        Self {
++            at_once,
++            first: true,
++        }
++    }
++
++    fn wait(&mut self) -> Option<Duration> {
++        let first = std::mem::replace(&mut self.first, false);
++        (!(self.at_once && first)).then_some(FAST_INTERVAL)
++    }
++}
++
+ pub async fn run(conn: Connection, adapter: String, ap_iface: String, state: Arc<HelperState>) {
+     let mut rr: usize = 0;
+     let mut attempts: HashMap<String, u32> = HashMap::new();
+     let mut next_try: HashMap<String, Instant> = HashMap::new();
+     let mut stale_since: HashMap<String, Instant> = HashMap::new();
++    let at_once = pages_at_once(std::env::var("LIVI_BT_PAGE_AT_ONCE").ok());
++    let mut pace = Pace::new(at_once);
++    let mut idle = false;
+ 
+     loop {
+-        tokio::time::sleep(FAST_INTERVAL).await;
++        match pace.wait() {
++            Some(wait) if at_once && idle => {
++                tokio::select! {
++                    _ = tokio::time::sleep(wait) => {}
++                    _ = state.targets_changed() => {}
++                }
++            }
++            Some(wait) => tokio::time::sleep(wait).await,
++            None => {}
++        }
+         let targets = state.reconnect_targets();
+         attempts.retain(|mac, _| targets.iter().any(|(m, _)| m == mac));
+         next_try.retain(|mac, _| targets.iter().any(|(m, _)| m == mac));
+         stale_since.retain(|mac, _| targets.iter().any(|(m, _)| m == mac));
++        idle = targets.is_empty();
+         if targets.is_empty() {
+             continue;
+         }
+@@ -160,3 +201,40 @@ async fn disconnect(conn: &Connection, path: &str) -> Result<(), zbus::Error> {
+     .await?;
+     Ok(())
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn paging_at_once_is_asked_for_with_one() {
++        assert!(!pages_at_once(None));
++        assert!(!pages_at_once(Some("0".into())));
++        assert!(pages_at_once(Some("1".into())));
++    }
++
++    #[test]
++    fn only_the_first_look_skips_the_interval() {
++        let mut pace = Pace::new(true);
++        assert_eq!(pace.wait(), None);
++        assert_eq!(pace.wait(), Some(FAST_INTERVAL));
++        assert_eq!(pace.wait(), Some(FAST_INTERVAL));
++        let mut stock = Pace::new(false);
++        assert_eq!(stock.wait(), Some(FAST_INTERVAL));
++        assert_eq!(stock.wait(), Some(FAST_INTERVAL));
++    }
++
++    #[tokio::test]
++    async fn new_targets_wake_a_waiting_loop() {
++        let state = HelperState::default();
++        state.set_reconnect_targets(vec![("aa:bb:cc:dd:ee:ff".into(), None)]);
++        tokio::time::timeout(Duration::from_secs(1), state.targets_changed())
++            .await
++            .expect("a setting made before the wait counts");
++        assert!(
++            tokio::time::timeout(Duration::from_millis(50), state.targets_changed())
++                .await
++                .is_err()
++        );
++    }
++}
+diff --git a/native/crates/livi-runtime/src/state.rs b/native/crates/livi-runtime/src/state.rs
+index 9d31468e..453c2b5d 100644
+--- a/native/crates/livi-runtime/src/state.rs
++++ b/native/crates/livi-runtime/src/state.rs
+@@ -12,6 +12,7 @@ use tokio::sync::Notify;
+ #[derive(Default)]
+ pub struct HelperState {
+     reconnect_targets: Mutex<Vec<(String, Option<String>)>>,
++    targets_changed: Notify,
+     carkit: Mutex<Vec<SharedTag>>,
+     links: Mutex<HashSet<String>>,
+     vehicle: Vehicle,
+@@ -104,6 +105,13 @@ impl HelperState {
+             .map(|(m, u)| (m.to_uppercase(), u))
+             .collect();
+         *self.reconnect_targets.lock().unwrap() = normalized;
++        self.targets_changed.notify_one();
++    }
++
++    /// Resolves once the reconnect targets were set since the last call (a setting made
++    /// before the call counts).
++    pub async fn targets_changed(&self) {
++        self.targets_changed.notified().await;
+     }
+ 
+     pub fn reconnect_targets(&self) -> Vec<(String, Option<String>)> {
+-- 
+2.50.1 (Apple Git-155)
+

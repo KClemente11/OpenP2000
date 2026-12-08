@@ -1,0 +1,542 @@
+dmaengine: dw: ArkMicro ARK1668 variant with cyclic transfers
+
+The ARK1668's DMA controller at 0xE0000000 (VIC low 0, 8 channels, 2 AHB
+masters) is a Synopsys DesignWare AHB DMAC with two changes that matter:
+
+- CFG_HI's handshake fields are 5 bits wide: SRC_PER 11:7, DST_PER 16:12,
+  for 32 request lines (the I2S ADC block uses 23 and 24). Mainline writes
+  4-bit fields at 7 and 11 and refuses request lines above 15. Evidence:
+  stock 3.4 platform data for the I2S DAC, CFG_HI 0x1002 (TX, DST_PER 1)
+  and 0x2 (RX, SRC_PER 0); the vendor 4.19 ark-dma.h (Limcet
+  linux-arkmicro fee2b89e) defines DWC_CFGH_DST_PER(x) as (x) << 12 and
+  DW_DMA_MAX_NR_REQUESTS as 32.
+- Audio needs cyclic transfers, which mainline dw_dmac does not offer
+  (the old dw_dma_cyclic_* API was removed upstream). The vendor 4.19
+  driver keeps it; this patch re-implements its dw_dma_cyclic_prep() and
+  dwc_handle_cyclic() as device_prep_dma_cyclic on mainline descriptors.
+
+"arkmicro,ark1668-dma" selects the variant (ark_dma_probe): its own channel
+initialisation (FIFO_MODE always, only the peripheral side's request line,
+as stock), 32 request lines, cyclic transfers with residue read from the
+memory-side address register (as the stock ark_pcm_pointer() did), a
+device_synchronize that waits for the tasklet, and a high-priority tasklet
+(vendor 4.19 change). Other compatibles keep mainline behaviour; cyclic
+code only runs on channels prepared for it.
+
+Applies to pristine Linux 6.12.118 with "git apply". Built, not run on
+hardware.
+
+diff --git a/drivers/dma/dw/core.c b/drivers/dma/dw/core.c
+index dd75f97..cb122fb 100644
+--- a/drivers/dma/dw/core.c
++++ b/drivers/dma/dw/core.c
+@@ -121,6 +121,10 @@ static void dwc_initialize(struct dw_dma_chan *dwc)
+ 	/* Enable interrupts */
+ 	channel_set_bit(dw, MASK.XFER, dwc->mask);
+ 	channel_set_bit(dw, MASK.ERROR, dwc->mask);
++
++	/* A cyclic transfer reports each period by its block interrupt */
++	if (test_bit(DW_DMA_IS_CYCLIC, &dwc->flags))
++		channel_set_bit(dw, MASK.BLOCK, dwc->mask);
+ }
+ 
+ /*----------------------------------------------------------------------*/
+@@ -461,14 +465,64 @@ static void dwc_handle_error(struct dw_dma *dw, struct dw_dma_chan *dwc)
+ 	dwc_descriptor_complete(dwc, bad_desc, true);
+ }
+ 
++/*
++ * Cyclic transfers (ArkMicro variant): a ring of one LLI per period, each
++ * with its block interrupt enabled. Each block interrupt is one period; it
++ * never completes, so a transfer-complete or error interrupt means a broken
++ * ring: stop the channel. As in the vendor 4.19 dwc_handle_cyclic(), several
++ * periods that end before the tasklet runs are reported by one callback;
++ * the period callback's user (ALSA) reads the position from the residue.
++ */
++static void dwc_handle_cyclic(struct dw_dma *dw, struct dw_dma_chan *dwc,
++			      u32 status_block, u32 status_err, u32 status_xfer)
++{
++	struct dmaengine_desc_callback cb;
++	unsigned long flags;
++
++	if (status_block & dwc->mask) {
++		dma_writel(dw, CLEAR.BLOCK, dwc->mask);
++
++		memset(&cb, 0, sizeof(cb));
++		spin_lock_irqsave(&dwc->lock, flags);
++		if (test_bit(DW_DMA_IS_CYCLIC, &dwc->flags) &&
++		    !list_empty(&dwc->active_list))
++			dmaengine_desc_get_callback(&dwc_first_active(dwc)->txd, &cb);
++		spin_unlock_irqrestore(&dwc->lock, flags);
++
++		dmaengine_desc_callback_invoke(&cb, NULL);
++	}
++
++	if (unlikely((status_err | status_xfer) & dwc->mask)) {
++		spin_lock_irqsave(&dwc->lock, flags);
++		dev_err(chan2dev(&dwc->chan),
++			"cyclic DMA unexpected %s interrupt, stopping DMA transfer\n",
++			status_err & dwc->mask ? "error" : "xfer");
++		dwc_dump_chan_regs(dwc);
++		dwc_chan_disable(dw, dwc);
++
++		/* Make sure DMA does not restart by loading a new list */
++		channel_writel(dwc, LLP, 0);
++		channel_writel(dwc, CTL_LO, 0);
++		channel_writel(dwc, CTL_HI, 0);
++
++		dma_writel(dw, CLEAR.BLOCK, dwc->mask);
++		dma_writel(dw, CLEAR.ERROR, dwc->mask);
++		dma_writel(dw, CLEAR.XFER, dwc->mask);
++		spin_unlock_irqrestore(&dwc->lock, flags);
++	}
++}
++
+ static void dw_dma_tasklet(struct tasklet_struct *t)
+ {
+ 	struct dw_dma *dw = from_tasklet(dw, t, tasklet);
+ 	struct dw_dma_chan *dwc;
++	u32 status_block;
+ 	u32 status_xfer;
+ 	u32 status_err;
++	u8 cyclic_mask = 0;
+ 	unsigned int i;
+ 
++	status_block = dma_readl(dw, RAW.BLOCK);
+ 	status_xfer = dma_readl(dw, RAW.XFER);
+ 	status_err = dma_readl(dw, RAW.ERROR);
+ 
+@@ -476,9 +530,11 @@ static void dw_dma_tasklet(struct tasklet_struct *t)
+ 
+ 	for (i = 0; i < dw->dma.chancnt; i++) {
+ 		dwc = &dw->chan[i];
+-		if (test_bit(DW_DMA_IS_CYCLIC, &dwc->flags))
+-			dev_vdbg(dw->dma.dev, "Cyclic xfer is not implemented\n");
+-		else if (status_err & (1 << i))
++		if (test_bit(DW_DMA_IS_CYCLIC, &dwc->flags)) {
++			dwc_handle_cyclic(dw, dwc, status_block, status_err,
++					  status_xfer);
++			cyclic_mask |= dwc->mask;
++		} else if (status_err & (1 << i))
+ 			dwc_handle_error(dw, dwc);
+ 		else if (status_xfer & (1 << i))
+ 			dwc_scan_descriptors(dw, dwc);
+@@ -487,6 +543,8 @@ static void dw_dma_tasklet(struct tasklet_struct *t)
+ 	/* Re-enable interrupts */
+ 	channel_set_bit(dw, MASK.XFER, dw->all_chan_mask);
+ 	channel_set_bit(dw, MASK.ERROR, dw->all_chan_mask);
++	if (cyclic_mask)
++		channel_set_bit(dw, MASK.BLOCK, cyclic_mask);
+ }
+ 
+ static irqreturn_t dw_dma_interrupt(int irq, void *dev_id)
+@@ -527,7 +585,15 @@ static irqreturn_t dw_dma_interrupt(int irq, void *dev_id)
+ 		channel_clear_bit(dw, MASK.ERROR, (1 << 8) - 1);
+ 	}
+ 
+-	tasklet_schedule(&dw->tasklet);
++	/*
++	 * The ArkMicro variant serves audio: as the vendor 4.19 driver does,
++	 * run the tasklet ahead of the network softirqs so that Wi-Fi load on
++	 * this single core does not delay period interrupts.
++	 */
++	if (dw->cyclic)
++		tasklet_hi_schedule(&dw->tasklet);
++	else
++		tasklet_schedule(&dw->tasklet);
+ 
+ 	return IRQ_HANDLED;
+ }
+@@ -779,6 +845,151 @@ bool dw_dma_filter(struct dma_chan *chan, void *param)
+ }
+ EXPORT_SYMBOL_GPL(dw_dma_filter);
+ 
++/*
++ * Cyclic transfer for the ArkMicro variant: the vendor 4.19
++ * dw_dma_cyclic_prep() (Limcet linux-arkmicro fee2b89e, ark-dma.c) on the
++ * mainline descriptor layout. One LLI per period, source and destination
++ * width both the peripheral register width, block interrupt on every LLI,
++ * and the last LLI pointing back to the first. The descriptors hang off the
++ * first one's tx_list, so terminate_all frees them as usual.
++ */
++static struct dma_async_tx_descriptor *
++dwc_prep_dma_cyclic(struct dma_chan *chan, dma_addr_t buf_addr, size_t buf_len,
++		    size_t period_len, enum dma_transfer_direction direction,
++		    unsigned long flags)
++{
++	struct dw_dma_chan	*dwc = to_dw_dma_chan(chan);
++	struct dw_dma		*dw = to_dw_dma(chan->device);
++	struct dma_slave_config	*sconfig = &dwc->dma_sconfig;
++	u8			lms = DWC_LLP_LMS(dwc->dws.m_master);
++	struct dw_desc		*first = NULL;
++	struct dw_desc		*prev = NULL;
++	struct dw_desc		*desc;
++	unsigned int		reg_width;
++	unsigned int		periods;
++	unsigned int		i;
++	unsigned long		irqflags;
++	size_t			dlen;
++	u32			ctllo, ctlhi;
++
++	if (unlikely(!is_slave_direction(direction) || !buf_len || !period_len))
++		return NULL;
++
++	if (dwc->nollp) {
++		dev_dbg(chan2dev(chan), "channel doesn't support LLP transfers\n");
++		return NULL;
++	}
++
++	spin_lock_irqsave(&dwc->lock, irqflags);
++	if (!list_empty(&dwc->queue) || !list_empty(&dwc->active_list) ||
++	    test_and_set_bit(DW_DMA_IS_CYCLIC, &dwc->flags)) {
++		spin_unlock_irqrestore(&dwc->lock, irqflags);
++		dev_dbg(chan2dev(chan), "channel busy, no cyclic transfer\n");
++		return NULL;
++	}
++	spin_unlock_irqrestore(&dwc->lock, irqflags);
++
++	dwc->direction = direction;
++
++	if (direction == DMA_MEM_TO_DEV)
++		reg_width = __ffs(sconfig->dst_addr_width);
++	else
++		reg_width = __ffs(sconfig->src_addr_width);
++
++	periods = buf_len / period_len;
++
++	/* Whole periods only; unaligned periods and buffers as the vendor */
++	if (periods * period_len != buf_len ||
++	    (period_len & ((1 << reg_width) - 1)) ||
++	    (buf_addr & ((1 << reg_width) - 1)))
++		goto err;
++
++	ctllo = dw->prepare_ctllo(dwc)
++		| DWC_CTLL_DST_WIDTH(reg_width)
++		| DWC_CTLL_SRC_WIDTH(reg_width)
++		| DWC_CTLL_INT_EN;
++	if (direction == DMA_MEM_TO_DEV)
++		ctllo |= DWC_CTLL_DST_FIX | DWC_CTLL_SRC_INC |
++			 (sconfig->device_fc ? DWC_CTLL_FC(DW_DMA_FC_P_M2P) :
++					       DWC_CTLL_FC(DW_DMA_FC_D_M2P));
++	else
++		ctllo |= DWC_CTLL_DST_INC | DWC_CTLL_SRC_FIX |
++			 (sconfig->device_fc ? DWC_CTLL_FC(DW_DMA_FC_P_P2M) :
++					       DWC_CTLL_FC(DW_DMA_FC_D_P2M));
++
++	for (i = 0; i < periods; i++) {
++		dma_addr_t mem = buf_addr + period_len * i;
++
++		desc = dwc_desc_get(dwc);
++		if (!desc)
++			goto err_desc;
++
++		/* A period must fit in one block */
++		ctlhi = dw->bytes2block(dwc, period_len, reg_width, &dlen);
++		if (dlen != period_len) {
++			dwc_desc_put(dwc, desc);
++			goto err_desc;
++		}
++
++		if (direction == DMA_MEM_TO_DEV) {
++			lli_write(desc, sar, mem);
++			lli_write(desc, dar, sconfig->dst_addr);
++		} else {
++			lli_write(desc, sar, sconfig->src_addr);
++			lli_write(desc, dar, mem);
++		}
++		lli_write(desc, ctllo, ctllo);
++		lli_write(desc, ctlhi, ctlhi);
++		desc->len = period_len;
++
++		if (!first) {
++			first = desc;
++		} else {
++			lli_write(prev, llp, desc->txd.phys | lms);
++			list_add_tail(&desc->desc_node, &first->tx_list);
++		}
++		prev = desc;
++	}
++
++	/* Let's make a cyclic list */
++	lli_write(prev, llp, first->txd.phys | lms);
++
++	first->total_len = buf_len;
++	first->txd.flags = flags;
++
++	dev_dbg(chan2dev(chan), "cyclic prepared buf %pad len %zu period %zu periods %u\n",
++		&buf_addr, buf_len, period_len, periods);
++
++	return &first->txd;
++
++err_desc:
++	dev_err(chan2dev(chan), "cyclic: no descriptor for %u periods of %zu bytes\n",
++		periods, period_len);
++	dwc_desc_put(dwc, first);
++err:
++	clear_bit(DW_DMA_IS_CYCLIC, &dwc->flags);
++	return NULL;
++}
++
++/* Bytes of a cyclic buffer not yet transferred, from the memory-side address */
++static u32 dwc_cyclic_residue(struct dw_dma_chan *dwc, struct dw_desc *desc)
++{
++	dma_addr_t start, pos;
++
++	if (dwc->direction == DMA_MEM_TO_DEV) {
++		start = lli_read(desc, sar);
++		pos = channel_readl(dwc, SAR);
++	} else {
++		start = lli_read(desc, dar);
++		pos = channel_readl(dwc, DAR);
++	}
++
++	if (pos < start || pos > start + desc->total_len)
++		return desc->total_len;
++
++	return desc->total_len - (pos - start);
++}
++
+ static int dwc_verify_maxburst(struct dma_chan *chan)
+ {
+ 	struct dw_dma_chan *dwc = to_dw_dma_chan(chan);
+@@ -956,6 +1167,13 @@ static int dwc_terminate_all(struct dma_chan *chan)
+ 	list_splice_init(&dwc->queue, &list);
+ 	list_splice_init(&dwc->active_list, &list);
+ 
++	if (test_and_clear_bit(DW_DMA_IS_CYCLIC, &dwc->flags)) {
++		channel_clear_bit(dw, MASK.BLOCK, dwc->mask);
++		dma_writel(dw, CLEAR.BLOCK, dwc->mask);
++		dma_writel(dw, CLEAR.ERROR, dwc->mask);
++		dma_writel(dw, CLEAR.XFER, dwc->mask);
++	}
++
+ 	spin_unlock_irqrestore(&dwc->lock, flags);
+ 
+ 	/* Flush all pending and queued descriptors */
+@@ -1016,6 +1234,23 @@ dwc_tx_status(struct dma_chan *chan,
+ 	if (ret == DMA_COMPLETE)
+ 		return ret;
+ 
++	if (test_bit(DW_DMA_IS_CYCLIC, &dwc->flags)) {
++		struct dw_desc *desc;
++		unsigned long flags;
++		u32 residue = 0;
++
++		spin_lock_irqsave(&dwc->lock, flags);
++		desc = dwc_find_desc(dwc, cookie);
++		if (desc)
++			residue = dwc_cyclic_residue(dwc, desc);
++		if (test_bit(DW_DMA_IS_PAUSED, &dwc->flags))
++			ret = DMA_PAUSED;
++		spin_unlock_irqrestore(&dwc->lock, flags);
++
++		dma_set_residue(txstate, residue);
++		return ret;
++	}
++
+ 	dwc_scan_descriptors(to_dw_dma(chan->device), dwc);
+ 
+ 	ret = dma_cookie_status(chan, cookie, txstate);
+@@ -1026,6 +1261,14 @@ dwc_tx_status(struct dma_chan *chan,
+ 	return ret;
+ }
+ 
++/* No period callback may run after this returns (cyclic users close) */
++static void dwc_synchronize(struct dma_chan *chan)
++{
++	struct dw_dma *dw = to_dw_dma(chan->device);
++
++	tasklet_kill(&dw->tasklet);
++}
++
+ static void dwc_issue_pending(struct dma_chan *chan)
+ {
+ 	struct dw_dma_chan	*dwc = to_dw_dma_chan(chan);
+@@ -1163,6 +1406,9 @@ int do_dma_probe(struct dw_dma_chip *chip)
+ 
+ 	dw->regs = chip->regs;
+ 
++	if (!dw->nr_requests)
++		dw->nr_requests = DW_DMA_MAX_NR_REQUESTS;
++
+ 	pm_runtime_get_sync(chip->dev);
+ 
+ 	if (!chip->pdata) {
+@@ -1325,6 +1571,12 @@ int do_dma_probe(struct dw_dma_chip *chip)
+ 	dw->dma.device_tx_status = dwc_tx_status;
+ 	dw->dma.device_issue_pending = dwc_issue_pending;
+ 
++	if (dw->cyclic) {
++		dma_cap_set(DMA_CYCLIC, dw->dma.cap_mask);
++		dw->dma.device_prep_dma_cyclic = dwc_prep_dma_cyclic;
++		dw->dma.device_synchronize = dwc_synchronize;
++	}
++
+ 	/* DMA capabilities */
+ 	dw->dma.min_burst = DW_DMA_MIN_BURST;
+ 	dw->dma.max_burst = DW_DMA_MAX_BURST;
+diff --git a/drivers/dma/dw/dw.c b/drivers/dma/dw/dw.c
+index 6766142..a9478eb 100644
+--- a/drivers/dma/dw/dw.c
++++ b/drivers/dma/dw/dw.c
+@@ -112,7 +112,34 @@ static void dw_dma_enable(struct dw_dma *dw)
+ 	do_dw_dma_on(dw);
+ }
+ 
+-int dw_dma_probe(struct dw_dma_chip *chip)
++/*
++ * ArkMicro ARK1668: the handshake fields of CFG_HI are 5 bits wide (SRC_PER
++ * 11:7, DST_PER 16:12), for 32 request lines; the I2S ADC block uses lines
++ * 23 and 24. FIFO_MODE is set for every transfer and only the peripheral
++ * side's request line is written: the stock 3.4 platform data for the I2S
++ * DAC holds CFG_HI 0x1002 for TX (DST_PER 1) and 0x2 for RX (SRC_PER 0).
++ * The vendor 4.19 driver (Limcet linux-arkmicro fee2b89e, ark-dma.c
++ * dwc_initialize) wrote both fields with the same line; the hardware only
++ * uses the peripheral side's. No PROTCTL bits, as in both vendor kernels.
++ */
++static void ark_dma_initialize_chan(struct dw_dma_chan *dwc)
++{
++	u32 cfghi = DWC_CFGH_FIFO_MODE;
++	u32 cfglo = DWC_CFGL_CH_PRIOR(dwc->priority);
++	bool hs_polarity = dwc->dws.hs_polarity;
++
++	if (dwc->direction == DMA_MEM_TO_DEV)
++		cfghi |= ARK_DMA_CFGH_DST_PER(dwc->dws.dst_id);
++	else if (dwc->direction == DMA_DEV_TO_MEM)
++		cfghi |= ARK_DMA_CFGH_SRC_PER(dwc->dws.src_id);
++
++	cfglo |= hs_polarity ? DWC_CFGL_HS_DST_POL | DWC_CFGL_HS_SRC_POL : 0;
++
++	channel_writel(dwc, CFG_LO, cfglo);
++	channel_writel(dwc, CFG_HI, cfghi);
++}
++
++static int __dw_dma_probe(struct dw_dma_chip *chip, bool ark)
+ {
+ 	struct dw_dma *dw;
+ 
+@@ -120,8 +147,13 @@ int dw_dma_probe(struct dw_dma_chip *chip)
+ 	if (!dw)
+ 		return -ENOMEM;
+ 
++	if (ark) {
++		dw->nr_requests = ARK_DMA_MAX_NR_REQUESTS;
++		dw->cyclic = true;
++	}
++
+ 	/* Channel operations */
+-	dw->initialize_chan = dw_dma_initialize_chan;
++	dw->initialize_chan = ark ? ark_dma_initialize_chan : dw_dma_initialize_chan;
+ 	dw->suspend_chan = dw_dma_suspend_chan;
+ 	dw->resume_chan = dw_dma_resume_chan;
+ 	dw->prepare_ctllo = dw_dma_prepare_ctllo;
+@@ -136,8 +168,19 @@ int dw_dma_probe(struct dw_dma_chip *chip)
+ 	chip->dw = dw;
+ 	return do_dma_probe(chip);
+ }
++
++int dw_dma_probe(struct dw_dma_chip *chip)
++{
++	return __dw_dma_probe(chip, false);
++}
+ EXPORT_SYMBOL_GPL(dw_dma_probe);
+ 
++int ark_dma_probe(struct dw_dma_chip *chip)
++{
++	return __dw_dma_probe(chip, true);
++}
++EXPORT_SYMBOL_GPL(ark_dma_probe);
++
+ int dw_dma_remove(struct dw_dma_chip *chip)
+ {
+ 	return do_dma_remove(chip);
+diff --git a/drivers/dma/dw/internal.h b/drivers/dma/dw/internal.h
+index f1bd06a..c16e9f6 100644
+--- a/drivers/dma/dw/internal.h
++++ b/drivers/dma/dw/internal.h
+@@ -62,6 +62,13 @@ static __maybe_unused const struct dw_dma_chip_pdata dw_dma_chip_pdata = {
+ 	.p_master = 1,
+ };
+ 
++static __maybe_unused const struct dw_dma_chip_pdata ark_dma_chip_pdata = {
++	.probe = ark_dma_probe,
++	.remove = dw_dma_remove,
++	.m_master = 0,
++	.p_master = 1,
++};
++
+ static const struct dw_dma_platform_data idma32_pdata = {
+ 	.nr_channels = 8,
+ 	.chan_allocation_order = CHAN_ALLOCATION_ASCENDING,
+diff --git a/drivers/dma/dw/of.c b/drivers/dma/dw/of.c
+index 523ca80..68b4c52 100644
+--- a/drivers/dma/dw/of.c
++++ b/drivers/dma/dw/of.c
+@@ -32,8 +32,8 @@ static struct dma_chan *dw_dma_of_xlate(struct of_phandle_args *dma_spec,
+ 	if (dma_spec->args_count >= 4)
+ 		slave.channels = dma_spec->args[3];
+ 
+-	if (WARN_ON(slave.src_id >= DW_DMA_MAX_NR_REQUESTS ||
+-		    slave.dst_id >= DW_DMA_MAX_NR_REQUESTS ||
++	if (WARN_ON(slave.src_id >= dw->nr_requests ||
++		    slave.dst_id >= dw->nr_requests ||
+ 		    slave.m_master >= dw->pdata->nr_masters ||
+ 		    slave.p_master >= dw->pdata->nr_masters ||
+ 		    slave.channels >= BIT(dw->pdata->nr_channels)))
+diff --git a/drivers/dma/dw/platform.c b/drivers/dma/dw/platform.c
+index 47c58ad..d440a34 100644
+--- a/drivers/dma/dw/platform.c
++++ b/drivers/dma/dw/platform.c
+@@ -136,6 +136,7 @@ static void dw_shutdown(struct platform_device *pdev)
+ static const struct of_device_id dw_dma_of_id_table[] = {
+ 	{ .compatible = "snps,dma-spear1340", .data = &dw_dma_chip_pdata },
+ 	{ .compatible = "renesas,rzn1-dma", .data = &dw_dma_chip_pdata },
++	{ .compatible = "arkmicro,ark1668-dma", .data = &ark_dma_chip_pdata },
+ 	{}
+ };
+ MODULE_DEVICE_TABLE(of, dw_dma_of_id_table);
+diff --git a/drivers/dma/dw/regs.h b/drivers/dma/dw/regs.h
+index 5969d9c..a7c1c1c 100644
+--- a/drivers/dma/dw/regs.h
++++ b/drivers/dma/dw/regs.h
+@@ -208,6 +208,11 @@ enum dw_dma_msize {
+ #define DWC_CFGH_SRC_PER(x)	((x) << 7)
+ #define DWC_CFGH_DST_PER(x)	((x) << 11)
+ 
++/* ArkMicro ARK1668 variant: 5-bit handshake fields, 32 request lines */
++#define ARK_DMA_CFGH_SRC_PER(x)	((x) << 7)
++#define ARK_DMA_CFGH_DST_PER(x)	((x) << 12)
++#define ARK_DMA_MAX_NR_REQUESTS	32
++
+ /* Bitfields in SGR */
+ #define DWC_SGR_SGI(x)		((x) << 0)
+ #define DWC_SGR_SGC(x)		((x) << 20)
+@@ -321,6 +326,10 @@ struct dw_dma {
+ 	struct dw_dma_chan	*chan;
+ 	u8			all_chan_mask;
+ 	u8			in_use;
++	/* handshake request lines the device tree may name */
++	unsigned int		nr_requests;
++	/* offers cyclic transfers (with a high-priority tasklet) */
++	bool			cyclic;
+ 
+ 	/* Channel operations */
+ 	void	(*initialize_chan)(struct dw_dma_chan *dwc);
+diff --git a/include/linux/dma/dw.h b/include/linux/dma/dw.h
+index 9752f37..1489b5e 100644
+--- a/include/linux/dma/dw.h
++++ b/include/linux/dma/dw.h
+@@ -42,11 +42,13 @@ struct dw_dma_chip {
+ #if IS_ENABLED(CONFIG_DW_DMAC_CORE)
+ int dw_dma_probe(struct dw_dma_chip *chip);
+ int dw_dma_remove(struct dw_dma_chip *chip);
++int ark_dma_probe(struct dw_dma_chip *chip);
+ int idma32_dma_probe(struct dw_dma_chip *chip);
+ int idma32_dma_remove(struct dw_dma_chip *chip);
+ #else
+ static inline int dw_dma_probe(struct dw_dma_chip *chip) { return -ENODEV; }
+ static inline int dw_dma_remove(struct dw_dma_chip *chip) { return 0; }
++static inline int ark_dma_probe(struct dw_dma_chip *chip) { return -ENODEV; }
+ static inline int idma32_dma_probe(struct dw_dma_chip *chip) { return -ENODEV; }
+ static inline int idma32_dma_remove(struct dw_dma_chip *chip) { return 0; }
+ #endif /* CONFIG_DW_DMAC_CORE */

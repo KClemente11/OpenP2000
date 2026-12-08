@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# Offline cost-measurement image: the plugin builder plus a qemu-arm (user mode) built
+# with TCG plugin support. Debian's qemu-user has plugins disabled, and the plugin is the
+# only way here to count executed guest instructions per function (bench/insn-profile.c).
+# Emulated wall time is not a CPU measurement; instruction counts are deterministic and
+# are used only as ratios between configurations.
+FROM p2000-aec3-spa-builder:0.1
+ARG QEMU=10.0.2
+ARG QEMU_SHA256=ef786f2398cb5184600f69aef4d5d691efd44576a3cff4126d38d4c6fec87759
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc g++ libc6-dev libglib2.0-dev make curl xz-utils bzip2 git python3-pip \
+        python3-setuptools python3-wheel python3-tomli flex bison \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL -o /tmp/qemu.tar.xz https://download.qemu.org/qemu-${QEMU}.tar.xz \
+    && echo "${QEMU_SHA256}  /tmp/qemu.tar.xz" | sha256sum -c - \
+    && mkdir /tmp/qemu && tar -xf /tmp/qemu.tar.xz -C /tmp/qemu --strip-components=1 \
+    && cd /tmp/qemu && ./configure --target-list=arm-linux-user --enable-plugins \
+        --disable-docs --disable-tools --disable-system --prefix=/opt/qemu \
+    && make -j"$(nproc)" && make install \
+    && cp include/qemu/qemu-plugin.h /opt/qemu/ \
+    && cd / && rm -rf /tmp/qemu /tmp/qemu.tar.xz

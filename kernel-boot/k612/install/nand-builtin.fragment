@@ -1,0 +1,114 @@
+# Module groups built into the NAND-ROOT kernel (zImage-install-nand only).
+# Applied by install/inner.sh right after install/nand.fragment (later lines
+# win); every line must hold after olddefconfig, or the build stops. The
+# install and spike kernels are unchanged.
+#
+# Why: on the unit the module loads were the kernel-side steps on the way to
+# CarPlay: the bt group (7.24-10.48 s: insmod of bluetooth.ko and friends, then
+# the RTL8761B firmware download, 1.05 s), the audio group (~0.8 s) and the media
+# group (~2.6 s), each insmod stalling the single CPU (PREEMPT_NONE) while LIVI
+# starts (research/carplay-startup.md). Built in, every driver probes during the
+# kernel's start (hci_uart binds the serdev node and downloads the firmware from
+# the kernel image while UBI, init and the LCD start); the autostart finds each
+# group's device ready ("<group> built in") and loads nothing.
+#
+# Size: research/install-kernel-size.md sections 10 and 11. All four groups and
+# the link-time garbage collection, with the nolibc p2000-mculisten (inner.sh):
+# zImage-install-nand-mcutx 3,929,209 B, 134,023 B to spare (2026-12-07).
+# install/inner.sh leaves every module built in here out of its group: all four
+# groups now have an empty load order.
+
+# ---- Bluetooth: core, UART transport (H5 three-wire) with the Realtek part ---
+# bt group modules now built in: serial_mctrl_gpio, imx, ecc, ecdh_generic,
+# drbg, bluetooth, btrtl, hci_uart (crc16 already is, for UBIFS).
+CONFIG_BT=y
+CONFIG_BT_RTL=y
+CONFIG_BT_HCIUART=y
+CONFIG_SERIAL_IMX=y
+CONFIG_SERIAL_MCTRL_GPIO=y
+# What BT=y selects (ECDH for LE Secure Connections and its DRBG); listed so a
+# change in Kconfig is noticed. jitterentropy, SHA-512/SHA-3 and HMAC come along.
+CONFIG_CRYPTO_ECDH=y
+CONFIG_CRYPTO_ECC=y
+CONFIG_CRYPTO_DRBG=y
+CONFIG_CRYPTO_JITTERENTROPY=y
+# The Bluetooth debugfs files (nothing reads them on the unit; 2 KB).
+# CONFIG_BT_DEBUGFS is not set
+# rfcomm (iAP2 and HFP run over RFCOMM) and AF_ALG (bluetoothd's crypto) built in
+# too (~9.5 KB of zImage): as modules they were skipped once hci0 existed before
+# /init (the unit, 2026-12-07: pairing never finished, no CarPlay), and they must be
+# there before bluetoothd starts.
+CONFIG_BT_RFCOMM=y
+CONFIG_CRYPTO_USER_API_HASH=y
+CONFIG_CRYPTO_USER_API_SKCIPHER=y
+
+# ---- the RTL8761B firmware, in the kernel image ---------------------------------
+# hci_uart's setup runs at boot, before any root file system: the files must be
+# built in. The pinned linux-firmware 20261019 files (inner.sh checks their
+# SHA-256 and sets EXTRA_FIRMWARE_DIR to its own copy). Licence: Realtek's
+# LICENCE.rtlwifi_firmware.txt (redistribution in binary form, unmodified,
+# with the notice), the same as the rtw88 firmware already in the initramfs.
+CONFIG_EXTRA_FIRMWARE="rtl_bt/rtl8761b_fw.bin rtl_bt/rtl8761b_config.bin"
+
+# ---- room: options with no user on the unit ------------------------------------------
+# PTP hardware clocks (no PTP-capable network device), the scheduler's debug
+# files, the block layer's debugfs, and the SCSI generic block interface (the
+# USB stick uses sd only).
+# CONFIG_PTP_1588_CLOCK is not set
+# CONFIG_SCHED_DEBUG is not set
+# CONFIG_BLK_DEBUG_FS is not set
+# CONFIG_BLK_DEV_BSG is not set
+
+# ---- i2c group (+4.4 KB): the DesignWare controller and /dev/i2c-N ---------------
+# i2c@e4300000 has the alias i2c0, so the adapter stays i2c-0 (/dev/i2c-0, the MFi
+# chip for core's helper); i2c-gpio-2 is disabled in this tree and stays a module.
+CONFIG_I2C_DESIGNWARE_CORE=y
+CONFIG_I2C_DESIGNWARE_PLATFORM=y
+CONFIG_I2C_CHARDEV=y
+
+# ---- audio group (+93.6 KB): DMA controller, ALSA/ASoC, simple-card, ARK1668 parts ----
+# One card (simple-audio-card "ARK-SDDAC"), so it is card 0 as with the modules; no
+# module parameter was ever passed (the autostart's insmod has none; i2s adcr0 stays
+# writable at run time under /sys/module/snd_soc_ark1668_i2s/parameters/). dw_dmac
+# registers at subsys_initcall, before the I2S DAIs ask for their channels, and the
+# imx UART keeps receiving without DMA (imx.ark_rx_dma=0, unchanged).
+CONFIG_DW_DMAC_CORE=y
+CONFIG_DW_DMAC=y
+CONFIG_SOUND=y
+CONFIG_SND=y
+CONFIG_SND_TIMER=y
+CONFIG_SND_PCM=y
+CONFIG_SND_DMAENGINE_PCM=y
+CONFIG_SND_SOC=y
+CONFIG_SND_SIMPLE_CARD_UTILS=y
+CONFIG_SND_SIMPLE_CARD=y
+CONFIG_SND_SOC_ARK1668_I2S=y
+CONFIG_SND_SOC_ARK1668_DAC=y
+CONFIG_SND_SOC_ARK1668_ADC=y
+
+# ---- media group (+118 KB): media controller, V4L2, videobuf2, mem2mem, Hantro G1 ----
+# vdec@e0900000 (arkmicro,ark1668-vdec) probes at boot: the cold-boot fixups
+# (postcore) have opened the decoder's clock gates its probe checks. It is the only
+# V4L2 device: /dev/video0 and /dev/media0 as with the module. The autostart's media
+# check accepts the bound device (hantro_bound) when hantro_vpu is not a module.
+CONFIG_MEDIA_SUPPORT=y
+CONFIG_VIDEO_DEV=y
+CONFIG_V4L2_MEM2MEM_DEV=y
+CONFIG_V4L2_H264=y
+CONFIG_V4L2_VP9=y
+CONFIG_V4L2_JPEG_HELPER=y
+CONFIG_VIDEOBUF2_CORE=y
+CONFIG_VIDEOBUF2_V4L2=y
+CONFIG_VIDEOBUF2_MEMOPS=y
+CONFIG_VIDEOBUF2_DMA_CONTIG=y
+CONFIG_VIDEOBUF2_VMALLOC=y
+CONFIG_VIDEO_HANTRO=y
+CONFIG_VIDEO_HANTRO_ARKMICRO=y
+
+# ---- room (-70 KB): link-time garbage collection of unreferenced code and data ----
+# Every object built with -ffunction-sections -fdata-sections, linked with
+# --gc-sections (ARM support since 6.10; the kernel's linker scripts KEEP the
+# initcall, setup, param, table and exception sections). Offline: the same 302
+# initcalls, 251 __setup, 345 __param and 7,881 exported symbols as without it.
+# EXPERIMENTAL: needs a boot on the unit.
+CONFIG_LD_DEAD_CODE_DATA_ELIMINATION=y

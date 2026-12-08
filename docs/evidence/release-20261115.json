@@ -1,0 +1,218 @@
+{
+  "format": 1,
+  "date": "2026-11-15",
+  "status": "release r12 (clean final speed release) installed on the unit by live SSH update over r11 and booted once",
+  "defaults": {
+    "ui_startup": "CarPlay service started without blocking; Settings skin deferred; UI output to /tmp/msncoreapp.log",
+    "bluetooth_carplay": "early vendor Bluetooth service adopted by the UI; Bluetooth window before Settings; auto-connect 2000 -> 200 ms and access point restart waits 2000/1000 -> 300 ms; AT+IAPCONN to the phone on connect",
+    "wifi": "80 MHz 802.11ac on the 5 GHz channel 36 setup with fallback; access point waits for wlan0; driver script skips the redundant device scan",
+    "ssh_audio": "low-cost SSH supervisor that checks /sys/class/net/wlan0 before ifconfig (no kernel modprobe for netdev-wlan0); compiled CarPlay audio launcher; AEC3 hook installs in the background"
+  },
+  "switches": {
+    "/data/p2000-tuning/bt-vendor": "restore the vendor Bluetooth/CarPlay connection behaviour",
+    "/data/p2000-tuning/wifi-narrow": "restore the vendor 20 MHz access point",
+    "/data/p2000-tuning/carplay-log": "one-shot timestamped CarPlay daemon log in /tmp/p2000-carplay.log",
+    "/data/p2000-audio/disabled": "CarPlay audio processing off (unchanged)"
+  },
+  "removed": {
+    "trial guard": "pending/confirm switch files, /var/run/p2000-trials and the failed-boot evidence keeper",
+    "early driver start": "etc/p2000-early-drivers.sh and its /etc/profile line and all.sh wait (never a net gain)",
+    "bt-trace and wifi-trace": "diagnostics used to find the causes; superseded"
+  },
+  "measured_on_unit_before_release": {
+    "carplay_link_s_after_boot": 25.12,
+    "earlier_builds_s": {
+      "2026-11-14 r4 (no trials)": [
+        31.03,
+        31.41
+      ],
+      "2026-11-14 r9": 29.77,
+      "2026-11-15 r5": 30.43
+    }
+  },
+  "r7": {
+    "note": "same as r8 without the boot tracer; superseded, never installed"
+  },
+  "boot_trace_simulator": {
+    "overhead": "home screen 1.93/1.94 s after the UI launch with the trace against 1.79/1.84 s without (two boots each); emulation exaggerates it",
+    "first_look": "MsnFirstInit: ~730 major faults (pages read from storage) in its first second; MsnCoreApp 250-740 per second while loading. On the unit those are NAND reads plus decompression, which the in-RAM simulator does not reproduce (profile 0.75 s in the simulator vs ~3.0 s on the unit; UI launch to first log line 0.6 s vs 2.3 s)."
+  },
+  "r8": {
+    "note": "r9 without the supervisor fix; installed from r6 by live SSH update and measured once"
+  },
+  "ssh_supervisor_fix_r9": {
+    "cause": "network_ready ran busybox ifconfig wlan0 before the Wi-Fi driver existed; for a missing interface the kernel runs /sbin/modprobe netdev-wlan0 (request_module via a kworker), and BusyBox modprobe reads the module tree from NAND: 2.9 s cold, 0.22 s warm when run by hand on the unit"
+  },
+  "measured_on_unit": {
+    "method": "one boot each (r8, r9, r10) with the one-shot boot-trace and carplay-log switches; times are seconds since boot from /tmp/msncoreapp.log, /tmp/p2000-carplay.log and /tmp/p2000-boot-trace.log",
+    "timeline_s": {
+      "early Bluetooth service started": {
+        "r8": 7.82,
+        "r9": 5.23,
+        "r10": 5.22
+      },
+      "home screen (LauncherWindow setRealVisible)": {
+        "r8": 11.7,
+        "r9": 8.43,
+        "r10": 8.43
+      },
+      "Bluetooth window before Settings": {
+        "r8": 12.91,
+        "r9": 9.71
+      },
+      "onLoadDriverFinished": {
+        "r8": 16.32,
+        "r9": 13.01,
+        "r10": 12.94
+      },
+      "Bluetooth local address / enableHostApd start": {
+        "r8": 16.66,
+        "r9": 13.32,
+        "r10": 13.24
+      },
+      "first hostapd started": {
+        "r8": 18.37,
+        "r9": 17.74,
+        "r10": 13.73
+      },
+      "AT+HFPCONN to the phone": {
+        "r8": 19.87,
+        "r9": 19.65,
+        "r10": 15.18
+      },
+      "phone Bluetooth connected, AT+IAPCONN sent": {
+        "r8": 21.26,
+        "r9": 21.58,
+        "r10": 16.87
+      },
+      "iAP2 accessory side ready": {
+        "r8": 22.35,
+        "r9": 22.63,
+        "r10": 18.34
+      },
+      "MFi auth succeeded": {
+        "r8": 22.98,
+        "r9": 23.23,
+        "r10": 18.97
+      },
+      "carplay linked": {
+        "r8": 24.51,
+        "r9": 24.68,
+        "r10": 22.04
+      },
+      "vendor access point stop starts": {
+        "r9": 18.16,
+        "r10": 14.9
+      },
+      "second hostapd started (after the stop/restart)": {
+        "r9": 20.07,
+        "r10": 16.62
+      },
+      "phone _carplay-ctrl Bonjour record seen": {
+        "r9": 23.29,
+        "r10": 20.88
+      }
+    },
+    "modprobe_cpu_ticks_first_45_s": {
+      "r8": "348 (pid started 2.40 s: 302; later runs at 11.2, 13.7, 16.9, 23.2 s: 46)",
+      "r9": "158 (started 13.62 s by the UI's own ifconfig via sh: 150; 23.3 s: 8)",
+      "r10": "0 (no modprobe process sampled)"
+    },
+    "finding": "Without the early modprobe the UI reaches the home screen and the Bluetooth address about 3.3 s sooner, but CarPlay is not sooner: the first access point start (enableHostApd, 3000 ms timeout) took 4.4 s instead of 1.7 s because it now waits for the Wi-Fi driver (insmod 13.1-16.3 s) and for a cold-cache modprobe triggered at 13.6 s by the UI's own ifconfig, then the vendor's one-time access point stop/restart (17.7-20.1 s, stop 1.5 s) still precedes HFPCONN. CarPlay is now paced by Wi-Fi driver load plus the access point restart cycle and the phone's Bluetooth connection."
+  },
+  "next_candidates": [
+    "Measure r12 over several boots against r10's 22.0 s CarPlay link; each figure so far is one boot.",
+    "Shorten the Wi-Fi driver load (insmod of the RTL8821CU module, about 2-2.8 s of CPU from 13.1 s), which paces the access point.",
+    "The phone appears on Wi-Fi about 4-4.5 s after hostapd starts in every measured boot; this part is phone-side and not yet understood."
+  ],
+  "r10": {
+    "cause": "the unit's BusyBox 1.25 is built with modprobe-small: it ignores modules.dep, looks names up in its own modules.dep.bb, and when that is missing reads all 23 modules in /lib/modules/3.4.0 (12.9 MB, mostly five Wi-Fi drivers) and tries to write the cache, which fails on the read-only root. Every kernel request_module (netdev-wlan0 from ifconfig on a missing interface, net-pf-*) pays the full scan: 2.9 s cold, 0.22 s warm on the unit.",
+    "checks": {
+      "chroot_timing_ms": "modprobe netdev-wlan0, five runs each under qemu-user with the modules in RAM: 48-53 without the cache, 11 with it (emulator start dominates; the unit's NAND read of 12.9 MB is not reproduced)",
+      "owner_ssh_two_boot_proof": "all 8 checks PASS on the exact r10 USB archive"
+    },
+    "measured_on_unit": {
+      "lookup": "modprobe -q netdev-p2000-check on the unit: 0.00-0.01 s real (warm scan on r9: 0.22 s)",
+      "modprobe_cpu_ticks_first_45_s": "0: no modprobe process was sampled in the r10 boot trace (r9: 158)",
+      "finding": "With the cache the first access point starts 0.5 s after enableHostApd (13.73 s) instead of waiting 4.4 s, so the vendor stop/restart, HFPCONN and the phone Bluetooth connection all move about 3-5 s earlier and CarPlay linked at 22.04 s instead of 24.68 s. The phone now joins Wi-Fi later relative to MFi auth: its _carplay-ctrl Bonjour record appeared 1.85 s after the Wi-Fi credentials were requested (r9: 63 ms, when the access point had already been up 3 s). The second access point (after the vendor stop/restart) was up at 16.62 s and the phone appeared on Wi-Fi at 20.88 s, so the access point restart cycle and Wi-Fi join are now the main wait."
+    }
+  },
+  "r11": {
+    "vendor_code": "MsnCoreApp::timerEvent (0x396e4): on the first expiry of timer +0x168 (static IsFirstEnable) enableHostApd(0,100) then a 1000 ms timer; on its expiry (static SecondStartAp) enableHostApd(1,100); later expiries do nothing. +0x168 is 0 from the constructor; enableHostApd, enableWLAN and onPowerOff only cancel it when non-zero. /etc/hostapd.sh, not the restart, sets 192.168.43.1 and starts udhcpd.",
+    "checks": {
+      "rootfs_manifest_vs_r10": "only usr/lib/libp2000-ui-startup.so and etc/p2000-release-label differ",
+      "owner_ssh_two_boot_proof": "all 8 checks PASS on the exact r11 USB archive"
+    },
+    "measured_on_unit": {
+      "timeline_s": {
+        "first enableHostApd / hostapd wrapper started": {
+          "r10": 13.71,
+          "r11": 13.71
+        },
+        "vendor access point stop": {
+          "r10": 14.9,
+          "r11": "none"
+        },
+        "Wi-Fi driver insmod done (first ifconfig after it)": {
+          "r10": 15.09,
+          "r11": 15.91
+        },
+        "hostapd.vendor started": {
+          "r10": 16.79,
+          "r11": 17.42
+        },
+        "AT+HFPCONN": {
+          "r10": 15.18,
+          "r11": 14.03
+        },
+        "AT+IAPCONN sent": {
+          "r10": 16.87,
+          "r11": 15.58
+        },
+        "MFi auth succeeded": {
+          "r10": 18.97,
+          "r11": 18.45
+        },
+        "phone _carplay-ctrl Bonjour record seen": {
+          "r10": 20.88,
+          "r11": 21.92
+        },
+        "carplay linked": {
+          "r10": 22.04,
+          "r11": 23.1
+        }
+      },
+      "wifi_log": "waited 2.6 s for wlan0; 80 MHz access point running",
+      "finding": "Skipping the restart worked as designed (one hostapd, no stop) and moved Bluetooth and iAP2 0.5-1.3 s earlier, but the access point is paced by the Wi-Fi driver load, which is CPU-bound on the single core: it finished 0.8 s later than in r10, plausibly because the UI and CarPlay daemon now run their Bluetooth/iAP2 work during the load instead of the UI sitting in the vendor stop. hostapd.vendor started 0.6 s later and the phone appeared on Wi-Fi about 4.1-4.5 s after hostapd in both boots, so CarPlay linked 1.1 s later. One boot each; phone join time varies."
+    }
+  },
+  "r12": {
+    "change_from_r11": {
+      "removed": [
+        "usr/bin/p2000-boot-trace (and its /etc/profile line)",
+        "usr/lib/libp2000-carplay-log.so"
+      ],
+      "replaced": {
+        "etc/p2000-release-label": "r12"
+      }
+    },
+    "unchanged_safety": "every change still passes through to vendor behaviour when the vendor code it relies on differs from the reviewed build; the call-audio disable marker /data/p2000-audio/disabled is part of the earlier audio release and stays",
+    "checks": {
+      "rootfs_manifest_vs_r11": "exactly the two removals and five replacements above; builder refuses a preload, launcher or wrapper that contains /data/p2000-tuning",
+      "python_tests": "test_carplay_audio_launcher 9/9 on the workstation; test_module_cache, test_wifi_scripts, test_boot_trace, test_persistent_boot, test_carplay_audio_launcher in p2000-emulation: OK (11 skipped needing a host compiler) in five runs; one earlier run had a single unidentified failure that did not recur",
+      "owner_ssh_two_boot_proof": "all 8 checks PASS on the exact r12 USB archive"
+    },
+    "measured_on_unit": {
+      "after_reboot": "label r12; root UBIFS read-only; /usr/bin/p2000-boot-trace and /usr/lib/libp2000-carplay-log.so absent; /etc/profile has no p2000-tuning line; 80 MHz access point running (wrapper waited 2.6 s for wlan0)",
+      "timeline_s_from_msncoreapp_log": {
+        "early Bluetooth service started": 5.14,
+        "enableHostApd start": 13.14,
+        "access point kept running (no vendor restart)": 13.59,
+        "AT+IAPCONN sent": 16.0,
+        "APP_NOTIFY_CARPLAY_LINKCHANGE true": 21.07
+      },
+      "comparison": "CarPlay link notification (one boot each): r10 22.07 s, r11 about 23.1 s, r12 21.07 s; no boot trace or CarPlay log in r12, so later phases are not broken down"
+    }
+  },
+  "note": "Recorded while the unit ran its original vendor firmware with experimental changes that have since been removed from this repository. Build identities, file hashes and local paths were removed; measurements and findings are kept as research."
+}

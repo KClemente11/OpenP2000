@@ -1,0 +1,79 @@
+wifi: rtw88: usb: never lose a receive URB when a buffer cannot be allocated.
+
+rtw_usb_rx_resubmit() allocated the next 32 KiB receive buffer with
+GFP_ATOMIC and silently returned when that failed, so the URB was never
+submitted again. With only four receive URBs, a short spell of low or
+fragmented memory ended reception permanently with no message. Seen on the
+P2000 (2026-11-22): wlan0 RX stopped for good 87 s after boot, when reading a
+large file from a USB stick had filled the page cache and MemFree was 7.7 MB.
+Allocate first; if that fails, drop the frame and resubmit the URB with the
+buffer it already has. Applies to Linux 6.12.118.
+
+--- a/drivers/net/wireless/realtek/rtw88/usb.c	2026-11-22 12:01:45
++++ b/drivers/net/wireless/realtek/rtw88/usb.c	2026-11-22 12:02:18
+@@ -727,12 +727,14 @@
+ 
+ static void rtw_usb_read_port_complete(struct urb *urb);
+ 
+-static void rtw_usb_rx_resubmit(struct rtw_usb *rtwusb, struct rx_usb_ctrl_block *rxcb)
++/* Submit the receive URB with @skb as its buffer; @skb is consumed on failure. */
++static void rtw_usb_rx_submit_skb(struct rtw_usb *rtwusb, struct rx_usb_ctrl_block *rxcb,
++				  struct sk_buff *skb)
+ {
+ 	struct rtw_dev *rtwdev = rtwusb->rtwdev;
+ 	int error;
+ 
+-	rxcb->rx_skb = alloc_skb(RTW_USB_MAX_RECVBUF_SZ, GFP_ATOMIC);
++	rxcb->rx_skb = skb;
+ 	if (!rxcb->rx_skb)
+ 		return;
+ 
+@@ -750,6 +752,12 @@
+ 	}
+ }
+ 
++static void rtw_usb_rx_resubmit(struct rtw_usb *rtwusb, struct rx_usb_ctrl_block *rxcb)
++{
++	rtw_usb_rx_submit_skb(rtwusb, rxcb,
++			      alloc_skb(RTW_USB_MAX_RECVBUF_SZ, GFP_ATOMIC));
++}
++
+ static void rtw_usb_read_port_complete(struct urb *urb)
+ {
+ 	struct rx_usb_ctrl_block *rxcb = urb->context;
+@@ -758,8 +766,24 @@
+ 	struct sk_buff *skb = rxcb->rx_skb;
+ 
+ 	if (urb->status == 0) {
+-		if (urb->actual_length >= RTW_USB_MAX_RECVBUF_SZ ||
+-		    urb->actual_length < 24) {
++		struct sk_buff *next;
++
++		/*
++		 * P2000: get the replacement buffer first. It is a 32 KiB
++		 * atomic allocation, which fails when free memory is low or
++		 * fragmented (the page cache filling up, 2026-11-22). The
++		 * driver then stopped resubmitting this URB without a word,
++		 * and after four such failures reception was dead for good.
++		 * Without a new buffer, drop this frame and receive into the
++		 * same buffer again, so no URB is ever lost.
++		 */
++		next = alloc_skb(RTW_USB_MAX_RECVBUF_SZ, GFP_ATOMIC);
++		if (!next) {
++			dev_warn_ratelimited(rtwdev->dev,
++					     "rx: no memory for a new buffer, frame dropped\n");
++			next = skb;
++		} else if (urb->actual_length >= RTW_USB_MAX_RECVBUF_SZ ||
++			   urb->actual_length < 24) {
+ 			rtw_err(rtwdev, "failed to get urb length:%d\n",
+ 				urb->actual_length);
+ 			if (skb)
+@@ -769,7 +793,7 @@
+ 			skb_queue_tail(&rtwusb->rx_queue, skb);
+ 			queue_work(rtwusb->rxwq, &rtwusb->rx_work);
+ 		}
+-		rtw_usb_rx_resubmit(rtwusb, rxcb);
++		rtw_usb_rx_submit_skb(rtwusb, rxcb, next);
+ 	} else {
+ 		switch (urb->status) {
+ 		case -EINVAL:

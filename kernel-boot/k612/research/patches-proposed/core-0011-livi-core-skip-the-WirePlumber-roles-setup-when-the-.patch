@@ -1,0 +1,73 @@
+From 77698d4ec1fab4cca3ceb94c2eb2689340973326 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 15:29:51 +1100
+Subject: [PATCH 11/11] livi-core: skip the WirePlumber roles setup when the
+ image ships them
+
+host_setup::prepare writes the Bluetooth roles drop-in into the user's
+WirePlumber configuration and, when it changed, restarts WirePlumber
+with systemctl --user. An image that ships the roles in a system
+wireplumber.conf.d file and runs PipeWire without a systemd user session
+gets a file nothing reads and a restart that fails, on a RAM home every
+boot.
+
+LIVI_WIREPLUMBER_ROLES_SHIPPED=1 skips both. Default unchanged.
+---
+ DEBUGGING.md                              |  1 +
+ native/crates/livi-core/src/host_setup.rs | 17 +++++++++++++++++
+ 2 files changed, 18 insertions(+)
+
+diff --git a/DEBUGGING.md b/DEBUGGING.md
+index 9390a5ac..99f50923 100644
+--- a/DEBUGGING.md
++++ b/DEBUGGING.md
+@@ -84,6 +84,7 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
+ | `LIVI_WIFI_AP_EXTERNAL=1` | The access point is managed outside LIVI (an image's own hostapd): core leaves `livi-wifi-ap.service` alone and does not poll `livi-helperd --wifi-ap-status`. Keep the Wi-Fi settings equal to what it runs. |
+ | `LIVI_BT_PAGE_AT_ONCE=1` | Page the first reconnect target as soon as the adapter is up (no first 1 s wait), and as soon as core names one while there is none. The 1 s interval and the backoff stay. |
+ | `LIVI_BT_POWER_FIRST=1` | Power the adapter alongside the agent and profile registration instead of after it. A phone reconnecting on its own may find no profile for that moment. |
++| `LIVI_WIREPLUMBER_ROLES_SHIPPED=1` | The image ships the WirePlumber Bluetooth roles (`bluez5.roles = [ a2dp_sink a2dp_source ]`): core does not write `~/.config/wireplumber/wireplumber.conf.d/99-livi-hfp.conf` nor run `systemctl --user restart wireplumber`. |
+ 
+ ## Common workflows
+ 
+diff --git a/native/crates/livi-core/src/host_setup.rs b/native/crates/livi-core/src/host_setup.rs
+index d5421bb2..aefa84fb 100644
+--- a/native/crates/livi-core/src/host_setup.rs
++++ b/native/crates/livi-core/src/host_setup.rs
+@@ -24,10 +24,20 @@ fn write_bt_roles(file: &Path) -> std::io::Result<bool> {
+     Ok(true)
+ }
+ 
++/// `LIVI_WIREPLUMBER_ROLES_SHIPPED=1`: the image already gives WirePlumber these Bluetooth
++/// roles (a system wireplumber.conf.d file read at its start), so core neither writes the
++/// per-user file nor restarts WirePlumber through systemd.
++fn roles_shipped(var: Option<String>) -> bool {
++    var.is_some_and(|v| v.trim() == "1")
++}
++
+ pub fn prepare() {
+     if !cfg!(target_os = "linux") {
+         return;
+     }
++    if roles_shipped(std::env::var("LIVI_WIREPLUMBER_ROLES_SHIPPED").ok()) {
++        return;
++    }
+     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+         return;
+     };
+@@ -55,6 +65,13 @@ mod tests {
+     use super::*;
+     use crate::config_file::tests::TempDir;
+ 
++    #[test]
++    fn shipped_roles_are_named_by_one() {
++        assert!(!roles_shipped(None));
++        assert!(!roles_shipped(Some("0".into())));
++        assert!(roles_shipped(Some("1".into())));
++    }
++
+     #[test]
+     fn the_roles_are_written_once() {
+         let dir = TempDir::new();
+-- 
+2.50.1 (Apple Git-155)
+

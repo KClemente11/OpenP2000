@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-2.0
+// Copyright (C) 2026 Yoni Gozman
+/*
+ * Opt-in device tree of the PROFILING variant only (zImage-spike-perf-pmu,
+ * k612/perf/build.sh): the spike device tree plus the Cortex-A5 performance
+ * monitor, deliberately WITHOUT an interrupt. Whether the ARK1668 wires the
+ * core's PMU overflow interrupt (nPMUIRQ) to one of its VIC lines, and which,
+ * is not known (neither the stock 3.4 kernel nor Limcet's 4.19 device trees
+ * describe a PMU); none is guessed here. Without one, the ARMv7 PMU driver
+ * registers with PERF_PMU_CAP_NO_INTERRUPT: hardware events can be COUNTED
+ * (perf stat, read at least every few seconds so that a 32-bit counter cannot
+ * wrap twice between reads) but not sampled. Not booted on the unit yet.
+ */
+#include "ark1668-p2000-spike.dts"
+
+/ {
+	pmu {
+		compatible = "arm,cortex-a5-pmu";
+	};
+};

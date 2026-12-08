@@ -1,0 +1,19 @@
+# Preserve bytes by default; normalize maintained source and prose explicitly.
+* -text
+*.sh text eol=lf
+*.py text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.cpp text eol=lf
+*.hpp text eol=lf
+*.java text eol=lf
+*.js text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+Dockerfile* text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# Source fixtures and original package inputs carry exact hashes/metadata.
+/docs/evidence/** -text
+*.bin binary

@@ -1,0 +1,39 @@
+Bluetooth: hci_h5: add realtek,rtl8761btv-bt
+
+The RTL8761B(TV) is an H5 (three-wire UART) controller that btrtl already
+knows (IC_INFO(RTL_ROM_LMP_8761A, 0xb, 0xa, HCI_UART), rtl_bt/rtl8761b_fw,
+rtl_bt/rtl8761b_config) but hci_h5 has no OF compatible for it. Use the
+rtl8723bs data: H5_INFO_WAKEUP_DISABLE, i.e. no runtime PM and a power cycle
+through enable-gpios when the port is opened, which is what boards without a
+device-wake line want.
+
+Optional: a device tree that lists "realtek,rtl8761btv-bt" followed by the
+fallback "realtek,rtl8723bs-bt" works with or without this patch.
+
+Applies to pristine Linux 6.12.118 with "git apply". Not run on hardware.
+
+diff --git a/Documentation/devicetree/bindings/net/bluetooth/realtek,bluetooth.yaml b/Documentation/devicetree/bindings/net/bluetooth/realtek,bluetooth.yaml
+index 7d56712..e8598a3 100644
+--- a/Documentation/devicetree/bindings/net/bluetooth/realtek,bluetooth.yaml
++++ b/Documentation/devicetree/bindings/net/bluetooth/realtek,bluetooth.yaml
+@@ -23,6 +23,7 @@ properties:
+           - realtek,rtl8723bs-bt
+           - realtek,rtl8723cs-bt
+           - realtek,rtl8723ds-bt
++          - realtek,rtl8761btv-bt
+           - realtek,rtl8822cs-bt
+       - items:
+           - enum:
+diff --git a/drivers/bluetooth/hci_h5.c b/drivers/bluetooth/hci_h5.c
+index b58db0d..28744b4 100644
+--- a/drivers/bluetooth/hci_h5.c
++++ b/drivers/bluetooth/hci_h5.c
+@@ -1113,6 +1113,8 @@ static const struct of_device_id rtl_bluetooth_of_match[] = {
+ 	  .data = (const void *)&h5_data_rtl8723bs },
+ 	{ .compatible = "realtek,rtl8723ds-bt",
+ 	  .data = (const void *)&h5_data_rtl8723bs },
++	{ .compatible = "realtek,rtl8761btv-bt",
++	  .data = (const void *)&h5_data_rtl8723bs },
+ #endif
+ 	{ },
+ };
