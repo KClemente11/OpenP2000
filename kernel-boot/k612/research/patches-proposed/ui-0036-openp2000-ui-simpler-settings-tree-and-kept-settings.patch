@@ -1,4 +1,4 @@
-From b8929fd4bdee78c3b4d17e8a173ee42997453bd4 Mon Sep 17 00:00:00 2001
+From 172238b7ee9fd91957ad3494a234dc72f33c593f Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <yonigozman@mac.lan>
 Date: Wed, 9 Dec 2026 09:40:24 +1100
 Subject: [PATCH] openp2000-ui: simpler P2000 settings tree; kept settings
@@ -1038,7 +1038,7 @@ index 2ebcda12..ccae562c 100644
              let rows: Vec<_> = all_rows(page).into_iter().map(|(a, _)| a).collect();
              assert_eq!(rows, [":page=SshAccess"]);
 diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
-index 6389ef58..685b1926 100644
+index 3a8fb6da..a101e577 100644
 --- a/native/crates/livi-ui/examples/openp2000_simulator.rs
 +++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
 @@ -650,6 +650,8 @@ impl Controller {
@@ -1050,7 +1050,7 @@ index 6389ef58..685b1926 100644
          for change in changes {
              // Shown at once; with a core its answer follows as a state patch.
              if let Change::Config(patch) = &change {
-@@ -1625,7 +1627,8 @@ fn snapshot(
+@@ -1627,7 +1629,8 @@ fn snapshot(
  }
  
  /// From the settings root: open Appearance, push Dark Mode twice with the
@@ -1060,16 +1060,16 @@ index 6389ef58..685b1926 100644
  /// page and the focus, and changes the drawn box; back on the root after.
  fn toggle_checks(
      ui: &AppWindow,
-@@ -1633,15 +1636,16 @@ fn toggle_checks(
+@@ -1635,15 +1638,16 @@ fn toggle_checks(
      capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
  ) -> Result<(), Box<dyn std::error::Error>> {
      let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
 -    let appearance = index_of("Appearance").ok_or("no Appearance row")?;
 +    let (page, label) = if Profile::detect().p2000 { ("CarPlay", "Auto Connect") } else { ("Appearance", "Dark Mode") };
 +    let appearance = index_of(page).ok_or("no page with a checkbox")?;
-     // The root page has no Back stop: focus stop i is row i.
+     // Back is focus stop 0 on every page: row i is focus stop i + 1.
      assert_eq!(ui.global::<Focus>().get_main_index(), 0);
-     for _ in 0..appearance {
+     for _ in 0..=appearance {
          tap(ui, "Down")?;
      }
      tap(ui, "Enter")?;
@@ -1080,7 +1080,7 @@ index 6389ef58..685b1926 100644
      let checked = || c.borrow().rows[row].checked;
      let focus = row as i32 + 1; // Back is focus stop 0
      for _ in 0..focus {
-@@ -1653,7 +1657,7 @@ fn toggle_checks(
+@@ -1655,7 +1659,7 @@ fn toggle_checks(
      tap(ui, "Enter")?;
      assert_eq!(checked(), !before, "a push on a checkbox flips it");
      assert_eq!(ui.global::<Focus>().get_main_index(), focus, "the focus stays on the row");
@@ -1089,7 +1089,7 @@ index 6389ef58..685b1926 100644
      let on = capture("toggle-after")?;
      assert_ne!(
          off["frame_fingerprint"], on["frame_fingerprint"],
-@@ -1667,6 +1671,9 @@ fn toggle_checks(
+@@ -1669,6 +1673,9 @@ fn toggle_checks(
      assert_eq!(checked(), !before, "touching the box flips it");
      ui.global::<SettingsState>().invoke_toggle(row as i32);
      assert_eq!(checked(), before);
@@ -1099,7 +1099,7 @@ index 6389ef58..685b1926 100644
      tap(ui, "Escape")?;
      assert!(c.borrow().route.is_empty());
      for _ in 0..12 {
-@@ -1675,6 +1682,66 @@ fn toggle_checks(
+@@ -1750,6 +1757,66 @@ fn settings_back_checks(
      Ok(())
  }
  
@@ -1166,7 +1166,7 @@ index 6389ef58..685b1926 100644
  /// Down `n` times then Enter.
  fn down_enter(ui: &AppWindow, n: usize) -> Result<(), String> {
      for _ in 0..n {
-@@ -1703,21 +1770,31 @@ fn profile_checks(
+@@ -1778,21 +1845,31 @@ fn profile_checks(
      let full = tree(Profile::FULL);
      let p2000 = tree(Profile { p2000: true, developer: false });
      let developer = tree(Profile { p2000: true, developer: true });
@@ -1202,7 +1202,7 @@ index 6389ef58..685b1926 100644
  
      // On the screen: the tree this system has.
      let detected = Profile::detect();
-@@ -1729,10 +1806,10 @@ fn profile_checks(
+@@ -1804,10 +1881,10 @@ fn profile_checks(
      }
      let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
      for (label, name) in [
@@ -1214,9 +1214,9 @@ index 6389ef58..685b1926 100644
 -        ("Appearance", "settings-appearance"),
          ("System", "settings-system"),
      ] {
-         down_enter(ui, index_of(label).ok_or(label)?)?;
-@@ -1751,6 +1828,15 @@ fn profile_checks(
-     down_enter(ui, index_of("Developer").ok_or("no Developer row")?)?;
+         down_enter(ui, 1 + index_of(label).ok_or(label)?)?;
+@@ -1826,6 +1903,15 @@ fn profile_checks(
+     down_enter(ui, 1 + index_of("Developer").ok_or("no Developer row")?)?;
      assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Developer");
      capture("settings-developer")?;
 +    // Developer > Car: what is set once for the car.
@@ -1231,9 +1231,9 @@ index 6389ef58..685b1926 100644
      tap(ui, "Escape")?;
      c.borrow_mut().settings = live.map_or_else(std::cell::OnceCell::new, std::cell::OnceCell::from);
      c.borrow_mut().settings_screen(ui);
-@@ -1789,7 +1875,9 @@ fn reverse_auto_checks(
-             // Below the root, Back is focus stop 0.
-             down_enter(ui, at + usize::from(depth > 0))?;
+@@ -1864,7 +1950,9 @@ fn reverse_auto_checks(
+             // Back is focus stop 0.
+             down_enter(ui, at + 1)?;
          }
 -        assert_eq!(ui.global::<SettingsState>().get_title().as_str(), if keys.len() == 2 { "Car" } else { "Reverse Camera" });
 +        // On the P2000 the Car page's title also says how the last MCU setting went.
@@ -1242,7 +1242,7 @@ index 6389ef58..685b1926 100644
          tap(ui, "Home")?;
          Ok(())
      };
-@@ -2146,6 +2234,7 @@ fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
+@@ -2221,6 +2309,7 @@ fn car_setting_test_files(output: &Path) -> std::io::Result<()> {
  /// choose Gear Position -> Reverse State with the controller and Front camera
  /// time out -> 15S, then read back the file written (atomically, all six
  /// lines) and the tool's one call each (`--settings-only --send`).
@@ -1250,8 +1250,8 @@ index 6389ef58..685b1926 100644
  fn car_setting_checks(
      ui: &AppWindow,
      c: &Rc<RefCell<Controller>>,
-@@ -2174,6 +2263,9 @@ fn car_setting_checks(
-     down(ui, car)?;
+@@ -2249,6 +2338,9 @@ fn car_setting_checks(
+     down(ui, car + 1)?; // Back is focus stop 0
      tap(ui, "Enter")?;
      assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Car");
 +    if Profile::detect().p2000 {
@@ -1260,7 +1260,7 @@ index 6389ef58..685b1926 100644
      let page = index_of("Car Setting").ok_or("no Car Setting row (the tool is there)")?;
      down(ui, page + 1)?; // Back is focus stop 0
      tap(ui, "Enter")?;
-@@ -2258,6 +2350,74 @@ fn car_setting_checks(
+@@ -2333,6 +2425,74 @@ fn car_setting_checks(
      Ok(())
  }
  
@@ -1335,7 +1335,7 @@ index 6389ef58..685b1926 100644
  /// `--check`: the Call quality settings files in the output directory.
  fn call_audio_test_files(output: &Path) -> std::io::Result<()> {
      let dir = output.join("call-audio-test");
-@@ -3062,6 +3222,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+@@ -3139,6 +3299,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
      trace::mark("window size and plain properties");
      if checking {
          car_setting_test_files(&output)?;

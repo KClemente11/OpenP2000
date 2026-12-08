@@ -1,11 +1,14 @@
 # ui-0036 notes
 
-Base: the fork, branch `codex/mrlivi-p2000` bb328a75 (ui-0034). `git am -3` tried in a second fresh
-clone at bb328a75: tree `baccfefa6fd0508c84b28d2aa83deb3885c0d77b`, the same as the agent clone's
-(commit b8929fd4 there). Goes with the boot side of 2026-12-09 in this tree
+Base: the fork, branch `codex/mrlivi-p2000` 59240252 (ui-0035, the back chevron on the main Settings
+page; tree bd967240). Rebased onto it 2026-12-09: the one conflict was in
+`examples/openp2000_simulator.rs`; both `settings_back_checks` and the kept-settings checks are there,
+and the root page's Back stop is counted (row i is focus stop i + 1). `git am -3` tried in a second
+fresh clone at 59240252: tree `4e68d4424f0c6ecb3beaa2681214aeef0e714a2c`, the same as the agent
+clone's (commit 172238b7 there). Goes with the boot side of 2026-12-09 in this tree
 (`research/settings-simplify-and-persist.md`: `carplay-config.sh`, `p2000-autostart`, `nand-root.sh`).
-Does not touch the Settings header (ui-0035, the back chevron, is another change); both edit
-`examples/openp2000_simulator.rs`, in different functions.
+The four suites below were run again after the rebase, with the same results; of the screens only
+the root page changed (it has the chevron).
 
 - **ui-0036** `openp2000-ui: simpler P2000 settings tree; kept settings written to a file`
   - `livi-ui-model/src/settings/profile.rs`: the P2000 tree is Devices; CarPlay (Auto Connect, Phone
