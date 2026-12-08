@@ -64,13 +64,14 @@ grep -q ' services web off' "$T/times" && ok "timing line 'web off'" || bad "no 
 rm -f "$ROOTD/var/lib/openp2000/webui.conf"
 svc start web --if-enabled > /dev/null 2>&1; alive_pid && bad "started without a conf" || ok "not started without a conf file"
 
-echo "== enabled: starts, niced, pair code private"
+echo "== enabled: starts, pair code private"
 printf 'enabled=1\n' > "$ROOTD/var/lib/openp2000/webui.conf"
 svc start web --if-enabled > "$T/out" 2>&1
 alive_pid && ok "running (pid $(cat "$T/run/web.pid"))" || bad "not running: $(cat "$T/out") $(cat "$T/webui.log" 2> /dev/null)"
 pid=$(cat "$T/run/web.pid" 2> /dev/null)
 ni=$(ps -o ni= -p "$pid" 2> /dev/null | tr -d ' ')
-[ "${ni:-0}" -ge 15 ] && ok "niced (nice $ni; 15 from here, 19 from the server itself)" || bad "nice is '$ni'"
+# no nice command at the start (the initramfs BusyBox has none: test-webui-outside.sh); the server lowers itself
+if [ $REAL = 1 ]; then [ "${ni:-0}" = 19 ] && ok "nice $ni, set by the server itself" || bad "nice is '$ni'"; fi
 code=$(cat "$T/run/webui/pair-code" 2> /dev/null)
 case $code in [0-9][0-9][0-9][0-9][0-9][0-9]) ok "pair code is 6 digits" ;; *) bad "pair code '$code'" ;; esac
 m=$(ls -ld "$T/run/webui" | cut -c1-10); [ "$m" = drwx------ ] && ok "run dir 0700" || bad "run dir $m"
@@ -122,6 +123,14 @@ OPENP2000_WEB_ENTER=$T/enter-bad svc start web --if-enabled > "$T/out" 2>&1 && b
 echo "== missing binary"
 mv "$ROOTD/usr/lib/openp2000/openp2000-webui" "$T/hold"
 svc start web > "$T/out" 2>&1 && bad "start without the binary succeeded" || ok "refuses without the binary"
+mv "$T/hold" "$ROOTD/usr/lib/openp2000/openp2000-webui"
+
+echo "== a server that exits at once: exit 1 and the reason (stderr, the error file the Settings page reads)"
+mv "$ROOTD/usr/lib/openp2000/openp2000-webui" "$T/hold"
+printf '#!/bin/sh\necho "openp2000-webui: boom" >&2\nexit 1\n' > "$ROOTD/usr/lib/openp2000/openp2000-webui"; chmod 755 "$ROOTD/usr/lib/openp2000/openp2000-webui"
+svc start web > "$T/out" 2> "$T/err"; rc=$?
+[ $rc = 1 ] && grep -q 'web: could not start: boom' "$T/err" && [ "$(cat "$T/run/webui/error")" = boom ] && ok "exit 1, 'could not start: boom', error file" || bad "failed start: rc $rc: $(cat "$T/out" "$T/err")"
+svc stop web > /dev/null 2>&1; [ -e "$T/run/webui/error" ] && bad "stop left the error file" || ok "stop clears the error"
 mv "$T/hold" "$ROOTD/usr/lib/openp2000/openp2000-webui"
 
 echo "== boot hook (openp2000-carplay web_late)"

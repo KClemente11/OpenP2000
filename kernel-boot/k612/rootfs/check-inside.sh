@@ -420,6 +420,11 @@ if [ -e /etc/openp2000/dsp-eq.enable ]; then echo "(dsp-eq.enable present: a DSP
 sh -n /usr/local/sbin/openp2000-services && grep -q 'start web' /usr/local/sbin/openp2000-services && ok "openp2000-services has the web part" || bad "openp2000-services web part"
 OPENP2000_WEB_ROOT=/nonexistent OPENP2000_WEB_ENTER=false $S start web --if-enabled > /tmp/web-nowhere.out 2>&1 && bad "web start worked with no outside" || ok "web start without the outside namespace fails cleanly"
 grep -q 'enabled' /tmp/web-nowhere.out || true
+# the web part runs outside the root, under the initramfs BusyBox (initramfs/busybox-applets.txt): the full
+# check is rootfs/test-webui-outside.sh; here only that none of the commands it lacks came back
+sed -n '/^# ---- web part/,/^start() {/p' /usr/local/sbin/openp2000-services | grep -v '^[[:space:]]*#' | grep -qw 'nice\|nohup\|pkill\|pgrep\|flock\|dbus-send' &&
+	bad "the web part of openp2000-services calls a command the initramfs BusyBox lacks (nice, nohup, pkill, pgrep, flock, dbus-send)" ||
+	ok "the web part of openp2000-services calls no nice, nohup, pkill, pgrep or flock (it runs outside the root)"
 
 echo "== counts"
 echo "plugin files: $(ls /usr/lib/arm-linux-gnueabihf/gstreamer-1.0/libgst*.so | wc -l)"

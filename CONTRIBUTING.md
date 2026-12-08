@@ -52,11 +52,18 @@ python3 -m unittest discover -s tests -q
 
 The operating system parts have shell test suites next to the code, for
 example `kernel-boot/k612/install/nand-test.sh`, `autostart-test.sh`,
-`ssh-access-test.sh`, `kernel-boot/k612/ota/ota-host-test.sh` and
+`ssh-access-test.sh`, `kernel-boot/k612/rootfs/test-webui-outside.sh`,
+`kernel-boot/k612/ota/ota-host-test.sh` and
 `kernel-boot/k612/nand/write-path-test.sh`. Most run inside the project's
 Docker images (`kernel-boot/k419/Dockerfile` for the build and most tests,
 `docker_build/Dockerfile.emulation` for the QEMU tests). Run the ones that cover what you
 changed, and say which you ran and which you could not.
+
+Some scripts run outside the root image, where the only userland is the
+initramfs BusyBox (`kernel-boot/k612/initramfs/busybox-applets.txt` lists its
+commands: no `nice`, `nohup`, `flock`, `pkill` or `pgrep`). A test with a
+full userland does not show a missing command there. Test such a script
+under that BusyBox, as `test-webui-outside.sh` and `ssh-access-test.sh` do.
 
 Never weaken a build check to get an image out. The size limits, geometry
 checks and write guards are what keep an image from bricking a unit.

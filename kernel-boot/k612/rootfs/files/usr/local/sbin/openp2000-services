@@ -14,6 +14,10 @@
 # Web interface). Its data lives outside this root (the key listener's log, the autostart
 # status, the Wi-Fi clients), so the part runs there, like the UI: called from inside the
 # root it re-enters through /proc/1/root; called from outside (the UI does) it runs as is.
+# Outside there is only the initramfs BusyBox (no nice, nohup, flock, pkill, pgrep, dbus-send):
+# the web part uses nothing else (rootfs/test-webui-outside.sh runs it under that BusyBox).
+# A start that fails returns 1, says why on stderr and leaves the reason in
+# /run/openp2000-webui/error, which the Settings page shows.
 # `start` alone = bt, then audio. p2000-autostart starts bt before LIVI and audio after
 # it (research/carplay-startup.md): LIVI opens audio only per stream, at the phone's SETUP.
 # Readiness is checked, not slept for: a socket that appears, a D-Bus name that is owned,
@@ -30,7 +34,8 @@
 # avahi-daemon only answers or announces what clients publish (nothing is published
 # until LIVI runs avahi-publish-service). Run inside the stick root (p2000-root).
 set -u
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# (test hook: rootfs/test-webui-outside.sh replaces the search path in its host mode)
+PATH=${OPENP2000_SERVICES_PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}
 export PATH HOME=/root XDG_RUNTIME_DIR=/run/user/0
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 export PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native
@@ -94,9 +99,23 @@ renice_all() {
 	return 0
 }
 # lock PART: one start of a part at a time (a second waits, then finds it running)
+# Without flock (outside the root): a directory holding the owner's pid, removed at exit; a
+# lock whose owner is gone is taken over.
 lock() {
-	command -v flock > /dev/null 2>&1 || return 0
-	exec 9> "$RUN/start-$1.lock" && flock -w 60 9 || say "warning: could not take the $1 start lock"
+	if command -v flock > /dev/null 2>&1; then
+		exec 9> "$RUN/start-$1.lock" && flock -w 60 9 || say "warning: could not take the $1 start lock"
+		return 0
+	fi
+	LOCKD=$RUN/start-$1.lockd; i=0
+	while ! mkdir "$LOCKD" 2> /dev/null; do
+		p=$(cat "$LOCKD/pid" 2> /dev/null)
+		if [ -n "$p" ] && ! kill -0 "$p" 2> /dev/null; then rm -rf "$LOCKD"; continue; fi
+		i=$((i + 1))
+		[ "$i" -lt 100 ] || { say "warning: could not take the $1 start lock"; LOCKD=; return 0; }
+		sleep 0.1
+	done
+	echo $$ > "$LOCKD/pid"
+	trap '[ -n "$LOCKD" ] && rm -rf "$LOCKD"' EXIT
 }
 
 prepare() {
@@ -169,9 +188,8 @@ WEB_BIN=/usr/lib/openp2000/openp2000-webui		# inside the root
 WEB_CONF=/var/lib/openp2000/webui.conf		# inside the root; enabled=1 | enabled=0
 WEB_DSP_FLAG=/etc/openp2000/dsp-eq.enable		# inside the root: the separate DSP write switch
 WEB_LISTEN=${OPENP2000_WEB_LISTEN:-192.168.43.1:80}	# the access point's address only
-WEB_RUN=${OPENP2000_WEB_RUN:-/run/openp2000-webui}	# outside: pair-code (0700)
+WEB_RUN=${OPENP2000_WEB_RUN:-/run/openp2000-webui}	# outside: pair-code, error (0700)
 WEB_LOG=${OPENP2000_WEB_LOG:-/run/openp2000-webui.log}
-WEB_NICE=${OPENP2000_WEB_NICE:-15}
 WEB_KMOD=${OPENP2000_KMOD_BIN:-/run/p2000-modules/bin}	# outside: openp2000-dsp, openp2000-testsignal
 # the command that enters the outside namespace from the root (tests replace it)
 WEB_ENTER=${OPENP2000_WEB_ENTER:-chroot /proc/1/root}
@@ -184,13 +202,21 @@ web_enter() {
 	[ "${OPENP2000_WEB_ENTERED:-0}" = 0 ] || die "web: cannot reach the outside namespace ($WEB_ROOT/etc/p2000-root missing)"
 	OPENP2000_WEB_ENTERED=1 exec $WEB_ENTER /bin/sh "$WEB_ROOT/usr/local/sbin/openp2000-services" "$@"
 }
+# web_fail WHY: the start failed. The reason goes to stderr (the UI reads it), to the timing
+# file and to $WEB_RUN/error (the Settings page shows it, also after a failed start at boot).
+web_fail() {
+	mkdir -p -m 0700 "$WEB_RUN" 2> /dev/null && echo "$1" > "$WEB_RUN/error" 2> /dev/null
+	echo "openp2000-services: web: could not start: $1 (log $WEB_LOG)" >&2
+	stamp "web failed: $1"
+	return 1
+}
 
 start_web() {
 	if [ "${1:-}" = --if-enabled ] && ! web_enabled; then
 		say "web: off (enabled=1 not set in $WEB_CONF)"; stamp "web off"; return 0
 	fi
 	bin=$WEB_ROOT$WEB_BIN
-	[ -x "$bin" ] || die "web: no $bin in the image"
+	[ -x "$bin" ] || { web_fail "no $WEB_BIN in the image"; exit 1; }
 	mkdir -p "$RUN"; lock web
 	if alive "$WEB_NAME"; then say "web already running (pid $(cat "$RUN/$WEB_NAME.pid"))"; return 0; fi
 	stamp "web start"
@@ -200,10 +226,14 @@ start_web() {
 	set -- --listen "$WEB_LISTEN" --root "$WEB_ROOT" --pair-file "$WEB_RUN/pair-code" --write-file "$WEB_ROOT$WEB_DSP_FLAG"
 	[ -x "$WEB_KMOD/openp2000-dsp" ] && set -- "$@" --dsp "$WEB_KMOD/openp2000-dsp"
 	[ -x "$WEB_KMOD/openp2000-testsignal" ] && set -- "$@" --tone "$WEB_KMOD/openp2000-testsignal"
-	# niced here and SCHED_IDLE inside the server; HUP ignored (no nohup outside)
-	( trap '' HUP; exec nice -n "$WEB_NICE" "$bin" "$@" > "$WEB_LOG" 2>&1 < /dev/null 9>&- ) &
+	# No nice here (the initramfs BusyBox has none): the server puts itself at nice 19 and
+	# SCHED_IDLE when it starts (webui.c lower_priority). HUP ignored (no nohup outside).
+	( trap '' HUP; exec "$bin" "$@" > "$WEB_LOG" 2>&1 < /dev/null 9>&- ) &
 	echo $! > "$RUN/$WEB_NAME.pid"
-	ready "$WEB_NAME" "$WEB_LOG" '[ -s "$WEB_RUN/pair-code" ]' 30
+	# ready fails only when the server is gone: the last line of its log is the reason
+	ready "$WEB_NAME" "$WEB_LOG" '[ -s "$WEB_RUN/pair-code" ]' 30 && return 0
+	why=$(tail -n 1 "$WEB_LOG" 2> /dev/null | sed -e 's|^/[^ ]*: ||' -e 's/^exec: line [0-9]*: //' -e 's/^openp2000-webui: //' | cut -c1-100)
+	web_fail "${why:-the server exited at once}"
 }
 
 stop_web() {
@@ -215,6 +245,7 @@ stop_web() {
 status_web() {
 	if alive "$WEB_NAME"; then say "web: running (pid $(cat "$RUN/$WEB_NAME.pid"), listening on $WEB_LISTEN)"
 	else say "web: not running"; fi
+	[ -s "$WEB_RUN/error" ] && say "web: could not start: $(cat "$WEB_RUN/error") (log $WEB_LOG)"
 	if web_enabled; then say "web: enabled"; else say "web: not enabled"; fi
 }
 
@@ -222,7 +253,7 @@ start() {
 	case ${1:-all} in
 	bt) start_bt ;;
 	audio) start_audio ;;
-	web) shift; start_web "$@"; return 0 ;;
+	web) shift; start_web "$@"; return $? ;;
 	all) start_bt && start_audio ;;
 	*) echo "usage: openp2000-services start [bt|audio|web]" >&2; exit 2 ;;
 	esac
