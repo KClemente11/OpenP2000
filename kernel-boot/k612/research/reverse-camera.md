@@ -397,7 +397,8 @@ Patch `patches-proposed/ui-0008-openmmi-ui-car-settings.patch` (on fork `f6016df
 of ui-0007 reverse view except for the shared simulator file); renders `car-settings-*.png`.
 
 - **Values** are not LIVI config. Read from `/var/lib/openp2000/car-settings.conf`, else
-  `/etc/openp2000/car-settings.conf`, else the stock defaults (1,0,0,0,1,1), the same lookup as the
+  `/etc/openp2000/car-settings.conf`, else the stock defaults (1,0,0,0,1,1; since ui-0037 the image's
+  values, 1,2,0,0,1,1), the same lookup as the
   boot tool; a file the tool's strict parser would refuse is not believed either.
 - **On a change** the UI writes all six lines (`0xID=index`, temporary file, fsync, rename), then runs
   `p2000-mcu-ready --settings-only --send --settings-file <that file>` on a helper thread (the UI

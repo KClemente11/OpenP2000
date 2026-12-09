@@ -1,0 +1,322 @@
+From 7a328e32ae015e5f2c5c866c8580c9412829873a Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <yonigozman@mac.lan>
+Date: Wed, 9 Dec 2026 12:17:21 +1100
+Subject: [PATCH] openp2000-ui: all six MCU reverse rows back on the Car page
+
+Reverse camera, Reverse condition, Front camera time out, Dedicated right view, Reverse Guidelines and Reverse radar, in the stock order, below Automatic on reverse gear, for every user; none on the Developer page. The fallback default of Reverse condition is Gear Position, as in the image's car-settings.conf. What is written and sent, and when, is unchanged.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .../livi-ui-model/src/settings/car_setting.rs | 17 +++---
+ .../livi-ui-model/src/settings/profile.rs     | 57 +++++++++++-------
+ .../livi-ui/examples/openp2000_simulator.rs   | 60 +++++++++++++------
+ 3 files changed, 90 insertions(+), 44 deletions(-)
+
+diff --git a/native/crates/livi-ui-model/src/settings/car_setting.rs b/native/crates/livi-ui-model/src/settings/car_setting.rs
+index 9c5672af..2274ebc5 100644
+--- a/native/crates/livi-ui-model/src/settings/car_setting.rs
++++ b/native/crates/livi-ui-model/src/settings/car_setting.rs
+@@ -14,10 +14,9 @@
+ // `p2000-mcu-ready --settings-only --send --settings-file <file>` on a
+ // helper thread, so the UI thread never waits for the MCU.
+ //
+-// The P2000 settings tree (`settings::profile`) shows Reverse Guidelines and
+-// Reverse radar on Car, the camera type and the reverse condition on the
+-// Developer page and the two rows this unit has no use for nowhere; the file
+-// always holds all six.
++// The P2000 settings tree (`settings::profile`) shows all six rows on Car,
++// below the camera's automatic switch. The defaults in `ITEMS` are the values
++// of the image's default file, so a missing file changes nothing.
+ //
+ // The page exists only where the tool does (`available()`); on the desktop
+ // and in the simulator it is not part of the schema. Paths can be moved for
+@@ -73,7 +72,7 @@ const ITEMS: [Item; 6] = [
+         path: "mcuCar.reverseCondition",
+         label: "Reverse condition",
+         choices: &["Parking Key", "Reverse State", "Gear Position"],
+-        default: 0,
++        default: 2,
+     },
+     Item {
+         id: 0x84,
+@@ -169,7 +168,7 @@ pub fn parse(text: &str) -> Option<[Option<u8>; 6]> {
+ }
+ 
+ /// The tool's lookup order: the persistent file if it exists (the tool does
+-/// not merge), else the image's default, else the stock defaults. A file the
++/// not merge), else the image's default, else `defaults()`. A file the
+ /// tool would refuse is not believed either.
+ pub fn load() -> Values {
+     let mut out = defaults();
+@@ -461,7 +460,8 @@ mod tests {
+         assert_eq!(ids, [0x83, 0x8A, 0x84, 0x87, 0x93, 0x94]);
+         let max: Vec<usize> = ITEMS.iter().map(|i| i.choices.len() - 1).collect();
+         assert_eq!(max, [3, 2, 6, 2, 1, 1]);
+-        assert_eq!(defaults(), [1, 0, 0, 0, 1, 1]);
++        // The image's default file (rootfs-nand/car-settings.conf in the P2000 tree).
++        assert_eq!(defaults(), [1, 2, 0, 0, 1, 1]);
+     }
+ 
+     #[test]
+@@ -546,6 +546,9 @@ mod tests {
+             std::env::set_var("OPENP2000_CAR_SETTINGS_FILE", &var);
+             std::env::set_var("OPENP2000_CAR_SETTINGS_DEFAULT", dir.join("etc.conf"));
+         }
++        std::fs::rename(dir.join("etc.conf"), dir.join("etc.aside")).unwrap();
++        assert_eq!(load(), defaults(), "neither file");
++        std::fs::rename(dir.join("etc.aside"), dir.join("etc.conf")).unwrap();
+         assert!(!available(), "not executable yet");
+         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+         assert!(available());
+diff --git a/native/crates/livi-ui-model/src/settings/profile.rs b/native/crates/livi-ui-model/src/settings/profile.rs
+index ccae562c..4d0827bb 100644
+--- a/native/crates/livi-ui-model/src/settings/profile.rs
++++ b/native/crates/livi-ui-model/src/settings/profile.rs
+@@ -15,15 +15,15 @@
+ //   `/etc/openp2000/developer.enable` or `/var/lib/openp2000/developer.enable`
+ //   exists or `OPENP2000_DEVELOPER=1`. The page mirrors where each row came
+ //   from (Developer > General > Key Bindings, ...).
+-// - MOVE: shown elsewhere (the reverse camera's automatic switch, under Car;
+-//   what the phone's session uses, on the unit's own CarPlay page).
++// - MOVE: shown elsewhere (the reverse camera's automatic switch and the six
++//   MCU reverse rows, under Car; what the phone's session uses, on the unit's own CarPlay page).
+ // - PAGES: the unit's own top-level pages (CarPlay), filled by MOVE.
+ // - LAST and LABELS: a row put last on its page; a row named differently.
+ //
+ // The tree the unit shows (2026-12-09, research/settings-simplify-and-persist.md
+ // in the P2000 tree): Devices; CarPlay (auto connect, phone appearance, four
+-// volumes); Car (camera on reverse gear, guidelines, radar); Audio (Equalizer,
+-// Call quality); System (About, Web interface, SSH access, Restart).
++// volumes); Car (camera on reverse gear, then the six rows of the stock Car
++// Setting page); Audio (Equalizer, Call quality); System (About, Web interface, SSH access, Restart).
+ //
+ // Everything else stays where it is. A hidden row's configuration key is
+ // untouched: core still reads its value, only the page to change it is gone.
+@@ -77,13 +77,10 @@ pub const DROP: &[&str] = &[
+     "car:redlineRpm",
+     "car:carPlayVehicleClimate",
+     "car:carPlayHlsVideo",
+-    // Nothing on this unit reads them: no gauges, no climate, no front or side
+-    // camera, one start page, English only, no DAB+ receiver, no system sounds,
++    // Nothing on this unit reads them: no gauges, no climate, one start page, English only, no DAB+ receiver, no system sounds,
+     // one (dark) look, no overlay messages; wireless CarPlay is all there is.
+     "car:speedUnit",
+     "car:temperatureUnit",
+-    "car/carSetting:mcuCar.frontCameraTimeout",
+-    "car/carSetting:mcuCar.rightView",
+     "general/connections:wirelessCpEnabled",
+     "general:startPage",
+     "general:language",
+@@ -105,8 +102,6 @@ pub const DEVELOPER: &[&str] = &[
+     "car:carType",
+     "car:hand",
+     "car:carPlayDockPosition",
+-    "car/carSetting:mcuCar.reverseCamera",
+-    "car/carSetting:mcuCar.reverseCondition",
+     "general/tabSettings/camera:cameraMirror",
+     "general/tabSettings/camera:cameraRotation",
+     "general/tabSettings/camera:cameraId",
+@@ -138,6 +133,11 @@ pub const MOVE: &[(&str, &str)] = &[
+     ("audio:voiceAssistantVolume", "carplay"),
+     ("audio:callVolume", "carplay"),
+     ("general/tabSettings/camera:autoSwitchOnReverse", "car"),
++    // The stock Car Setting rows, all of them, in the stock order.
++    ("car/carSetting:mcuCar.reverseCamera", "car"),
++    ("car/carSetting:mcuCar.reverseCondition", "car"),
++    ("car/carSetting:mcuCar.frontCameraTimeout", "car"),
++    ("car/carSetting:mcuCar.rightView", "car"),
+     ("car/carSetting:mcuCar.reverseGuidelines", "car"),
+     ("car/carSetting:mcuCar.reverseRadar", "car"),
+ ];
+@@ -535,8 +535,6 @@ mod tests {
+             for hidden in [
+                 ":speedUnit",
+                 ":temperatureUnit",
+-                ":mcuCar.frontCameraTimeout",
+-                ":mcuCar.rightView",
+                 ":wirelessCpEnabled",
+                 ":startPage",
+                 ":language",
+@@ -581,11 +579,11 @@ mod tests {
+         assert!(audio.children().iter().any(|c| c.label.text == "Music"));
+     }
+ 
+-    /// Car: the camera's automatic switch and the two MCU rows a driver uses;
+-    /// the camera type and the reverse condition on the Developer page; the
+-    /// Car Setting page itself is gone from Car.
++    /// Car: the camera's automatic switch and all six MCU rows in the stock
++    /// order, with or without the Developer flag; none of them is on the
++    /// Developer page; the Car Setting page itself is gone from Car.
+     #[test]
+-    fn the_car_page_has_the_reverse_rows_and_the_rest_is_developer_only() {
++    fn the_car_page_has_all_the_reverse_rows_and_developer_has_none() {
+         let tree = apply_as(raw_with_car_setting(), P2000);
+         let car = tree.children().iter().find(|c| c.route_key() == Some("car")).unwrap();
+         let keys: Vec<_> = car.children().iter().map(|c| address("car", c)).collect();
+@@ -593,18 +591,39 @@ mod tests {
+             keys,
+             [
+                 "car:autoSwitchOnReverse",
++                "car:mcuCar.reverseCamera",
++                "car:mcuCar.reverseCondition",
++                "car:mcuCar.frontCameraTimeout",
++                "car:mcuCar.rightView",
+                 "car:mcuCar.reverseGuidelines",
+                 "car:mcuCar.reverseRadar",
+             ]
+         );
+         let labels: Vec<_> = car.children().iter().map(|c| c.label.text).collect();
+-        assert_eq!(labels, ["Automatic on reverse gear", "Reverse Guidelines", "Reverse radar"]);
++        assert_eq!(
++            labels,
++            [
++                "Automatic on reverse gear",
++                "Reverse camera",
++                "Reverse condition",
++                "Front camera time out",
++                "Dedicated right view",
++                "Reverse Guidelines",
++                "Reverse radar"
++            ]
++        );
+         assert!(crate::settings::car_setting::is_page(car), "Car is given the MCU values");
+         let stock = crate::settings::car_setting::page();
+-        assert_eq!(&car.children()[1..], &stock.children()[4..], "the stock rows, unchanged");
++        assert_eq!(&car.children()[1..], stock.children(), "the stock rows, unchanged");
+ 
+         let dev = apply_as(raw_with_car_setting(), P2000_DEV);
++        assert_eq!(
++            dev.children().iter().find(|c| c.route_key() == Some("car")),
++            Some(car),
++            "the same Car page with the flag"
++        );
+         let page = dev.children().last().unwrap();
++        assert!(all_rows(page).iter().all(|(a, _)| !a.contains("mcuCar.")));
+         let rows: Vec<_> = all_rows(page)
+             .into_iter()
+             .map(|(a, _)| a)
+@@ -619,8 +638,6 @@ mod tests {
+                 "car:page=CarReadings",
+                 "car/theme:carPlayTheme",
+                 "car/theme:carPlayVehicleModel",
+-                "car/carSetting:mcuCar.reverseCamera",
+-                "car/carSetting:mcuCar.reverseCondition",
+             ]
+         );
+         assert!(all_rows(page).iter().any(|(a, _)| a == "general/connections:carName"));
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index a101e577..d570e44e 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -1903,13 +1903,16 @@ fn profile_checks(
+     down_enter(ui, 1 + index_of("Developer").ok_or("no Developer row")?)?;
+     assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Developer");
+     capture("settings-developer")?;
+-    // Developer > Car: what is set once for the car.
++    // Developer > Car: what is set once for the car; no MCU rows (they are on Car).
+     down_enter(ui, 1 + index_of("Car").ok_or("no Developer > Car row")?)?;
+     assert_eq!(ui.global::<SettingsState>().get_title().as_str(), "Car");
+     let car: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
+-    for label in ["Fuel Type", "Steering Wheel Position", "CarPlay Dock", "Car Setting"] {
++    for label in ["Fuel Type", "Steering Wheel Position", "CarPlay Dock"] {
+         assert!(car.iter().any(|l| l == label), "{label} is on Developer > Car: {car:?}");
+     }
++    for label in ["Car Setting", "Reverse camera", "Reverse condition"] {
++        assert!(car.iter().all(|l| l != label), "{label} is not on Developer > Car: {car:?}");
++    }
+     capture("settings-developer-car")?;
+     tap(ui, "Escape")?;
+     tap(ui, "Escape")?;
+@@ -2425,11 +2428,12 @@ fn car_setting_checks(
+     Ok(())
+ }
+ 
+-/// The P2000 tree, on Settings > Car: the camera's automatic switch and the
+-/// two MCU rows (Reverse Guidelines, Reverse radar) with the image's values,
+-/// no Car Setting page. Guidelines turned off with the controller: the file
+-/// holds all six lines (the four rows not shown keep the image's values) and
+-/// the tool is called once; then a failing tool. Back on the root after.
++/// The P2000 tree, on Settings > Car: the camera's automatic switch and all
++/// six MCU rows with the image's values, no Car Setting page. The knob goes
++/// through the seven rows in order and stops on the last. Reverse condition,
++/// then Guidelines changed with the controller: the file holds all six lines
++/// and the tool is called once each; then a failing tool. Back on the root
++/// after.
+ fn car_rows_checks(
+     ui: &AppWindow,
+     c: &Rc<RefCell<Controller>>,
+@@ -2445,8 +2449,9 @@ fn car_rows_checks(
+     let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
+     let value_of = |label: &str| c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.value.clone());
+     let title = || ui.global::<SettingsState>().get_title().to_string();
+-    // Move to a row of the list (focus stop 0 is Back), open it, push its first choice (Off).
+-    let turn_off = |label: &str| -> Result<(), Box<dyn std::error::Error>> {
++    // Move to a row of the list (focus stop 0 is Back), open it, push choice `at`
++    // (the focus on the choice page starts on Back).
++    let choose = |label: &str, at: usize| -> Result<(), Box<dyn std::error::Error>> {
+         let row = index_of(label).ok_or("no such row")? as i32 + 1;
+         let from = ui.global::<Focus>().get_main_index();
+         for _ in 0..(row - from).max(0) {
+@@ -2457,30 +2462,51 @@ fn car_rows_checks(
+         }
+         tap(ui, "Enter")?;
+         assert_eq!(title(), label);
+-        tap(ui, "Down")?; // choice 0 is the first stop after Back
++        for _ in 0..=at {
++            tap(ui, "Down")?; // choice 0 is the first stop after Back
++        }
+         tap(ui, "Enter")?;
+         assert!(car_setting::wait_idle(Duration::from_secs(10)));
+         c.borrow_mut().redraw_settings(ui);
+         Ok(())
+     };
+     let labels: Vec<String> = c.borrow().rows.iter().map(|r| r.label.clone()).collect();
+-    assert_eq!(labels, ["Automatic on reverse gear", "Reverse Guidelines", "Reverse radar"]);
+-    assert_eq!(value_of("Reverse Guidelines").as_deref(), Some("On"), "the image's default file is shown");
+-    assert_eq!(value_of("Reverse radar").as_deref(), Some("On"));
++    assert_eq!(
++        labels,
++        ["Automatic on reverse gear", "Reverse camera", "Reverse condition", "Front camera time out", "Dedicated right view", "Reverse Guidelines", "Reverse radar"]
++    );
++    let shown: Vec<_> = labels[1..].iter().map(|l| value_of(l).unwrap_or_default()).collect();
++    assert_eq!(shown, ["After loading Track", "Gear Position", "0S", "Off", "On", "On"], "the image's default file is shown");
+     assert!(!file.exists() && calls().is_empty(), "nothing written or sent before a change");
+     capture("car-setting")?;
+-    turn_off("Reverse Guidelines")?;
++    // The knob: one stop a row after Back, in order, the last one the end.
++    for stop in 1..=labels.len() as i32 {
++        tap(ui, "Down")?;
++        assert_eq!(ui.global::<Focus>().get_main_index(), stop);
++        if stop == 1 {
++            capture("car-setting-first-row")?;
++        }
++    }
++    tap(ui, "Down")?;
++    assert_eq!(ui.global::<Focus>().get_main_index(), labels.len() as i32);
++    capture("car-setting-last-row")?;
++    choose("Reverse condition", 1)?;
++    assert_eq!(value_of("Reverse condition").as_deref(), Some("Reverse State"));
++    assert_eq!(std::fs::read_to_string(&file)?.lines().filter(|l| l.starts_with("0x")).collect::<Vec<_>>(),
++        ["0x83=1", "0x8A=1", "0x84=0", "0x87=0", "0x93=1", "0x94=1"]);
++    assert_eq!(calls().lines().count(), 2, "one call: argument line and its settings line");
++    choose("Reverse Guidelines", 0)?;
+     assert_eq!(value_of("Reverse Guidelines").as_deref(), Some("Off"));
+     assert_eq!(std::fs::read_to_string(&file)?.lines().filter(|l| l.starts_with("0x")).collect::<Vec<_>>(),
+-        ["0x83=1", "0x8A=2", "0x84=0", "0x87=0", "0x93=0", "0x94=1"], "all six lines, the hidden rows as the image has them");
++        ["0x83=1", "0x8A=1", "0x84=0", "0x87=0", "0x93=0", "0x94=1"], "all six lines");
+     assert!(!file.with_extension("conf.tmp").exists(), "temporary file renamed away");
+-    assert_eq!(calls().lines().count(), 2, "one call: argument line and its settings line");
++    assert_eq!(calls().lines().count(), 4, "a second call");
+     assert!(calls().starts_with(&format!("--settings-only --send --settings-file {}\n", file.display())), "{}", calls());
+     assert_eq!(title(), "Car - sent", "status in the title");
+     capture("car-setting-changed")?;
+     // a failing tool is shown, the choice stays saved
+     std::fs::write(dir.join("p2000-mcu-ready"), "#!/bin/sh\nexit 3\n")?;
+-    turn_off("Reverse radar")?;
++    choose("Reverse radar", 0)?;
+     assert_eq!(value_of("Reverse radar").as_deref(), Some("Off"));
+     assert!(std::fs::read_to_string(&file)?.ends_with("0x93=0\n0x94=0\n"));
+     assert_eq!(title(), "Car - not sent: the port cannot transmit");
+-- 
+2.50.1 (Apple Git-155)
+

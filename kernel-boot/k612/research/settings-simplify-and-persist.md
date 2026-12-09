@@ -4,6 +4,10 @@ Status: **built and tested on the host only**. Nothing was installed on the unit
 proposed patch for the fork (`patches-proposed/ui-0036-...patch`, notes in `ui-0036-notes.md`), the
 boot side is in this tree. What must be checked on the car is in the last section.
 
+**Revised the same day (ui-0037, `ui-0037-notes.md`)**: after flashing, the owner asked for all the
+MCU's reverse settings back. All six are on the Car page again, for every user. The rest of the tree
+is as ui-0036 made it. ui-0037 is built and tested on the host only.
+
 Two changes the owner approved after the settings review:
 
 1. the settings pages show only what does something on this unit, in five sections;
@@ -11,22 +15,36 @@ Two changes the owner approved after the settings review:
 
 ## 1. The tree
 
-Screens (simulator, 1280x480, `OPENP2000_PROFILE=p2000`): `screens-openp2000/6-simpler-settings/`.
+Screens (simulator, 1280x480, `OPENP2000_PROFILE=p2000`): `screens-openp2000/6-simpler-settings/`;
+Car and Developer as they are since ui-0037: `screens-openp2000/7-all-car-settings/`.
 
 | Section | Rows | Where the value lives |
 | --- | --- | --- |
 | Devices | paired phones | LIVI `devices.json`, BlueZ (NAND state, as before) |
 | CarPlay | Auto Connect, Phone Appearance, Music volume, Navigation volume, Voice assistant volume, Call volume | LIVI `config.json` + `ui-settings.conf` (section 2) |
 | Car | Automatic on reverse gear | LIVI `config.json` + `ui-settings.conf` |
-| | Reverse Guidelines (MCU 0x93), Reverse radar (MCU 0x94) | `car-settings.conf` (NAND state, as before), sent to the MCU at once |
+| | Reverse camera (MCU 0x83), Reverse condition (0x8A), Front camera time out (0x84), Dedicated right view (0x87), Reverse Guidelines (0x93), Reverse radar (0x94) | `car-settings.conf` (NAND state, as before), sent to the MCU at once |
 | Audio | Equalizer, Call quality | `dsp-eq.conf`, `call-audio.conf` (as before) |
 | System | About, Web interface, SSH access, Restart System | `webui.conf`; SSH state; nothing |
 
 Developer page (unchanged way in: `/etc/openp2000/developer.enable` or
 `/var/lib/openp2000/developer.enable` exists, or `OPENP2000_DEVELOPER=1`; no row leads to it):
 what it had, plus, under their old sections, **car name** (General > Connections), **fuel type**,
-**steering wheel position**, **CarPlay dock** (Car), and **Car Setting** with **Reverse camera**
-(0x83) and **Reverse condition** (0x8A).
+**steering wheel position** and **CarPlay dock** (Car). No MCU row is there.
+
+The six MCU rows show these values until one is changed (the image's default,
+`rootfs-nand/car-settings.conf`; since ui-0037 the UI's own fallback is the same):
+
+| Row | Default |
+| --- | --- |
+| Reverse camera (0x83) | 1, After loading Track |
+| Reverse condition (0x8A) | 2, Gear Position |
+| Front camera time out (0x84) | 0, 0S |
+| Dedicated right view (0x87) | 0, Off |
+| Reverse Guidelines (0x93) | 1, On |
+| Reverse radar (0x94) | 1, On |
+
+At 1280x480 six of the seven Car rows fit; Reverse radar scrolls into view with the knob.
 
 ### Why each row is where it is
 
@@ -36,15 +54,13 @@ what it had, plus, under their old sections, **car name** (General > Connections
 | Phone Appearance | Appearance | CarPlay | it is the phone's picture (day/night/auto), not this UI's look |
 | Music / Navigation / Voice assistant / Call volume | Audio ("Music", "Navigation", ...) | CarPlay, named "... volume" | they are the CarPlay session's stream levels; on a page that is not called Audio the name has to say volume |
 | Automatic on reverse gear | Car | Car, first | unchanged; the reverse rows are together now |
-| Reverse Guidelines, Reverse radar | Car > Car Setting | Car | the two of the six MCU rows a driver changes |
+| The six MCU rows (0x83, 0x8A, 0x84, 0x87, 0x93, 0x94) | Car > Car Setting | Car, stock order | the owner wants every reverse setting the MCU offers (ui-0037) |
 | Equalizer, Call quality | Audio | Audio | unchanged; Audio is now only these |
 | Restart System | System, second | System, last | the one row that does something drastic is not between About and Web interface |
-| Reverse camera (0x83), Reverse condition (0x8A) | Car > Car Setting | Developer > Car > Car Setting | set once per car; a wrong value loses the reverse view |
 | CarPlay Dock, Steering wheel position | Car | Developer > Car | `carplay-config.sh` writes both into config.json at every start from the stick's settings (`CP_DOCK`, `CP_HAND`): a change on a page lasted until the next start only |
 | Fuel Type | Car | Developer > Car | set once for the car |
 | Car name | General > Connections | Developer > General > Connections | written at every start by `carplay-config.sh` ("OpenP2000") |
 | Speed unit, Temperature unit | Car | hidden | no effect on this unit (no gauges, no climate data) |
-| Front camera time out (0x84), Dedicated right view (0x87) | Car > Car Setting | hidden | no effect on this unit (no front or side camera) |
 | Wireless CarPlay switch | General > Connections | hidden | wireless CarPlay is all the unit does; `carplay-config.sh` writes `true` at every start |
 | Start page | General | hidden | no effect on this unit |
 | Language | General | hidden | no effect on this unit |
@@ -55,8 +71,7 @@ what it had, plus, under their old sections, **car name** (General > Connections
 "No effect on this unit" is the finding of the settings review the owner approved; it was not
 measured again here. Hidden means not shown: LIVI's code, schema files and configuration keys are untouched, core keeps
 the value it has, and `OPENP2000_PROFILE=full` shows LIVI's whole tree. The Car Setting file always
-holds all six MCU lines; the four rows not on Car keep the value they have (the image's default
-`/etc/openp2000/car-settings.conf` until someone changes them on the Developer page).
+holds all six MCU lines.
 
 General and Appearance are empty and therefore gone; Video was already.
 
@@ -64,7 +79,7 @@ General and Appearance are empty and therefore gone; Video was already.
 
 The profile already rewrote LIVI's tree from lists (`DROP`, `DEVELOPER`, `MOVE`). Added: `PAGES`
 (a top-level page of the unit's own: CarPlay, after Devices), `MOVE` now sends a row to a page in a
-given order, `LAST` (Restart), `LABELS` (the four volume names). The two MCU rows on Car are the
+given order, `LAST` (Restart), `LABELS` (the four volume names). The MCU rows on Car are the
 Car Setting page's own nodes; `car_setting::is_page` also answers for a page showing some of them,
 so the Car page gets the MCU values and the "sent / not sent" note in its title. Without the
 profile (a desktop) nothing changes.
@@ -170,7 +185,8 @@ the flash at most about 7 s after it was made; a power cut inside that window lo
 | simulator `--check`: default, `OPENP2000_PROFILE=p2000`, `OPENP2000_PROFILE=full` | | pass, pass, pass |
 | `cargo test -p livi-ui --bins -j2` | | 9 ok |
 
-Not run: the armv7 musl build and its qemu `--check`, `rootfs/check-inside.sh` (needs the built
+With ui-0037 the four UI suites were run again with the same counts (151, 47, three `--check` passes,
+9). Not run: the armv7 musl build and its qemu `--check`, `rootfs/check-inside.sh` (needs the built
 image; its `carplay-config.sh` checks use no settings file), anything on the unit.
 
 ## 4. To check on the car (after the patch is in the fork and a new image is installed)
@@ -186,8 +202,10 @@ image; its `carplay-config.sh` checks use no settings file), anything on the uni
    the pages show the same values, `/run/p2000-ui-settings.log` says `applied: ...`, CarPlay does
    not auto connect, the phone's picture is dark.
 4. **A cut right after a change** (within about 5 s) loses that change only and nothing else.
-5. **Developer page** still opens only with its flag, and has Car > Car Setting with the camera
-   type and the reverse condition.
+5. **Developer page** still opens only with its flag. **Car** shows all six MCU rows with the
+   values above (or those kept from before); a change shows "Car - sent". Whether Front camera time
+   out and Dedicated right view do anything on this car is not known (the settings review found no
+   front or side camera).
 6. Phone Appearance "Auto" with the headlights: unchanged behaviour.
 
 ## 5. Open points
