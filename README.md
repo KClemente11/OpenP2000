@@ -90,7 +90,7 @@ build and change.
 | Call audio | Legacy WebRTC echo canceller and noise suppression | WebRTC audio processing from 2024 (M131), with selectable profiles | Better echo and noise handling. One profile is confirmed on a test call; the settings page is not yet confirmed. |
 | CarPlay video | Configured for 30 fps | Asks the phone for up to 60 fps, hardware decoded | Smoother picture. The owner reported smoother video; the phone decides the actual rate. |
 | Equalizer | Has an equalizer | 16-band graphic equalizer through the same DSP | The feature is kept, in open code that can be extended. |
-| Remote access | None | SSH, off by default and switched on from the screen; a web interface (not yet confirmed on the car) | The owner can inspect, maintain and update the unit. Nothing listens unless the owner turns it on. |
+| Remote access | None | SSH, off by default and switched on from the screen; a web interface | The owner can inspect, maintain and update the unit. Nothing listens unless the owner turns it on. |
 | Wi-Fi | 2.4 GHz by default. On 5 GHz with the vendor driver, the owner's phone kept dropping and reconnecting | 5 GHz on the mainline `rtw88` driver, 802.11n at 20 MHz; the owner has not seen the drops | A stable 5 GHz link for wireless CarPlay. An 80 MHz 802.11ac channel is on the roadmap. |
 | Start-up to CarPlay picture | About 21 s | 29.7 s in one measurement | Slower today. Faster start-up is on the roadmap. |
 
@@ -149,8 +149,8 @@ section has the details.
   screen, with a password made on the unit. Built, not yet confirmed on the
   car.
 - **A web interface** on the unit's own Wi-Fi, at `http://openp2000.local`
-  (plain http, not https). Built; in the first test on the car the server
-  did not start. The cause is fixed in the source, not yet on the car.
+  (plain http, not https). Confirmed on the car. Its test signal for the
+  equalizer does not work yet.
 - **A per-unit Wi-Fi passphrase.** The images carry none. Built, not yet
   confirmed on the car.
 
@@ -195,7 +195,7 @@ The status labels:
 | Recovery of the original kernel from a USB stick | Confirmed on the car | Run once on the unit. |
 | Graphic equalizer | Confirmed on the car | 16 bands, sent to the original MCU, which drives the unit's audio DSP. Depends on the DSP option being fitted. |
 | SSH access page | Built, not yet confirmed on the car | Off by default. Switch on or off and generate a password on the unit's screen. See [docs/SSH.md](docs/SSH.md). |
-| Web interface | Built, not yet confirmed on the car | A switch in Settings starts a small web server on the unit's own Wi-Fi, with a pairing code. **In the first test on the car the server did not start** (its start script called `nice`, which the unit's BusyBox does not have); fixed in the source with a test that runs the start under that BusyBox, not yet confirmed on the car. The address is `http://openp2000.local` or `http://192.168.43.1`: plain http only, `https://` does not connect. |
+| Web interface | Confirmed on the car | A switch in Settings starts a small web server on the unit's own Wi-Fi, with a pairing code. The address is `http://openp2000.local` or `http://192.168.43.1`: plain http only, `https://` does not connect. The equalizer test signal does not work yet. |
 | Call quality settings page | Built, not yet confirmed on the car | Chooses the echo cancellation profile. |
 | Per-unit Wi-Fi passphrase | Built, not yet confirmed on the car | Each unit makes its own access point passphrase at first start. The images carry none. |
 | Boot logo shown by U-Boot | Offline/simulator only | The tool and the picture exist. The logo partition (mtd8) has not been flashed; the unit still shows the original logo first. |
@@ -256,10 +256,9 @@ How to read this table:
 - **Start-up is slower than the original firmware.** The first CarPlay
   picture came 29.7 s after a cold start in one measurement, against about
   21 s for the original firmware on the same scale.
-- The web interface did not start on the car in the first test (fixed in
-  the source, not yet confirmed there). It speaks plain http only: type
-  `http://openp2000.local` or `http://192.168.43.1`; `https://` does not
-  connect.
+- The web interface speaks plain http only: type `http://openp2000.local` or
+  `http://192.168.43.1`; `https://` does not connect. Its equalizer test
+  signal reports "backend not available".
 - The Wi-Fi access point has sometimes failed to come up after a cold start.
 - The access point runs at 20 MHz; the wider 80 MHz channel is not set up
   in OpenP2000 yet.
@@ -368,9 +367,9 @@ No dates and no promises. Roughly in order:
 
 **Next**
 
-- Confirm the "r2" pages on the car: SSH access page, web interface, call
-  quality page, per-unit Wi-Fi passphrase.
-- Confirm the web interface's fixed start on the car, from the phone.
+- Confirm on the car: SSH access page, call quality page, per-unit Wi-Fi
+  passphrase.
+- The equalizer test signal in the web interface.
 - Faster start-up, towards the original firmware's time to the first
   CarPlay picture.
 - Make the Wi-Fi access point come up reliably after every cold start.
