@@ -16,6 +16,53 @@
 > new `branding/bootlogo.jpg` is 10,611 bytes (`3b721bee…`); the next NAND root moves a flash
 > state's `var/lib/openmmi/*.conf` to `var/lib/openp2000/` once (`install/nand-root.sh` state_migrate).
 
+## OpenP2000 r4 (built 2026-12-09; offline only, NOT run on the unit)
+
+Chain as r3 (worktree at `a089c26`; no script needed a change):
+
+1. Fork `a5d7dc4b` (`.local/mrlivi`, clean; all six reverse rows on the Car page, ui-0037):
+   `platform/p2000/build.sh ui`. `app` was not rebuilt: the commit touches only `livi-ui` and
+   `livi-ui-model`, which no application crate depends on; r3's four binaries are reused.
+2. `webui/build-armv7.sh` (web server and the new `openp2000-testsignal`).
+3. `k612/build.sh` was not run: no input of the base changed (`zImage-spike` `38cf5bb0…`, `BASE`
+   unchanged).
+4. `MCU_TX=1 NAND=1 install/build.sh`, twice, all seven files identical: install 316 ok, NAND
+   692 ok, both VERIFIED. `openp2000-dsp` (`--json`, `eec77a93…`) is in the module image and
+   the root's module trees, not in the zImage: both kernel ids change, the module image grows by
+   16,384 bytes and the NAND zImage keeps about 100 KB spare.
+5. `rootfs/rebin.sh` on the pinned stick root `d6c4ed38…` (7 renames, 5 binaries, 14 overlay
+   files incl. web server and test signal), `rootfs/check-image.sh`: 276 ok, 0 failed, the same
+   2 warnings as r3 (rebuild with `rootfs/build.sh` before giving an image to anyone).
+6. `rootfs-nand/build.sh` with r3's settings: trim guards 0 failures, `check-ubi.py` 51 ok,
+   module trees 51 ok, `check-inside.sh` 275 ok, 0 failed, the same 2 warnings. **Built with
+   `AP_PASSPHRASE_FILE`: this `rootfs.img` is for the owner's unit only and must not be
+   shared.**
+
+| File (`kernel-boot/build/k612/…`) | Bytes | SHA-256 | Note |
+| --- | ---: | --- | --- |
+| `install-openp2000-r4/nand/zImage-install-nand-mcutx` | 3,960,821 | `e7ccffd675ad90d7430f29517fd2c139b461506cd094bd2822c1ad9a01bb98c7` | **the kernel for the unit**; kernel id `a663880a5004efc783f72f2d833ca6367b8a606f94454eac4246d897732ca8d4`; 102,411 bytes under 0x3E0000; MCU port gated |
+| `install-openp2000-r4/nand/zImage-install-nand` | 3,960,783 | `612effac1c9d15f83b1d3526d6fd033651ad3e3ec8f76b86f2cffb50bf19498a` | same kernel and id; receive-only |
+| `install-openp2000-r4/nand/p2000-modules-nand.sqsh` | 1,515,520 | `be9eac9274ba4fd9373f85ce3ddf7ba9a961e6fcc06efd06ee1508655baf9eb5` | modules for id `a663880a…`; stick fallback only |
+| `install-openp2000-r4/nand/p2000-kmod-nand.tar` | 2,109,440 | `3e4d1236f08603b78e5ad826e56df81e1ffa87f37603a74d32c658af742f9aed` | the same tree for the root image |
+| `install-openp2000-r4/zImage-install` | 3,613,355 | `0f74b11c9666e967c232981ca3c635129447c1db163a40d47981953f31e51278` | kernel id `3bae974b0ae5089cce87745494d8d32495412344552ac55d0e0cc306ad1fc069`; root from the stick |
+| `install-openp2000-r4/zImage-install-mcutx` | 3,613,393 | `7c91113b27fc8adfd43ba66cdb90c9c3be5ddfa6f051d996c5c983101871add9` | same kernel and id; MCU port gated |
+| `install-openp2000-r4/p2000-modules.sqsh` | 2,449,408 | `8eb929dacb50afbccaf90e30827dc1cc6e1efaef58531adf96e2d43c45953f66` | modules for id `3bae974b…` |
+| `rootfs-nand-openp2000-r4/rootfs.img` (**for the owner's unit only**) | 81,526,784 (622 PEBs of the 688 cap) | `a1a48e9bcec1368f65905b9b6aaa59893cf0261fa473f6664256b94404b4d385` | static volume `rootfs`, 620 LEBs (limit 664); module trees for both ids; `mcu-ready.enable`, `state-flash.enable`, `dsp-eq.enable`; the same unit-made GStreamer registry `2e9879b5…` (39 plugin files, all present) |
+| `rootfs-nand-openp2000-r4/p2000-root-nand.sqsh` | 78,721,024 | `caac80c7e4b4d1e24658eaae5fb3dca9a340e3641abef1cc1540e7f6f10ff11c` | the squashfs inside that `rootfs.img`; 4,096 bytes of the 620th LEB are left, so a little growth adds a PEB |
+| `rootfs-openp2000-r4/p2000-root.sqsh` (stick root) | 135,192,576 | `3558f41349167de7689f8bfd9279c088d873b56d78060482c758159f691ea6e3` | the source of the NAND root |
+| `/opt/openp2000/openp2000-ui` | 18,419,900 | `1846c9d7dcd4a832f95f2be9a836767e46b9604f385b3f8ee0a39bb007c204ae` | fork `a5d7dc4b`, armv7 static musl |
+| `/usr/lib/openp2000/openp2000-webui` | 116,148 | `31a9efc4b2419f1987367877eabfebf0ca4c4c37b2ebc2ad70519bfd4a9a89a9` | static musl armv7 |
+| `/usr/lib/openp2000/openp2000-testsignal` | 46,268 | `a94457128e6341b62c86db45bdcad2679ba921ff94bdef1650bf74a05999bc4c` | static musl armv7 |
+
+Other offline checks, all with 0 failed: `bootlog-test.sh` 18 ok, `wifi-test.sh` 50 ok,
+`nand-test.sh` 131 ok, `init-test.sh` 22 ok, `autostart-test.sh` 48 ok, `ssh-access-test.sh`
+40 ok, `test-webui-outside.sh` 49 ok (real mode), `test-carplay-config.sh` 35 ok (real mode),
+`openp2000-dsp-test.py` 127 ok; `install/nandsim-test.sh` 14 scenarios done;
+`rootfs-nand/nandsim-test.sh` on this `rootfs.img`: attached read-only, mounted, both module
+trees, manifest and stock copy ok; `python3 -m unittest discover -s tests`: 50 tests, OK
+(1 skipped). `make-stick.sh` itself was not run; its payload gates were run with the script's
+own code (kernel size, magic, id and zImage hash; `check-ubi.py` 50 ok; 622 of 688 PEBs).
+
 ## OpenP2000 r3 (built 2026-12-09; offline only, NOT run on the unit)
 
 The first build after both changes in the note above: it holds the new names and no vendor
