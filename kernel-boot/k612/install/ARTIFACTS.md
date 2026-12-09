@@ -16,6 +16,68 @@
 > new `branding/bootlogo.jpg` is 10,611 bytes (`3b721bee…`); the next NAND root moves a flash
 > state's `var/lib/openmmi/*.conf` to `var/lib/openp2000/` once (`install/nand-root.sh` state_migrate).
 
+## OpenP2000 r3 (built 2026-12-09; offline only, NOT run on the unit)
+
+The first build after both changes in the note above: it holds the new names and no vendor
+file. Everything below this section describes the 2026-12-06 build and is kept for reference.
+
+Chain (worktree at `871665c`; outputs in the ignored `kernel-boot/build/k612/`):
+
+1. Fork `2514fb6a` (`.local/mrlivi`, clean): `platform/p2000/build.sh ui` and `app` in
+   `mrlivi-builder:0.1`. The three `id6-*.svg` pins of `svg-sources.sha256` do not match
+   (`art`/`art-check` would stop); `ui` and `app` do not read them and built.
+2. `webui/build-armv7.sh`.
+3. `k612/build.sh`: base `zImage-spike` `38cf5bb0…` (was `c443e8a0…`; hostapd with
+   `CONFIG_DEBUG_FILE`), 339 ok, VERIFIED; `BASE` in `install/build.sh` follows it.
+4. `MCU_TX=1 NAND=1 install/build.sh`, twice, all seven files identical: install 316 ok, NAND
+   691 ok, both VERIFIED. (`install/build.sh` now mounts `kernel-boot/k419` at `/k419`:
+   without it `wifi-test.sh`'s hostapd logging check could not read `hostapd.config` in the
+   container and the NAND variant ended NOT VERIFIED.)
+5. `rootfs/rebin.sh` on the pinned stick root `d6c4ed38…` (7 renames, 5 binaries, 13 overlay
+   files incl. the web server), `rootfs/check-image.sh`: 264 ok, 0 failed, 2 warnings (no
+   Debian copyright files and no `/usr/share/doc/openp2000` notices: the pinned root predates
+   them; rebuild with `rootfs/build.sh` before giving an image to anyone).
+6. `rootfs-nand/build.sh` with `SRC_SQSH`/`SRC_SHA256` = that stick root, `MCU_READY=1
+   STATE_FLASH=1 DSP_EQ=1 GST_REGISTRY=…/gst-registry-unit/registry.armv8l.bin
+   AP_PASSPHRASE_FILE=<private file> CHECK_INSIDE=1`: trim guards 0 failures, `check-ubi.py`
+   51 ok, module trees 51 ok, `check-inside.sh` 263 ok, 0 failed, the same 2 warnings.
+   **Built with `AP_PASSPHRASE_FILE`: this `rootfs.img` is for the owner's unit only and must
+   not be shared.** The passphrase is in the image's access point template and nowhere else
+   (no log, no build-info; the template's hash is not recorded).
+
+| File (`kernel-boot/build/k612/…`) | Bytes | SHA-256 | Note |
+| --- | ---: | --- | --- |
+| `install-openp2000-r3/nand/zImage-install-nand-mcutx` | 3,960,877 | `cd44002ecbd66b4b2c54b759bb81bc6707aebfbea33f6f2cf55042336423201d` | **the kernel for the unit**; kernel id `8d4e4b4fdbe6165e394ebbdb9c5cd2844ac6c4a190f6bb48b6f58d3159c7c8e2`; 102,355 bytes under 0x3E0000; MCU port gated |
+| `install-openp2000-r3/nand/zImage-install-nand` | 3,960,839 | `d14ea29a4dd41a9d059fa72ed878ddc57861c4a22d6dffd84457f12b2dc80611` | same kernel and id; receive-only; 102,393 bytes under the cap |
+| `install-openp2000-r3/nand/p2000-modules-nand.sqsh` | 1,499,136 | `0475128197025f1533ab675fdb6828d34d65d38733eb9b766e26e7c617658c0b` | modules for id `8d4e4b4f…`; stick fallback only |
+| `install-openp2000-r3/nand/p2000-kmod-nand.tar` | 2,088,960 | `152b24d0eb076a271a08d3a8128b1787eeb75e4a9f88e6f9e00721c8608a6a4d` | the same tree for the root image |
+| `install-openp2000-r3/zImage-install` | 3,613,579 | `e9ecc89cfb72f43dac4181ef36f96f6cf3a33714f9ea366973ffa3327ea91723` | kernel id `a7973f0eafda22ea83429f5bd536b966f97ff8dfa7fb317c5e084df1b80ab25c`; root from the stick; 449,653 bytes under the cap |
+| `install-openp2000-r3/zImage-install-mcutx` | 3,613,617 | `829a884691397d3daa1cf7ae612b16b18de5b8f78ede097a759ea9bea08c6bb2` | same kernel and id; MCU port gated |
+| `install-openp2000-r3/p2000-modules.sqsh` | 2,433,024 | `048ac0c9a488b2297ecba684c07ca99e70162c06bad4d376fcba2cc65a8818c4` | modules for id `a7973f0e…` |
+| `rootfs-nand-openp2000-r3/rootfs.img` (**for the owner's unit only**) | 81,526,784 (622 PEBs of the 688 cap) | `9a89052f3ad0d1e6d88e4575554a8fcdf8bade12f7439d2cbd37714c3edd8920` | UBI image for mtd6: static volume `rootfs`, 620 LEBs (limit 664), skip-check; module trees for both ids; `/usr/share/p2000-stock/` (the project's Dropbear `f254f80c…`, `ap/hostapd.conf` + the owner's passphrase line, `ap/udhcpd.conf`); `mcu-ready.enable`, `state-flash.enable`, `dsp-eq.enable`; the unit-made GStreamer registry `2e9879b5…` (39 plugin files, all present, byte-identical to r2's) |
+| `rootfs-nand-openp2000-r3/p2000-root-nand.sqsh` | 78,671,872 | `51aa9d87e83cff5f73249c1905fbc0c25a4ca5e701e07b6d890f919b0537391c` | the squashfs inside that `rootfs.img` |
+| `rootfs-openp2000-r3/p2000-root.sqsh` (stick root) | 135,151,616 | `c89fec37fdb2e5c0181ec6a14cc00335ede0c28475ae5c563636c17ecf3e4ee8` | the source of the NAND root; no `/usr/share/p2000-stock`, no flags |
+| `/opt/openp2000/openp2000-ui` | 18,419,900 | `88bfa986aad680c2b56cabb477909a535c2568b3d839fc2de2050e21520266c9` | fork `2514fb6a`, armv7 static musl |
+| `/opt/openp2000/livi-core`, `livi-helperd`, `livi-gst-host`, `openp2000-keys` | | `3f7d6c62…`, `a45839bb…`, `5252abf9…`, `a323b603…` | byte-identical to r2's (fork `62c13755`) |
+| `/usr/lib/openp2000/openp2000-webui` | 116,148 | `7809f6f3347bda1f57db7193e6750315eea63891f93bd867216b365d8658d489` | static musl armv7 |
+
+Other offline checks on this build: `bootlog-test.sh` 18 ok, `wifi-test.sh` 50 ok,
+`nand-test.sh` 130 ok, `init-test.sh` 22 ok, `autostart-test.sh` 48 ok, `ssh-access-test.sh`
+40 ok (with the Dropbear end-to-end part), `rootfs/test-webui-outside.sh` 34 ok (real mode),
+`rootfs/test-carplay-config.sh` 35 ok (real mode), all with 0 failed, in `p2000-k419:0.3`;
+`install/nandsim-test.sh` 14 scenarios done, no failure line; `rootfs-nand/nandsim-test.sh` on
+this `rootfs.img`: attached read-only, mounted, both module trees, the manifest and the stock
+copy ok, the block device equals the squashfs; `python3 -m unittest discover -s tests`: 50
+tests, OK (1 skipped). `make-stick.sh` itself was not run (every mode needs a volume); its
+payload gates were run by hand with the script's own code: kernel size and magic, kernel id
+and zImage hash from the device tree, `check-ubi.py --kmod-id 8d4e4b4f… --max-pebs 688` (50
+ok), fit 622 of 688 PEBs, volume 620 of 664.
+
+Previous build (r2, the one `docs/KERNEL_612.md` records on the unit; r3 is not installed): kernel `c61883e1…` (id
+`bb4da9c8…`), `rootfs.img` `7ab37c69…` (634 PEBs), fork `62c13755`.
+
+## The 2026-12-06 build
+
 Built offline by `MCU_TX=1 NAND=1 rtk proxy sh kernel-boot/k612/install/build.sh` (all four kernels,
 both module images), then `MCU_READY=1 rtk proxy sh kernel-boot/k612/rootfs-nand/build.sh` (the
 root image for this unit) and, for comparison, the default root image with
