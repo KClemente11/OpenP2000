@@ -11,7 +11,7 @@ OpenP2000 contains no vendor software. It runs on the unit's original boot loade
 Stepldr, U-Boot), installs through the unit's U-Boot updater, talks to the original MCU
 firmware and uses the unit's own Apple authentication chip for CarPlay. Some SoC drivers are
 ports of the chip maker's GPL kernel source (ArkMicro, with Hantro and TI code), from
-ArkMicro's 4.19 SDK as published by Wh1terat, read from the Limcet P305 project's copy.
+ArkMicro's 4.19 SDK as published by Wh1terat, read from the copy kept by yogihybo's P305 project (an independent open source project for the Limcet P305 unit, not affiliated with Limcet).
 
 | Part | Where |
 | --- | --- |
@@ -103,7 +103,7 @@ ssh -F /dev/null -M -S ~/.ssh/p2000-ctl -o ControlPersist=4h -fN root@192.168.43
    kernel through kboot, with `kboot=1` appended. `sh kernel-boot/unit.sh check`
    then reports `KBOOT_BOOT=yes` only if this boot came through kboot. U-Boot
    does not run on this path, so the U-Boot boot logo should not appear.
-3. Only after step 2 works: a 4.19 kernel (the ArkMicro `linux-arkmicro` tree (Limcet copy))
+3. Only after step 2 works: a 4.19 kernel (the ArkMicro `linux-arkmicro` tree (P305 project copy))
    with our 1280×480 RGB888 panel timings and an appended DTB.
 
 ### Status
@@ -178,7 +178,7 @@ Reading of both jumps:
   `device_shutdown()` and `syscore_shutdown()`, so the second
   `syscore_shutdown()` kboot made was redundant and is removed.
 - The self-reset is most likely the vehicle MCU, after the killed
-  `MsnCoreApp` stopped its heartbeat. Limcet's MCU has an `onHeartBeatTimer`
+  `MsnCoreApp` stopped its heartbeat. The P305's MCU has an `onHeartBeatTimer`
   link and drives the SoC reset (GPIOB14). In jump 1 the processes were alive
   and nothing reset the unit.
 
@@ -243,7 +243,7 @@ Each on-unit step needs the user's approval first. Open risks:
 
 ## Diagnostic Linux 4.19 image (`k419/`, earlier stage)
 
-`k419/build.sh` builds a small Linux 4.19.192 image from the ArkMicro 4.19 tree (Limcet copy)
+`k419/build.sh` builds a small Linux 4.19.192 image from the ArkMicro 4.19 tree (P305 project copy)
 (`github.com/yogihybo/linux-arkmicro`, pinned to commit `fee2b89e…`), for kboot
 to boot. It produces `build/k419/zImage-diag`: zImage, built-in initramfs and
 appended DTB, about 2.8 MB. Its job is to report how a fresh kernel finds the
@@ -300,7 +300,7 @@ The built-in drivers that bind are:
   power-cycles the port's VBUS (GPIO 126; ID pin GPIO 76);
 - the two simple framebuffers.
 
-Limcet's live GPIO table for the same vendor kernel lists GPIO 117/126 as
+The P305 project's live GPIO table for the same vendor kernel lists GPIO 117/126 as
 `usb_pwr` and 1/76 as `usb_id`.
 
 Unit steps, each needing the user's approval:
@@ -329,7 +329,7 @@ at the moment of a reset can leave its FAT dirty, so use a spare stick.
   `console=tty0 loglevel=8 clk_ignore_unused rdinit=/init kboot=1`.
 - The load cancelled as designed, and no module was left loaded.
 
-Read-only GPIO check: exported GPIO 91 is an output at 1, matching Limcet's
+Read-only GPIO check: exported GPIO 91 is an output at 1, matching the P305 project's
 Bluetooth enable pin. The USB pins are held by the kernel and are not visible
 without debugfs, which is not mounted and was left alone.
 
@@ -347,7 +347,7 @@ without debugfs, which is not mounted and was left alone.
 
 Cause: `musb_ark` looks its PHY up by node name (`usb0-phy` for `usb0`), and
 in `ark1668.dtsi` that node is the one labelled `usb1_phy`. The diagnostic
-tree enabled only the other one, so `usb0` never probed. Limcet's board tree
+tree enabled only the other one, so `usb0` never probed. The P305 project's board tree
 enables both.
 
 Image `f22c7b4a…` enables both NOP PHY nodes, and `verify.sh` now checks them.
@@ -369,7 +369,7 @@ the MUSB interrupt counts and the USB bus list on the screen every 30 s.
 - No kernel errors, and no unexpected interrupts: only the timer, the two
   `usb0` lines and the DMA controller are requested.
 - `usb0` uses GPIO 76 (`usb_id`, out low) and 126 (`usb_pwr`, out high), as
-  Limcet documented.
+  the P305 project documented.
 
 ## Wi-Fi and SSH under 4.19 (earlier stage; built, not yet run on the unit)
 
@@ -554,7 +554,7 @@ not touched. The LCD clock divider stays as found, because `lcdclk` has no
 - It adds an opaque 16-entry truecolor palette and `setcolreg`. The driver
   had neither, and the ARK framebuffer registers before `simplefb`
   (`subsys_initcall`), so the console would bind to it and dereference NULL.
-  Limcet's kernel had no framebuffer console.
+  The P305 project's kernel had no framebuffer console.
 
 **Predicted register state after probe, compared with the live dump:**
 
@@ -580,7 +580,7 @@ stopped in early boot.**
 - The leading suspect is not yet established. The driver's "tmp test" block
   registers four extra framebuffers copied by `memcpy()` from its own
   `fb_info`, including list heads. Our kernel binds the framebuffer console
-  to it, and Limcet's kernel had no console.
+  to it, and the P305 project's kernel had no console.
 
 For the next run, image `9840ab9f…`:
 
@@ -604,8 +604,8 @@ the crash, caught live.**
 - The driver installs its interrupt handler (`request_irq()`) before
   initialising the wait queue and work item that the handler uses.
 - After the warm handover the frame interrupt is still enabled and pending
-  (`INT_CTL 0x189`, `INT_STATUS 0x33`), so it fires at once. Limcet boots
-  cold from its own U-Boot, which leaves these interrupts off.
+  (`INT_CTL 0x189`, `INT_STATUS 0x33`), so it fires at once. The P305 project
+  boots cold from its own U-Boot, which leaves these interrupts off.
 - This also explains the earlier black screen at boot.
 
 `patches/0004-ark1668-lcdfb-p2000-irq-init-order.patch` initialises that
@@ -640,14 +640,14 @@ a stable, correctly placed console.
 
 ## Video layer (built, not yet run)
 
-Research (Limcet's notes and the 4.19 sources, summarised by a subagent):
+Research (the P305 project's notes and the 4.19 sources, summarised by a subagent):
 
 - On the stock system, CarPlay and Android Auto decode H.264 with
   `/usr/lib/libmfc.so`, the Hantro decoder library. It is used by `sink`
   (Android Auto), `carplay`/`libScreenStream.so`, `MsnCoreApp` and others.
 - `libmfc.so` needs `hx170dec` (ioctls 3/4, then direct register access
   through `/dev/mem`, completion by SIGIO) and `memalloc` (`_IOWR('k',1)`).
-- Limcet's 4.19 versions keep those numbers. Under 4.19, Android Auto video
+- The P305 project's 4.19 versions keep those numbers. Under 4.19, Android Auto video
   was confirmed on their hardware; CarPlay video was not.
 - Decoded frames reach the screen through the LCD driver's video layers,
   `fb3` and `fb4`. Layer = framebuffer number, which is why the ARK driver
@@ -691,7 +691,7 @@ order and colour conversion are correct.
 
 ## Hardware H.264 decode (works on the unit)
 
-**Kernel:** image `57054adf…` enables `CONFIG_ARK_HX170DEC` (Limcet's 4.19
+**Kernel:** image `57054adf…` enables `CONFIG_ARK_HX170DEC` (the P305 project's 4.19
 driver, with its SIGIO `fasync` fix) and the `vdec@e0900000` node: IRQ 24,
 `mfcclk` read-only, no animation memory, so its probe skips the boot-animation
 path. `init` links `/tmp/dev/hx170` and `/tmp/dev/memalloc`, the paths the

@@ -50,8 +50,8 @@ build and change.
   vehicle MCU, for interoperability. The findings are written up as
   descriptions in [vendor-system/](vendor-system/README.md).
 - Brought up Linux 4.19 on the unit as a first stage, from the kernel in
-  ArkMicro's SDK as published on GitHub by Wh1terat (built from the Limcet
-  project's copy, which carries their changes). The SDK has no licence file
+  ArkMicro's SDK as published on GitHub by Wh1terat (built from yogihybo's
+  P305 project's copy, which carries their changes). The SDK has no licence file
   of its own; its Linux kernel carries the kernel's GPL-2.0 `COPYING` file
   ([KERNEL_419.md](KERNEL_419.md), [PROVENANCE](../kernel-boot/PROVENANCE.md)).
 - Moved to Linux 6.12 from kernel.org, with my own and ported drivers:
@@ -74,7 +74,7 @@ and talks to the original MCU firmware. It uses the unit's own Apple
 authentication chip for CarPlay. Some of the kernel drivers for the SoC are
 ports of the chip maker's GPL kernel source (ArkMicro, with code by Hantro
 and Texas Instruments), from ArkMicro's Linux 4.19 SDK as published by
-Wh1terat; my build reads the copy of that SDK kept by the Limcet P305 project
+Wh1terat; my build reads the copy of that SDK kept by yogihybo's P305 project
 (see [kernel-boot/PROVENANCE.md](../kernel-boot/PROVENANCE.md)). The image
 also carries the Realtek Wi-Fi and Bluetooth firmware files from
 linux-firmware, which are binary only.

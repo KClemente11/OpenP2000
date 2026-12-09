@@ -21,7 +21,7 @@ run on the unit" and the like); what is confirmed on the car today is in the
 
 A small experiment to check whether a current long-term kernel (6.12 LTS,
 supported to at least December 2028) is a realistic base for the unit, instead
-of the ArkMicro 4.19 SDK, Limcet copy (whose upstream LTS ended in December 2024). The reasoning
+of the ArkMicro 4.19 SDK, P305 project copy (whose upstream LTS ended in December 2024). The reasoning
 is in [docs/KERNEL_419.md](../../docs/KERNEL_419.md#kernel-choice).
 
 ## What it is
@@ -31,14 +31,14 @@ is in [docs/KERNEL_419.md](../../docs/KERNEL_419.md#kernel-choice).
 - **ARK1668 support added (`src/`):**
   - `mach-arkmicro/`: a one-line `DT_MACHINE_START` for `arkmicro,ark1668`
     that selects the PL192 VIC and the timer, after ArkMicro's 4.19 machine file.
-  - `timer-arkmicro.c`: the ArkMicro timer ported from the ArkMicro 4.19 tree (Limcet copy),
+  - `timer-arkmicro.c`: the ArkMicro timer ported from the ArkMicro 4.19 tree (P305 project copy),
     ARK1668 only (24-bit down counters, clock events on timer 0, clocksource
     and `sched_clock` on timer 1), `request_irq()` instead of the removed
     `setup_irq()`. The Cortex-A5 has no ARM generic timer, so this is the one
     driver a boot cannot do without.
 - **Mainline as is:** PL192 VIC (`irq-vic`), PL310 L2 cache, `simplefb` and the
   framebuffer console.
-- **Device tree (`ark1668-p2000-spike.dts`):** self-contained, not Limcet's
+- **Device tree (`ark1668-p2000-spike.dts`):** self-contained, not the P305 project's
   4.19 `.dtsi`. It describes only the CPU, L2, both VICs, the timer on a fixed
   81 MHz APB clock (the rate 4.19 read on this unit) and the vendor framebuffer
   as two simple framebuffers. No NAND, MMC, USB, watchdog, PWM, clock or
@@ -155,7 +155,7 @@ third step's CMA pool and decoder node and the fourth step's LCD driver) adds:
 
 ## Third step: hardware video decoder modules
 
-The two kernel pieces the stock video path needs, ported from Limcet's 4.19
+The two kernel pieces the stock video path needs, ported from the P305 project's 4.19
 tree as loadable modules (`modules/`, built against the exact image with
 `W=1 -Werror`, output `build/k612/modules/`), so they never load at boot:
 

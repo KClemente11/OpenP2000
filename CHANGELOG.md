@@ -59,7 +59,7 @@ Documentation and licensing:
   interface (simulator and mock unit, not from the car).
 - Kernel source attribution corrected: the ported ARK1668 drivers are
   ArkMicro's GPL code from its Linux 4.19 SDK, published by Wh1terat; the
-  build reads the Limcet P305 project's copy of that SDK, which also carries
+  build reads yogihybo's P305 project's copy of that SDK, which also carries
   that project's changes.
 - The Realtek firmware licence (`LICENCE.rtlwifi_firmware.txt`, confirmed in
   linux-firmware's `WHENCE` at tag 20261019) is reproduced in

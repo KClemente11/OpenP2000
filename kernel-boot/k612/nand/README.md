@@ -60,7 +60,7 @@ Load order: `mtd.ko`, `nandcore.ko`, `nand.ko`, `ark_nand_ro.ko`.
 | `state_write` | 0 at every boot | run time only, root (0600): 1 adds `MTD_WRITEABLE` to mtd12 alone and opens the guard, 0 closes both; a command-line value is refused (the MTD is not registered yet); logged. Init sets it only with an opt-in (`install/nand-root.sh`) |
 | `state_verify` | 1 | read every programmed page back through the decoder; a mismatch fails the write and switches writing off until the next boot |
 | `nodt` | 0 | 1: create the platform device at `0xec000000` from the module (the spike device tree has no NAND node) |
-| `rb_poll` | 0 | 0: fixed delay after a read command, as stock (65 us). 1: poll the ready bit as Limcet's driver does, bounded at 400 ms |
+| `rb_poll` | 0 | 0: fixed delay after a read command, as stock (65 us). 1: poll the ready bit as the P305 project's driver does, bounded at 400 ms |
 | `chip_delay_us` | 65 | the delay for `rb_poll=0` |
 | `init_regs` | 0 | 1: write stock's `NAND_CR = 0x006fffff` and `BCH_INT_MASK = 0xf` at probe; 0: keep what the previous kernel left and warn if `NAND_CR` differs |
 

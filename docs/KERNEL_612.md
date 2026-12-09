@@ -1215,15 +1215,15 @@ CarPlay and the remaining hardware work. Nothing here has been started.
 
 **Constraints.** No serial console is available on the unit. The P2000 has
 one SD slot and it belongs to the MCU, so an SD-card root filesystem (as
-Limcet uses on their board) is not an option.
+the P305 project uses on its board) is not an option.
 
 **Mechanism and rollback (as understood, not re-verified).** The vendor USB
 updater, run by U-Boot, writes whole partitions from an update package; it is
 how the current custom firmware was flashed. Rollback is the original vendor
 package through the same updater. Rule: never write the bootloader partitions
 (S-Loader, U-boot, U-boot_back) or U-boot-Env. The updater resets userdata.
-To verify before any kernel flash: from the bootloader source (Limcet
-publishes it; our boot chain matches theirs), what triggers the updater and
+To verify before any kernel flash: from the bootloader source (the P305
+project publishes it; our boot chain matches that unit's), what triggers the updater and
 that it runs without a working kernel in flash. That has not been shown on
 this unit. With no console, a damaged bootloader would mean opening the unit.
 

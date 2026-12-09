@@ -59,7 +59,7 @@ Several kernel files are ports of GPL drivers from ArkMicro's Linux 4.19 SDK
 for the ARK1668, which contains code by ArkMicro, Hantro and Texas
 Instruments. The SDK was published by Wh1terat
 (<https://github.com/Wh1terat/linux-arkmicro>); my build reads its files from
-the copy kept by the Limcet P305 project
+the copy kept by yogihybo's P305 project (an independent open source project for the Limcet P305 unit, not affiliated with Limcet)
 (<https://github.com/yogihybo/linux-arkmicro>, pinned commit), which also
 carries that project's own changes. Neither repository has a top-level licence
 file, but the code is kernel code: the kernel in both carries the Linux

@@ -5,7 +5,7 @@
 > the unit's original firmware as userspace, which is not part of this
 > repository; "stock" and "vendor" below mean that original firmware.
 
-Goal: replace the vendor Linux 3.4 kernel on the unit with the ArkMicro 4.19 SDK, Limcet copy
+Goal: replace the vendor Linux 3.4 kernel on the unit with the ArkMicro 4.19 SDK, P305 project copy
 (github.com/yogihybo/linux-arkmicro, pinned commit `fee2b89e`), installed, running
 the product userspace. A later port of the result to 6.1 is a possible follow-on,
 so our changes stay small, documented patches plus device tree.
@@ -15,8 +15,8 @@ Stage-by-stage results and commands are in
 [MCU](vendor-system/MCU.md). Inventories behind this plan (2026-11-19, local, ignored):
 `validation/userspace-kernel-inventory-20261119/inventory.md` (what the stock
 userspace needs from the kernel, from the byte-stock `rootfs.img`) and
-`validation/limcet-419-survey-20261119/survey.md` (what Limcet's tree provides
-and has shown on their P305).
+`validation/limcet-419-survey-20261119/survey.md` (what the P305 project's tree provides
+and has shown on its unit).
 
 ## Proven on this unit under 4.19
 
@@ -33,9 +33,13 @@ with a BusyBox initramfs:
 | MCU | receive-only uart2 (patch 0005): keys, status, reverse; `tx` 0 |
 | Reverse input | GPIO 5 (active low) follows the MCU's 13/13 bit1 by about 450 ms |
 
-## What Limcet has shown (their P305, same SoC and boot chain)
+## What the P305 project has shown (same SoC and boot chain)
 
-From their documents, mostly a user's verbal confirmations in a test diary:
+The P305 project is yogihybo's independent open source project for the
+Limcet P305 unit, like mine for the P2000. It is not Limcet's and does not
+speak for Limcet.
+
+From the project's documents, mostly a user's verbal confirmations in a test diary:
 stock MsnCoreApp/`sink`/`blueware` run on 4.19 with a swapped NXP 6.2.4
 `libGAL` and their own galcore; the LCD after adding the 3.4 framebuffer
 ioctls; H.264 decode with Android Auto video; ALSA audio; Wi-Fi AP with
@@ -51,7 +55,7 @@ Leads and traps from the survey:
   nothing feeds it. Any image enabling it must feed `/dev/watchdog` or patch
   the probe. Our image keeps it disabled, so there is no restart path yet.
 - Their tree carries a vendor `galcore.ko` 5.0.11.28018 built for 4.19.192, the
-  same version as the stock `libGAL`, never used by Limcet. If it loads with a
+  same version as the stock `libGAL`, never used by the P305 project. If it loads with a
   matching config, the unmodified stock GPU and DirectFB libraries may run.
 - Their committed `ark1668_defconfig` is not the configuration they booted.
 
@@ -85,7 +89,7 @@ over USB since 6.2, the Hantro V4L2 decoder is mature, and the vendor drivers th
 stock userspace needs (ARK framebuffer ioctls, `hx170dec`/`memalloc`, galcore, the
 iAP2 gadget, ARK audio, the NAND controller) port to it with less API churn than
 to later kernels. Mainline does not support the ARK1668 itself; that support
-comes from the ArkMicro 4.19 tree (Limcet copy). 4.19 remains the working reference for what the
+comes from the ArkMicro 4.19 tree (P305 project copy). 4.19 remains the working reference for what the
 hardware and the stock userspace need.
 
 A Linux 6.12 spike checks this on the unit: [`kernel-boot/k612/`](../kernel-boot/k612/README.md)
