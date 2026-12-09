@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <yonigozman@mac.lan>
+Date: Thu, 10 Dec 2026 10:41:00 +1100
+Subject: [PATCH 9/9] OpenP2000 0.2.0: the version the About page shows by
+ default
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ native/crates/livi-ui/examples/openp2000_simulator.rs | 6 +++---
+ platform/p2000/build.sh                               | 2 +-
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 869600e9..643501cd 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -2073,7 +2073,7 @@ fn reverse_checks(
+ 
+ /// What Settings > System > About says about this build: LIVI's credits and
+ /// version from the crate, OpenP2000's own version (`OPENP2000_VERSION`, default
+-/// 0.1.0), our commit and its date from `platform/p2000/build.sh`
++/// 0.2.0), our commit and its date from `platform/p2000/build.sh`
+ /// (`OPENP2000_BUILD_SHA`, `OPENP2000_BUILD_DATE`; "dev" and a dash without), and
+ /// the placeholder source address (`OPENP2000_SOURCE_URL`, see `view.rs`).
+ fn about_facts() -> livi_ui_model::settings::view::Facts {
+@@ -2087,7 +2087,7 @@ fn about_facts() -> livi_ui_model::settings::view::Facts {
+         version: env!("CARGO_PKG_VERSION").into(),
+         sha: option_env!("OPENP2000_BUILD_SHA").unwrap_or("dev").into(),
+         build_date: option_env!("OPENP2000_BUILD_DATE").unwrap_or_default().into(),
+-        openp2000_version: option_env!("OPENP2000_VERSION").unwrap_or("0.1.0").into(),
++        openp2000_version: option_env!("OPENP2000_VERSION").unwrap_or("0.2.0").into(),
+         openp2000_copyright: match year.filter(|y| *y > "2026") {
+             Some(y) => format!("© 2026–{y} Yoni Gozman (OpenP2000)"),
+             None => "© 2026 Yoni Gozman (OpenP2000)".into(),
+@@ -2159,7 +2159,7 @@ fn about_checks(
+     assert_eq!(value("Wi-Fi network").as_deref(), Some("OpenP2000-CIC"));
+     assert_eq!(value("Uptime").as_deref(), Some("2 h 5 min"));
+     assert!(c.borrow().rows.iter().any(|r| r.value.contains("Lasse Heitgres")), "the LIVI credit stays");
+-    assert_eq!(value("OpenP2000").map(|v| v.starts_with("0.1.0")), Some(true), "OpenP2000's own version");
++    assert_eq!(value("OpenP2000").map(|v| v.starts_with("0.2.0")), Some(true), "OpenP2000's own version");
+     assert_eq!(value("LIVI").as_deref(), Some(env!("CARGO_PKG_VERSION")), "LIVI's version beside it");
+     assert_eq!(value("Copyright").as_deref(), Some("© 2026 Yoni Gozman (OpenP2000)"));
+     assert!(value("LIVI copyright").is_some_and(|v| v.contains("Lasse Heitgres")));
+diff --git a/platform/p2000/build.sh b/platform/p2000/build.sh
+index ac3b229e..a9d8cc15 100644
+--- a/platform/p2000/build.sh
++++ b/platform/p2000/build.sh
+@@ -15,7 +15,7 @@ build_sha=${OPENP2000_BUILD_SHA:-$(git -C "$source" rev-parse --short=8 HEAD 2>/
+ if [ -z "${OPENP2000_BUILD_SHA:-}" ] && [ -n "$build_sha" ] && [ -n "$(git -C "$source" status --porcelain 2>/dev/null)" ]; then build_sha=$build_sha-dirty; fi
+ build_date=${OPENP2000_BUILD_DATE:-$(git -C "$source" log -1 --format=%cs 2>/dev/null || true)}
+ # OpenP2000's own version (LIVI's crate versions stay untouched for rebasing).
+-openp2000_version=${OPENP2000_VERSION:-0.1.0}
++openp2000_version=${OPENP2000_VERSION:-0.2.0}
+ # Source address shown in About. PLACEHOLDER: OpenP2000's own repository does not
+ # exist yet; change this default (the one place besides the code fallback) then.
+ openp2000_source_url=${OPENP2000_SOURCE_URL:-https://github.com/gozmanyoni/OpenP2000}

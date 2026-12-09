@@ -1,9 +1,9 @@
 # The OpenP2000 fork of LIVI as patches
 
-`openp2000-0001` to `openp2000-0008` are the whole OpenP2000 fork of LIVI
+`openp2000-0001` to `openp2000-0009` are the whole OpenP2000 fork of LIVI
 (https://github.com/f-io/LIVI, by Lasse Heitgres and the LIVI authors, GPL-3.0-or-later)
-as eight topic commits on upstream LIVI `6f08c8c8` (2026-12-09). They are written with
-`git format-patch 6f08c8c8` from the fork branch `openp2000/upstream-6f08c8c8`; do not edit
+as nine topic commits on upstream LIVI `6f08c8c8` (2026-12-09). They are written with
+`git format-patch --zero-commit --no-signature 6f08c8c8` from the fork branch `openp2000/upstream-6f08c8c8`; do not edit
 them by hand.
 
 ```bash
@@ -21,6 +21,7 @@ git am /path/to/patches-proposed/openp2000-*.patch
 | 0006 | The P2000 UI binary (`openp2000_simulator`) and its checks |
 | 0007 | NOTICE, README and docs |
 | 0008 | Raspberry Pi 5 install and trial scripts |
+| 0009 | OpenP2000 0.2.0: the version the About page shows by default |
 
 The rebase onto `6f08c8c8`, what changed and what was checked: `../livi-upstream-rebase-20261210.md`.
 The earlier series (aec, audio, core, knob, mic, mu, rt, st and ui patches on the older base `e7b20b81`)
