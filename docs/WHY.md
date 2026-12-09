@@ -49,8 +49,11 @@ build and change.
 - Studied the boot chain, the NAND layout and the serial protocol of the
   vehicle MCU, for interoperability. The findings are written up as
   descriptions in [vendor-system/](vendor-system/README.md).
-- Brought up Linux 4.19 on the unit from ArkMicro's public GPL SDK, as a
-  first stage ([KERNEL_419.md](KERNEL_419.md)).
+- Brought up Linux 4.19 on the unit as a first stage, from the kernel in
+  ArkMicro's SDK as published on GitHub by Wh1terat (built from the Limcet
+  project's copy, which carries their changes). The SDK has no licence file
+  of its own; its Linux kernel carries the kernel's GPL-2.0 `COPYING` file
+  ([KERNEL_419.md](KERNEL_419.md), [PROVENANCE](../kernel-boot/PROVENANCE.md)).
 - Moved to Linux 6.12 from kernel.org, with my own and ported drivers:
   display, NAND, USB, sound, the hardware video decoder, Wi-Fi and Bluetooth
   ([KERNEL_612.md](KERNEL_612.md),
