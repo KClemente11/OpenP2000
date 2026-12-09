@@ -4,7 +4,9 @@ Offline work: nothing here has run on the unit, nothing was sent to it. Labels a
 `research/webui/README.md`: **[V]** verified here, **[I]** inference, **[U]** unknown until the unit.
 
 **2026-12-09: the first start on the unit failed (`nice: not found`). Finding, fix and what to check on
-the car are in the last section; the text below is corrected where it was wrong.**
+the car are in a section near the end; the text below is corrected where it was wrong. Later the same
+day the owner found the page working and its EQ test answering "backend not available": see the last
+section.**
 
 ## What it is
 
@@ -48,13 +50,14 @@ the car are in the last section; the text below is corrected where it was wrong.
   as in `research/webui/README.md` section 4 [V host tests].
 - **DSP writes need a separate switch**: the server is started with `--write-file /etc/openp2000/dsp-eq.enable`
   (inside the root), checked **at every request**: without the file, `POST /api/dsp/*` returns 403 and the
-  page greys the controls out; creating or removing the file needs no restart. Never `--write`. The DSP and
-  test-signal tools are passed only if present in `/run/p2000-modules/bin/`. The server never opens a
+  page greys the controls out; creating or removing the file needs no restart. Never `--write`. The DSP
+  tool is passed only if present in `/run/p2000-modules/bin/`, the test-signal tool only if present in the
+  root (`/usr/lib/openp2000/openp2000-testsignal`). The server never opens a
   socket to the MCU itself; only `openp2000-dsp` does, and only on a write request [V test:
   `test_write_switch_file_is_checked_at_every_request`].
 - No secrets served or logged: the server has no code path opening `config.json`, `hostapd.conf`,
   `udhcpd.conf`, `/carry` or ssh files (the shell test greps for it); logs come from an allowlist and lines
-  naming a secret are withheld. No `system()`/`popen()`; the only child is the DSP tool with server-built argv.
+  naming a secret are withheld. No `system()`/`popen()`; the only children are the DSP tool and the test-signal tool, with server-built argv.
 - Off by default: the image ships no `webui.conf` and no `dsp-eq.enable` (checked in `check-inside.sh`).
 
 ## Footprint [I]
@@ -81,7 +84,7 @@ first-picture path by construction; its effect on a running session is to be mea
 1. `chroot /proc/1/root` from the root: worked on the unit on 2026-12-09 (the boot hook's start reached the
    outside and wrote its timing lines there). Running under the initramfs BusyBox: **failed there** (`nice`),
    fixed and now tested, see the last section.
-2. The test-signal helper (`openp2000-testsignal`) and `POST /api/measure` are still open items of the prototype.
+2. The test-signal helper was added on 2026-12-09 (last section). `POST /api/measure` is still open.
 3. The page shows the code to anyone looking at the screen; it is a pairing aid, not a password, but the
    lockout and per-start code are what protect the writes (which are off without `dsp-eq.enable` anyway).
 4. The on-screen DSP page's own gate (`dsp-eq.enable`) is another agent's: the web part only reads the file.
@@ -178,3 +181,71 @@ wget -q -S -O /dev/null http://192.168.43.1/ 2>&1 | head -n 1          # HTTP/1.
 From a Mac on the unit's Wi-Fi: `dns-sd -G v4 openp2000.local` (192.168.43.1), `curl -sI http://openp2000.local/`
 (200). On the phone: `http://openp2000.local`, then the pairing code from the Settings page. On the
 screen: Settings > System > Web interface shows Status `On`, both addresses and the code.
+
+## 2026-12-09: the test signal (`openp2000-testsignal`)
+
+**Seen on the car** (owner): the page works; the EQ test answers "backend not available". The server passed
+`--tone` only if `openp2000-testsignal` existed, and the only one ever written was the host mock.
+
+Everything below is built and tested offline. **Nothing was installed on the unit; no sound has come out of
+the car.**
+
+### Design
+
+- `webui/src/testsignal.c`, a static 46 KB ARM binary from `webui/build-armv7.sh`, installed by
+  `rootfs/build.sh` and `rootfs/rebin.sh` as `/usr/lib/openp2000/openp2000-testsignal`. In the root, not in
+  the kernel's modules image (about 100 KB spare there). The server, outside, runs it by path:
+  `--tone /newroot/usr/lib/openp2000/openp2000-testsignal`.
+- It generates the samples itself (48 kHz S16 stereo, both channels equal; pink noise or a 20 Hz-20 kHz
+  logarithmic sweep) and pipes them to the root's `/usr/bin/pacat`, after `chroot /newroot` with
+  `XDG_RUNTIME_DIR=/run/user/0` and the pulse socket: the same sound server and default sink (`ark_dac`) as
+  CarPlay's audio. No new Debian package (`pacat` and `pactl` are in the NAND root).
+- The request returns after about 0.3 s; a detached process plays. It resets the scheduling it inherits
+  from the server (`SCHED_IDLE`, nice 19, the 8 MiB data limit, now a soft limit only), which would starve
+  a player.
+
+### Limits
+
+| What | Value |
+| --- | --- |
+| Level | RMS at most -20 dBFS (0 dBFS = full-scale square wave), whatever is asked; no sample above -6 dBFS; the sweep peaks at -17 dBFS. 0.1 s fade in and out |
+| Duration | at most 30 s (the page asks 20 s, the live measurement 14 s) |
+| Ends without the server | the generator's sample count and wall-clock deadline (seconds + 3), the player's `alarm(seconds + 5)`, the generator's `alarm(seconds + 8)`, `PR_SET_PDEATHSIG` on the player |
+| Stop | the page's Stop button; a new signal replaces the old one; `stop web` ends it |
+| Calls | refused while anything records from the sound server (`pactl list short source-outputs`: call, Siri) or the call canceller runs; stopped when the canceller starts |
+| Never | no volume read or set, nothing sent to the MCU, no file written but its pid file in `/run` |
+
+Not covered: Siri starting during a signal is not detected (only the call canceller is polled), and the
+signal mixes with whatever is playing.
+
+### The page
+
+- Without the tool: "Test signal not available on this build", buttons disabled (`/api/info` has `tone`);
+  the endpoint answers 503 with the same words. A refusal is shown with its message.
+- **Offered**: "Play pink noise (20 s)" and Stop, "Add a recording" (analysed in the browser). The sweep is in
+  the API only. No per-channel signal.
+- **Needs a secure context** (not on plain http): "Measure this position" with the phone's microphone.
+- **Still broken, found by reading the code, not part of this change**: the page's Equaliser card, "Propose
+  EQ" and Apply/Keep/Reset/Undo call `openp2000-dsp --json get|set|save|reset`. The shipped
+  `tools/openp2000-dsp.c` has no such interface (only the host mock does), so on the unit they fail
+  ("backend gave no valid answer"; "Propose EQ" says "No equaliser to fill."). The on-screen Equalizer page
+  is not affected.
+
+### Tests
+
+| What | Result |
+| --- | --- |
+| `make -C kernel-boot/k612/webui test`: `tests/test_testsignal.py` (format, level, duration, pink slope, stop, deadlines, call and microphone refusal; fake pacat) and `tests/test_webui.py` (the real tool behind the server, tool absent) | 12 node, 24 server, 12 tool tests pass |
+| `rootfs/test-webui-outside.sh` under the initramfs BusyBox, with `--cap-add SYS_NICE`, with native and with the ARM binaries (emulated) | all pass. Without the capability docker cannot lower the server's nice value again and the scheduling-policy check fails |
+| `rootfs/test-webui-service.sh` | pass |
+| `rootfs/check-inside.sh` on a root made by `rebin.sh`: fails without the tool; plays through a real PipeWire with null ARK nodes (linked to `ark_dac`, stop, self-end, refusals) | 0 failed checks (stick root only; `rootfs-nand/build.sh` not run) |
+
+### To check on the car after the next flash (owner's approval first)
+
+1. Volume low. Settings > System > Web interface on, pair, Sound tab: "Play pink noise" is audible for
+   20 s; Stop ends it at once.
+2. With CarPlay connected and idle it is **not** refused with "the microphone is in use" (something that
+   records permanently would block every test).
+3. During a phone call and during Siri it is refused; a call arriving during the noise stops it.
+4. No dropouts in it or in CarPlay audio; `pidof pacat` is empty afterwards.
+5. Which source the car's amplifier must be on for the SoC's DAC to be heard.

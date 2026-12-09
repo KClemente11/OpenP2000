@@ -21,8 +21,8 @@ Confirmed on the car:
 - Headlight night mode and the kernel boot splash.
 - Recovery of the original kernel from a USB stick (run once).
 - Graphic equalizer (16 bands) sending to the MCU's DSP.
-- Web interface over plain http, switched on from Settings (its equalizer
-  test signal does not work yet).
+- Web interface over plain http, switched on from Settings (test signal built,
+  not yet confirmed; its equaliser controls do not work yet).
 
 Built, booted on the car, not yet confirmed working there:
 

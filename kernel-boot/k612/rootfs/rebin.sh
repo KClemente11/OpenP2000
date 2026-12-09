@@ -23,6 +23,8 @@
 #         OPENP2000_WEBUI_BIN (default kernel-boot/k612/webui/build/armv7/openp2000-webui, made by
 #                    sh webui/build-armv7.sh) is installed as /usr/lib/openp2000/openp2000-webui, 0755
 #                    root:root, whatever OVERLAY is; the script fails if it is missing.
+#         OPENP2000_TESTSIGNAL_BIN (default beside it, same build): the web page's test-signal tool,
+#                    /usr/lib/openp2000/openp2000-testsignal, installed and required the same way.
 #         OVERLAY (default 1; 0 = binaries only, which fails on a source with old names: the
 #                    renamed scripts would keep their old contents): the root-side files of
 #                    rootfs/files/ and the call echo canceller's helper and template
@@ -83,6 +85,9 @@ UIDIR=$(cd "$(dirname "$UIBIN")" && pwd); UINAME=$(basename "$UIBIN")
 WEBUI_BIN=${OPENP2000_WEBUI_BIN:-$K/webui/build/armv7/openp2000-webui}
 [ -f "$WEBUI_BIN" ] || { echo "no web page server $WEBUI_BIN (sh kernel-boot/k612/webui/build-armv7.sh, or OPENP2000_WEBUI_BIN=...)" >&2; exit 1; }
 WEBDIR=$(cd "$(dirname "$WEBUI_BIN")" && pwd); WEBNAME=$(basename "$WEBUI_BIN")
+TONE_BIN=${OPENP2000_TESTSIGNAL_BIN:-$K/webui/build/armv7/openp2000-testsignal}
+[ -f "$TONE_BIN" ] || { echo "no test-signal tool $TONE_BIN (sh kernel-boot/k612/webui/build-armv7.sh, or OPENP2000_TESTSIGNAL_BIN=...)" >&2; exit 1; }
+TONEDIR=$(cd "$(dirname "$TONE_BIN")" && pwd); TONENAME=$(basename "$TONE_BIN")
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 [ "$OUT" != "$SRC_DIR" ] || { echo "OUT is the source image's directory; choose a new one" >&2; exit 1; }
@@ -96,6 +101,7 @@ echo "source  $SRC_SQSH ($sum)"
 echo "bins    $BINS"
 echo "ui      $UIBIN"
 echo "webui   $WEBUI_BIN"
+echo "tone    $TONE_BIN"
 OVERLAY=${OVERLAY:-1}
 case "$OVERLAY" in 0|1) ;; *) echo "OVERLAY is 0 or 1" >&2; exit 1;; esac
 FILES_DIR=$HERE/files
@@ -105,8 +111,8 @@ AEC_DIR=$K/../../audio/aec3-spa/call-aec
 AEC_DIR=$(cd "$AEC_DIR" && pwd)
 # the renames the pinned 2026-11-24 source needs (rename step above); RENAMES=any accepts any list
 RENAMES=${RENAMES:-etc/openmmi opt/openmmi opt/openmmi/mrlivi-ui opt/openmmi/openmmi-keys usr/local/sbin/openmmi-call-aec usr/local/sbin/openmmi-carplay usr/local/sbin/openmmi-services}
-docker run --rm -v "$VOL":/w -v "$SRC_DIR":/src:ro -v "$BINS":/bins:ro -v "$UIDIR":/ui:ro -v "$WEBDIR":/webui:ro -v "$FILES_DIR":/files:ro -v "$AEC_DIR":/aec:ro \
-	-e OVERLAY="$OVERLAY" -e SRC="$(basename "$SRC_SQSH")" -e UINAME="$UINAME" -e WEBNAME="$WEBNAME" -e SQSH_COMP="$SQSH_COMP" -e SQSH_BLOCK="$SQSH_BLOCK" \
+docker run --rm -v "$VOL":/w -v "$SRC_DIR":/src:ro -v "$BINS":/bins:ro -v "$UIDIR":/ui:ro -v "$WEBDIR":/webui:ro -v "$TONEDIR":/tone:ro -v "$FILES_DIR":/files:ro -v "$AEC_DIR":/aec:ro \
+	-e OVERLAY="$OVERLAY" -e SRC="$(basename "$SRC_SQSH")" -e UINAME="$UINAME" -e WEBNAME="$WEBNAME" -e TONENAME="$TONENAME" -e SQSH_COMP="$SQSH_COMP" -e SQSH_BLOCK="$SQSH_BLOCK" \
 	-e RENAMES="$RENAMES" \
 	"$TOOLS" sh -ec '
 	cat > /w/manifest.py <<"EOF"
@@ -225,13 +231,14 @@ EOF
 			dir=$(dirname "$f"); od=$(oldof "$dir"); [ -d "/w/old/$od" ] && touch -r "/w/old/$od" "/w/root/$dir"
 		done < /w/overlay-paths.txt
 	fi
-	# the web page server, /usr/lib/openp2000/openp2000-webui (0755 root:root; the UI needs this exact
-	# path next to /usr/local/sbin/openp2000-services). Static and self-contained (the page is built in).
-	W=usr/lib/openp2000/openp2000-webui
-	[ ! -L "/w/root/$W" ] && [ ! -d "/w/root/$W" ] || { echo "webui: $W is a symlink or directory in the image" >&2; exit 1; }
+	# the web page server and its test-signal tool, /usr/lib/openp2000/ (0755 root:root; the UI needs
+	# the server at this exact path next to /usr/local/sbin/openp2000-services). Both are static and
+	# self-contained, and run from outside the root by path.
 	[ -f /w/root/usr/local/sbin/openp2000-services ] || { echo "webui: the image has no usr/local/sbin/openp2000-services" >&2; exit 1; }
-	if [ -f "/w/root/$W" ] && cmp -s /webui/$WEBNAME "/w/root/$W"; then echo "webui unchanged: $W"
-	else
+	webput() {	# SOURCE PATH
+		W=$2
+		[ ! -L "/w/root/$W" ] && [ ! -d "/w/root/$W" ] || { echo "webui: $W is a symlink or directory in the image" >&2; exit 1; }
+		if [ -f "/w/root/$W" ] && cmp -s "$1" "/w/root/$W"; then echo "webui unchanged: $W"; return 0; fi
 		if [ -f "/w/root/$W" ]; then what=replace; else
 			what=add; echo "$W" >> /w/overlay-newpaths.txt
 			acc=""; for c in usr lib openp2000; do
@@ -239,12 +246,14 @@ EOF
 				[ -d "/w/root$acc" ] || { install -d -m 0755 -o root -g root "/w/root$acc"; echo "${acc#/}" >> /w/overlay-newpaths.txt; }
 			done
 		fi
-		install -m 0755 -o root -g root /webui/$WEBNAME "/w/root/$W"
+		install -m 0755 -o root -g root "$1" "/w/root/$W"
 		echo "$W" >> /w/overlay-paths.txt
-		echo "$what 755 $(sha256sum /webui/$WEBNAME | cut -c1-64) $W" >> /w/overlay-list.txt
+		echo "$what 755 $(sha256sum "$1" | cut -c1-64) $W" >> /w/overlay-list.txt
 		[ ! -d "/w/old/usr/lib/openp2000" ] || touch -r /w/old/usr/lib/openp2000 /w/root/usr/lib/openp2000
 		touch -r /w/old/usr/lib /w/root/usr/lib
-	fi
+	}
+	webput /webui/$WEBNAME usr/lib/openp2000/openp2000-webui
+	webput /tone/$TONENAME usr/lib/openp2000/openp2000-testsignal
 	echo "root-side overlay ($(wc -l < /w/overlay-list.txt) files):"; sed "s/^/  /" /w/overlay-list.txt
 	(cd $O && sha256sum $(ls | grep -v "^MANIFEST") > MANIFEST.sha256 && chmod 0644 MANIFEST.sha256 && chown root:root MANIFEST.sha256)
 	touch -r "/w/old/$(oldof opt/openp2000)" $O
@@ -294,6 +303,7 @@ docker rm "$TAG-a" >/dev/null
 	echo "bins      $BINS"
 	echo "ui        $UIBIN"
 	echo "webui     $WEBUI_BIN sha256 $(shasum -a 256 "$WEBUI_BIN" | cut -d" " -f1) (-> /usr/lib/openp2000/openp2000-webui)"
+	echo "tone      $TONE_BIN sha256 $(shasum -a 256 "$TONE_BIN" | cut -d" " -f1) (-> /usr/lib/openp2000/openp2000-testsignal)"
 	echo "squashfs  $(wc -c < "$OUT/p2000-root.sqsh" | tr -d ' ') bytes, $SQSH_COMP -b $SQSH_BLOCK -noappend -all-root"
 	echo "sha256    $(cut -d' ' -f1 "$OUT/p2000-root.sqsh.sha256")"
 	echo "binaries (new MANIFEST.sha256):"; sed 's/^/  /' "$OUT/openp2000-binaries.sha256"

@@ -8,7 +8,7 @@
 #   docker run --rm --network none -v "$PWD":/w:ro -w /w p2000-k419:0.3 \
 #     sh kernel-boot/k612/rootfs/test-webui-outside.sh          (the real test)
 #   sh kernel-boot/k612/rootfs/test-webui-outside.sh             (any host: the host mode)
-#   ... test-webui-outside.sh [path/to/openp2000-webui]          (a server built elsewhere)
+#   ... test-webui-outside.sh [openp2000-webui [openp2000-testsignal]]   (built elsewhere)
 #
 # Real mode (root, Linux, the image's /opt/busybox-armel/bin/busybox runs): a chroot laid out
 # like the initramfs (/bin = that BusyBox and its applet links, /newroot = a root with the
@@ -17,7 +17,8 @@
 # The applet list is also compared with initramfs/busybox-applets.txt (from the unit).
 # Host mode (no such BusyBox, or no chroot): the same checks with the host's tools, but only
 # those named in initramfs/busybox-applets.txt, as the script's whole search path.
-# The server is built here from webui/ (cc, static in real mode) unless a path is given.
+# The server and its test-signal tool are built here from webui/ (cc, static in real mode) unless
+# paths are given. The tool is run by the server, with a fake pacat and pactl in /newroot: no sound.
 # Nothing is sent anywhere: the server listens on 127.0.0.1. Exit status = failed checks.
 HERE=$(cd "$(dirname "$0")" && pwd)
 K=$(cd "$HERE/.." && pwd)
@@ -83,20 +84,39 @@ else
 		env -i "PATH=$O/bin" "OPENP2000_SERVICES_PATH=$O/bin" OPENP2000_ALLOW_NONROOT=1 "OPENP2000_WEB_LISTEN=127.0.0.1:$PORT" \
 			"OPENP2000_WEB_ROOT=$O/newroot" "OPENP2000_SERVICES_RUN=$O/run/openp2000-services" "OPENP2000_WEB_RUN=$O/run/openp2000-webui" \
 			"OPENP2000_WEB_LOG=$O/run/openp2000-webui.log" "OPENP2000_BOOT_TIMES=$O/run/p2000-boot-times" \
-			"OPENP2000_KMOD_BIN=$O/run/p2000-modules/bin" "$O/bin/sh" "$O/newroot/usr/local/sbin/openp2000-services" "$@"
+			"OPENP2000_KMOD_BIN=$O/run/p2000-modules/bin" "OPENP2000_TESTSIGNAL_RUN=$O/run" "$O/bin/sh" "$O/newroot/usr/local/sbin/openp2000-services" "$@"
 	}
 	RUNP=$O/run
 fi
 [ -e "$O/bin/nice" ] && bad "the outside has nice: this test would not have caught the failure" || ok "no nice outside, as on the unit"
 
 WEB=$O/newroot/usr/lib/openp2000/openp2000-webui
-if [ -n "${1:-}" ]; then cp "$1" "$WEB" || exit 1
-else
+TONE=$O/newroot/usr/lib/openp2000/openp2000-testsignal
+if [ -z "${2:-}" ]; then
 	mkdir -p "$T/w" && cp -R "$K/webui/src" "$K/webui/ui" "$K/webui/tools" "$K/webui/Makefile" "$T/w/" &&
-		make -s -C "$T/w" B="$T/w/out" LDFLAGS="$CFLAGS_X" > "$T/make.log" 2>&1 && cp "$T/w/out/openp2000-webui" "$WEB" ||
+		make -s -C "$T/w" B="$T/w/out" LDFLAGS="$CFLAGS_X" > "$T/make.log" 2>&1 ||
 		{ cat "$T/make.log"; echo "FAIL  the server does not build here"; exit 1; }
 fi
-chmod 755 "$WEB"; cp "$WEB" "$T/webui.good"
+cp "${1:-$T/w/out/openp2000-webui}" "$WEB" && cp "${2:-$T/w/out/openp2000-testsignal}" "$TONE" || exit 1
+chmod 755 "$WEB" "$TONE"; cp "$WEB" "$T/webui.good"
+# the fake player: records what it was given, then stays (as a player of a long signal would)
+N=$O/newroot
+mkdir -p "$N/usr/bin" "$N/run/user/0/pulse" "$N/tmp" "$N/bin" "$N/dev"
+: > "$N/run/user/0/pulse/native"
+if [ $MODE = real ]; then
+	cp "$BB" "$N/bin/busybox"
+	for a in sh cat sleep; do ln -s busybox "$N/bin/$a"; done
+	mknod -m 666 "$N/dev/null" c 1 3
+fi
+cat > "$N/usr/bin/pacat" << 'EOF'
+#!/bin/sh
+R=${0%/usr/bin/pacat}
+echo "$$" > "$R/tmp/pacat.pid"
+echo "$* $XDG_RUNTIME_DIR $PULSE_SERVER" > "$R/tmp/pacat.args"
+exec sleep 60
+EOF
+printf '#!/bin/sh\nexit 0\n' > "$N/usr/bin/pactl"
+chmod 755 "$N/usr/bin/pacat" "$N/usr/bin/pactl"
 ok "server in /newroot/usr/lib/openp2000 ($(wc -c < "$WEB" | tr -d ' ') bytes)"
 
 CONF=$O/newroot/var/lib/openp2000/webui.conf
@@ -111,6 +131,21 @@ try:
     print(c.getresponse().status)
 except Exception:
     print("000")' "$PORT" "$1" "$2"; }
+# tone SIGNAL SECONDS: pair, ask for the test signal; prints "status body"
+tone() { python3 -I -c '
+import sys, json, http.client
+port, code, sig, secs = int(sys.argv[1]), sys.argv[2], sys.argv[3], int(sys.argv[4])
+def req(path, body, h):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+    c.request("POST", path, json.dumps(body), dict(h, **{"Content-Type": "application/json"}))
+    r = c.getresponse()
+    return r.status, r.getheader("set-cookie"), r.read().decode()
+st, ck, text = req("/api/pair", {"code": code}, {})
+h = {"Cookie": ck.split(";")[0], "X-CSRF-Token": json.loads(text)["csrf"]}
+st, _, text = req("/api/dsp/test", {"signal": sig, "seconds": secs, "level_dbfs": -10}, h)
+print(st, text.strip())' "$PORT" "$(cat "$O/run/openp2000-webui/pair-code")" "$1" "$2"; }
+# running PID: alive and not a zombie
+running() { [ -r "/proc/$1/stat" ] && [ "$(sed 's/.*) //' "/proc/$1/stat" | cut -c1)" != Z ] || { [ ! -d /proc/self ] && kill -0 "$1" 2> /dev/null; }; }
 notfound() { cat "$T"/out.* "$O/run/openp2000-webui.log" 2> /dev/null | grep -i 'not found\|applet\|unknown option\|invalid option\|illegal option'; }
 mode() { ls -ld "$1" 2> /dev/null | cut -c1-10; }
 
@@ -175,6 +210,42 @@ cp "$T/webui.good" "$WEB"
 svc start web > "$T/out.14" 2>&1; rc=$?
 [ $rc = 0 ] && alive_pid && [ ! -e "$O/run/openp2000-webui/error" ] && ok "a good start afterwards clears the error" || bad "restart after a failure: rc $rc: $(cat "$T/out.14")"
 svc stop web > "$T/out.15" 2>&1
+
+echo "== the test signal, started by the server outside the root"
+: > "$O/newroot/etc/openp2000/dsp-eq.enable"
+svc start web > "$T/out.16" 2>&1
+r=$(tone pink 30)
+case $r in '200 {"ok":true,"playing":{"signal":"pink","level_dbfs":-20,"seconds":30}}') ok "POST /api/dsp/test: playing, held to -20 dBFS" ;; *) bad "test signal: $r" ;; esac
+pp=$(cat "$N/tmp/pacat.pid" 2> /dev/null)
+[ -n "$pp" ] && running "$pp" && ok "the player runs (pid $pp) while the request is answered" || bad "no player"
+grep -q -- '--playback --raw --format=s16le --rate=48000 --channels=2 .*/run/user/0 unix:/run/user/0/pulse/native' "$N/tmp/pacat.args" &&
+	ok "pacat gets raw 48 kHz S16 stereo and the root's sound server" || bad "pacat arguments: $(cat "$N/tmp/pacat.args" 2> /dev/null)"
+if [ $MODE = real ] && [ -r "/proc/$pp/stat" ]; then
+	ni=$(sed 's/.*) //' "/proc/$pp/stat" | cut -d' ' -f17); pol=$(sed 's/.*) //' "/proc/$pp/stat" | cut -d' ' -f39)
+	[ "$pol" = 0 ] && ok "the player does not inherit the server's SCHED_IDLE" || bad "player scheduling policy $pol"
+	# (nice goes back to 0 only with CAP_SYS_NICE: the unit's root has it, docker's does not)
+	cap=$(sed -n 's/^CapEff:[[:space:]]*//p' /proc/self/status)
+	if [ $((0x$cap >> 23 & 1)) = 1 ]; then [ "$ni" = 0 ] && ok "nor its nice 19" || bad "player nice $ni"
+	else echo "(player nice $ni: no CAP_SYS_NICE here; with --cap-add SYS_NICE this is checked)"; fi
+fi
+r=$(tone stop 1); sleep 0.3
+case $r in '200 {"ok":true,"playing":null}') running "$pp" && bad "the player survived stop" || ok "stop ends the player" ;; *) bad "stop: $r" ;; esac
+r=$(tone sweep 30); pp=$(cat "$N/tmp/pacat.pid")
+svc stop web > "$T/out.17" 2>&1; sleep 0.3
+running "$pp" && bad "the player survived 'stop web'" || ok "stop web ends a playing signal"
+svc start web > "$T/out.18" 2>&1
+r=$(tone pink 1); pp=$(cat "$N/tmp/pacat.pid")
+kill -9 "$(cat "$PIDF")" 2> /dev/null; sleep 6
+running "$pp" && bad "the player outlived its limit with the server dead" || ok "server killed: a 1 s signal still ends by itself"
+[ -e "$O/run/openp2000-testsignal.pid" ] && bad "pid file left behind" || ok "no pid file left"
+svc stop web > "$T/out.19" 2>&1
+mv "$TONE" "$T/tone.hold"
+svc start web > "$T/out.20" 2>&1
+r=$(tone pink 5)
+case $r in '503 {"error":"Test signal not available on this build"}') ok "without the tool: 503, said in words" ;; *) bad "without the tool: $r" ;; esac
+svc stop web > "$T/out.21" 2>&1
+mv "$T/tone.hold" "$TONE"
+rm -f "$O/newroot/etc/openp2000/dsp-eq.enable"
 
 echo "== no command was missing"
 if notfound > "$T/missing"; then bad "a command or option is missing outside: $(tr '\n' '|' < "$T/missing")"; else ok "no 'not found' in any output or in the server's log"; fi

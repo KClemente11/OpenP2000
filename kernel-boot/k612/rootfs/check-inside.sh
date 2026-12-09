@@ -333,6 +333,10 @@ i=0; while [ $i -lt 60 ] && ! { linked ark_dac '<- chk-play:' && linked ark_adc 
 linked ark_dac '<- chk-play:' && ok "playback stream linked to ark_dac (after ${i} s)" || { pw-link -l 2>&1 | sed 's/^/      /'; bad "playback stream not linked to ark_dac"; }
 linked ark_adc '-> chk-mic:' && ok "capture stream without a device linked to ark_adc (the default source)" || { pw-link -l 2>&1 | sed 's/^/      /'; bad "capture stream not linked to ark_adc"; }
 [ "$(pactl info 2>/dev/null | sed -n 's/^Default Source: //p')" = ark_adc ] && ok "default source is ark_adc, not ark_dac.monitor" || bad "default source: $(pactl info 2>/dev/null | grep 'Default Source')"
+TS=/usr/lib/openp2000/openp2000-testsignal
+if [ -x $TS ]; then
+	$TS --json pink --seconds 2 > /tmp/ts-mic.out 2>&1; [ $? = 6 ] && grep -q mic_in_use /tmp/ts-mic.out && ok "test signal refused while something records" || bad "test signal beside a recording: $(cat /tmp/ts-mic.out)"
+fi
 echo "-- call echo canceller (call-echo-cancel-ship.md): started per call by the helper, alone beside the services"
 if [ -f /usr/local/sbin/openp2000-call-aec ]; then
 	H=/usr/local/sbin/openp2000-call-aec
@@ -341,6 +345,9 @@ if [ -f /usr/local/sbin/openp2000-call-aec ]; then
 	OPENP2000_CALL_AEC_WAIT_DS=300 $H start > /tmp/aec-start.out 2>&1 && ok "openp2000-call-aec start (default settings)" || { cat /tmp/aec-start.out; tail -n 5 /run/user/0/openp2000-call-aec.log; bad "openp2000-call-aec start"; }
 	pactl list short sources | awk '$2 == "p2000_mic"' | grep -q . && ok "p2000_mic listed during the call" || bad "p2000_mic not listed"
 	grep -q 'p2000.profile = aecm' /run/user/0/openp2000-call-aec.conf && ok "profile aecm by default (call-audio.conf)" || bad "default profile"
+	if [ -x $TS ]; then
+		$TS --json pink --seconds 2 > /tmp/ts-call.out 2>&1; [ $? = 6 ] && grep -q call_active /tmp/ts-call.out && ok "test signal refused during a call" || bad "test signal during a call: $(cat /tmp/ts-call.out)"
+	fi
 	$H stop; sleep 1
 	pactl list short sources | awk '$2 == "p2000_mic"' | grep -q . && bad "p2000_mic survives stop" || ok "stop removes p2000_mic"
 	OPENP2000_CALL_AEC_PROFILE=aecm OPENP2000_CALL_AEC_WAIT_DS=300 $H start > /tmp/aec-start2.out 2>&1 && grep -q 'p2000.profile = aecm' /run/user/0/openp2000-call-aec.conf && ok "profile aecm by OPENP2000_CALL_AEC_PROFILE, no rebuild" || { cat /tmp/aec-start2.out; bad "profile aecm"; }
@@ -348,6 +355,17 @@ if [ -f /usr/local/sbin/openp2000-call-aec ]; then
 	pgrep -f 'pipewire -c' > /dev/null && bad "a canceller is left after stop" || ok "no canceller process after stop"
 fi
 kill $cp_play $cp_mic 2>/dev/null; wait $cp_play $cp_mic 2>/dev/null
+if [ -x $TS ]; then
+	echo "-- web page test signal through the real PipeWire (pacat, to the null ark_dac)"
+	i=0; while [ $i -lt 30 ] && pactl list short source-outputs | grep -q .; do sleep 1; i=$((i + 1)); done
+	$TS --json pink --seconds 30 > /tmp/ts.out 2>&1 && grep -q '"level_dbfs":-20' /tmp/ts.out && ok "test signal starts: $(cat /tmp/ts.out)" || bad "test signal does not start: $(cat /tmp/ts.out)"
+	i=0; while [ $i -lt 30 ] && ! linked ark_dac '<- openp2000-testsignal:'; do sleep 1; i=$((i + 1)); done
+	linked ark_dac '<- openp2000-testsignal:' && ok "its stream is linked to ark_dac" || { pw-link -l 2>&1 | sed 's/^/      /'; bad "test signal not linked to ark_dac"; }
+	$TS --json stop > /tmp/ts-stop.out 2>&1; sleep 1
+	! pgrep -x pacat > /dev/null && ! pgrep -f 'openp2000-testsignal --json' > /dev/null && ok "stop leaves no process" || bad "test signal processes left after stop"
+	$TS --json sweep --seconds 2 > /tmp/ts2.out 2>&1; sleep 8
+	grep -q '"ok":true' /tmp/ts2.out && ! pgrep -x pacat > /dev/null && [ ! -e /run/openp2000-testsignal.pid ] && ok "a 2 s sweep ends by itself" || bad "sweep did not end: $(cat /tmp/ts2.out)"
+fi
 sleep 2
 [ -z "$(ls -A /root/.local/state/wireplumber 2>/dev/null)" ] && ok "wireplumber wrote no state files" || bad "wireplumber state files: $(ls /root/.local/state/wireplumber)"
 $S stop > /dev/null 2>&1
@@ -391,16 +409,29 @@ echo "== web page (research/webui-integration.md): in the image, off by default,
 if [ -x /usr/lib/openp2000/openp2000-webui ]; then
 	ok "/usr/lib/openp2000/openp2000-webui present ($(wc -c < /usr/lib/openp2000/openp2000-webui) bytes)"
 	# the image has no readelf: read the ELF header with od (little-endian, 32-bit)
-	w=/usr/lib/openp2000/openp2000-webui
 	elf_u() { od -An -t"u$2" -j"$1" -N"$2" "$w" | tr -d ' '; }
-	elf_id=$(od -An -tx1 -N5 "$w" | tr -d ' ')
-	[ "$elf_id" = 7f454c4601 ] && [ "$(elf_u 18 2)" = 40 ] && ok "an ARM binary (ELF32, e_machine 40)" || bad "openp2000-webui is not an ARM binary: ident $elf_id machine $(elf_u 18 2)"
-	# static: no PT_INTERP (3) and no PT_DYNAMIC (2) program header
-	phoff=$(elf_u 28 4) phsz=$(elf_u 42 2) phnum=$(elf_u 44 2) i=0 dyn=
-	while [ "$i" -lt "${phnum:-0}" ]; do
-		t=$(elf_u $((phoff + i * phsz)) 4); case $t in 2 | 3) dyn="$dyn $t" ;; esac; i=$((i + 1))
-	done
-	[ -n "$phnum" ] && [ "$phnum" -gt 0 ] && [ -z "$dyn" ] && ok "static (no PT_INTERP/PT_DYNAMIC in $phnum program headers: runs outside the root, by path)" || bad "openp2000-webui is not static (program header types:$dyn)"
+	# static_arm FILE: it runs outside the root, by path
+	static_arm() {
+		w=$1; n=${w##*/}
+		elf_id=$(od -An -tx1 -N5 "$w" | tr -d ' ')
+		[ "$elf_id" = 7f454c4601 ] && [ "$(elf_u 18 2)" = 40 ] && ok "$n: an ARM binary (ELF32, e_machine 40)" || bad "$n is not an ARM binary: ident $elf_id machine $(elf_u 18 2)"
+		# static: no PT_INTERP (3) and no PT_DYNAMIC (2) program header
+		phoff=$(elf_u 28 4) phsz=$(elf_u 42 2) phnum=$(elf_u 44 2) i=0 dyn=
+		while [ "$i" -lt "${phnum:-0}" ]; do
+			t=$(elf_u $((phoff + i * phsz)) 4); case $t in 2 | 3) dyn="$dyn $t" ;; esac; i=$((i + 1))
+		done
+		[ -n "$phnum" ] && [ "$phnum" -gt 0 ] && [ -z "$dyn" ] && ok "$n: static (no PT_INTERP/PT_DYNAMIC in $phnum program headers: runs outside the root, by path)" || bad "$n is not static (program header types:$dyn)"
+	}
+	static_arm /usr/lib/openp2000/openp2000-webui
+	if [ -x /usr/lib/openp2000/openp2000-testsignal ]; then
+		static_arm /usr/lib/openp2000/openp2000-testsignal
+		[ "$(stat -c '%a %U:%G' /usr/lib/openp2000/openp2000-testsignal)" = "755 root:root" ] && ok "openp2000-testsignal is 0755 root:root" || bad "openp2000-testsignal mode/owner"
+		[ "$(/usr/lib/openp2000/openp2000-testsignal --pcm pink --seconds 1 | wc -c)" = 192000 ] && ok "openp2000-testsignal makes 1 s of 48 kHz S16 stereo" || bad "openp2000-testsignal --pcm"
+		[ -x /usr/bin/pacat ] && [ -x /usr/bin/pactl ] && ok "its player: /usr/bin/pacat and pactl" || bad "pacat or pactl missing: no test signal"
+		grep -q -- '--tone "$WEB_ROOT$WEB_TONE"' $S && ok "openp2000-services passes it to the server" || bad "openp2000-services does not pass --tone"
+	else
+		bad "openp2000-webui is shipped without its test signal (/usr/lib/openp2000/openp2000-testsignal)"
+	fi
 else
 	echo "(no /usr/lib/openp2000/openp2000-webui: image built without the web page; the setting is hidden on screen)"
 fi

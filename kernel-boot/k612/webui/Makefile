@@ -7,7 +7,7 @@ CFLAGS ?= -Os -Wall -Wextra -Wno-unused-parameter -std=gnu11
 B ?= build/host
 SRC = src/webui.c src/util.c src/status.c src/core.c src/dsp.c src/mdns.c
 
-all: $(B)/openp2000-webui
+all: $(B)/openp2000-webui $(B)/openp2000-testsignal
 
 build/assets.h: ui/index.html ui/tune.js tools/mkassets.py
 	@mkdir -p build
@@ -17,9 +17,14 @@ $(B)/openp2000-webui: $(SRC) src/*.h build/assets.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -Ibuild -Isrc -o $@ $(SRC) $(LDFLAGS)
 
+$(B)/openp2000-testsignal: src/testsignal.c
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) -o $@ src/testsignal.c $(LDFLAGS) -lm
+
 test: all
 	node tests/test_tune.mjs
 	python3 -I tests/test_webui.py -v
+	python3 -I tests/test_testsignal.py -v
 
 clean:
 	rm -rf build

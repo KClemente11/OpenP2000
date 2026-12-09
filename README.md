@@ -149,8 +149,8 @@ section has the details.
   screen, with a password made on the unit. Built, not yet confirmed on the
   car.
 - **A web interface** on the unit's own Wi-Fi, at `http://openp2000.local`
-  (plain http, not https). Confirmed on the car. Its test signal for the
-  equalizer does not work yet.
+  (plain http, not https). Confirmed on the car. Its equalizer
+  test signal is built, not yet confirmed on the car.
 - **A per-unit Wi-Fi passphrase.** The images carry none. Built, not yet
   confirmed on the car.
 
@@ -195,7 +195,7 @@ The status labels:
 | Recovery of the original kernel from a USB stick | Confirmed on the car | Run once on the unit. |
 | Graphic equalizer | Confirmed on the car | 16 bands, sent to the original MCU, which drives the unit's audio DSP. Depends on the DSP option being fitted. |
 | SSH access page | Built, not yet confirmed on the car | Off by default. Switch on or off and generate a password on the unit's screen. See [docs/SSH.md](docs/SSH.md). |
-| Web interface | Confirmed on the car | A switch in Settings starts a small web server on the unit's own Wi-Fi, with a pairing code. The address is `http://openp2000.local` or `http://192.168.43.1`: plain http only, `https://` does not connect. The equalizer test signal does not work yet. |
+| Web interface | Confirmed on the car | A switch in Settings starts a small web server on the unit's own Wi-Fi, with a pairing code. The address is `http://openp2000.local` or `http://192.168.43.1`: plain http only, `https://` does not connect. The test signal is built, not yet confirmed on the car; the page's own equaliser controls (propose and apply) do not work yet. |
 | Call quality settings page | Built, not yet confirmed on the car | Chooses the echo cancellation profile. |
 | Per-unit Wi-Fi passphrase | Built, not yet confirmed on the car | Each unit makes its own access point passphrase at first start. The images carry none. |
 | Boot logo shown by U-Boot | Offline/simulator only | The tool and the picture exist. The logo partition (mtd8) has not been flashed; the unit still shows the original logo first. |
@@ -257,8 +257,8 @@ How to read this table:
   picture came 29.7 s after a cold start in one measurement, against about
   21 s for the original firmware on the same scale.
 - The web interface speaks plain http only: type `http://openp2000.local` or
-  `http://192.168.43.1`; `https://` does not connect. Its equalizer test
-  signal reports "backend not available".
+  `http://192.168.43.1`; `https://` does not connect. Its equaliser
+  controls (propose and apply) do not work yet; use the on-screen equalizer.
 - The Wi-Fi access point has sometimes failed to come up after a cold start.
 - The access point runs at 20 MHz; the wider 80 MHz channel is not set up
   in OpenP2000 yet.
@@ -369,7 +369,7 @@ No dates and no promises. Roughly in order:
 
 - Confirm on the car: SSH access page, call quality page, per-unit Wi-Fi
   passphrase.
-- The equalizer test signal in the web interface.
+- The web interface's test signal on the car, and its equaliser controls.
 - Faster start-up, towards the original firmware's time to the first
   CarPlay picture.
 - Make the Wi-Fi access point come up reliably after every cold start.

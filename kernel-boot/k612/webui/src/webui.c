@@ -267,12 +267,15 @@ static int query_int(const char *q, const char *key, int def)
 }
 
 /* ---- API ---------------------------------------------------------------- */
+/* is there a test-signal program? the page greys its buttons without one */
+static int tone_on(void) { return !access(g_tone_cmd, X_OK); }
+
 static void api_info(struct client *c, struct session *s)
 {
 	struct sb b;
 	sb_init(&b);
-	sb_printf(&b, "{\"name\":\"OpenP2000\",\"version\":\"%s\",\"paired\":%s,\"write\":%s", WEBUI_VERSION,
-		  s ? "true" : "false", write_on() ? "true" : "false");
+	sb_printf(&b, "{\"name\":\"OpenP2000\",\"version\":\"%s\",\"paired\":%s,\"write\":%s,\"tone\":%s", WEBUI_VERSION,
+		  s ? "true" : "false", write_on() ? "true" : "false", tone_on() ? "true" : "false");
 	if (s) { sb_puts(&b, ",\"csrf\":"); sb_jstr(&b, s->csrf); }
 	sb_puts(&b, "}");
 	json_reply(c, 200, &b, NULL);
@@ -310,7 +313,7 @@ static void api_pair(struct client *c, struct req *r, double now)
 	sb_init(&b);
 	sb_puts(&b, "{\"paired\":true,\"csrf\":");
 	sb_jstr(&b, s->csrf);
-	sb_printf(&b, ",\"write\":%s}", write_on() ? "true" : "false");
+	sb_printf(&b, ",\"write\":%s,\"tone\":%s}", write_on() ? "true" : "false", tone_on() ? "true" : "false");
 	json_reply(c, 200, &b, extra);
 	sb_free(&b);
 }
@@ -358,6 +361,7 @@ static void api_dsp_test(struct client *c, struct req *r)
 	snprintf(lv, sizeof lv, "%.0f", level);
 	snprintf(sv, sizeof sv, "%.0f", secs);
 	const char *args[] = { sig, "--level-dbfs", lv, "--seconds", sv, NULL };
+	if (!tone_on()) { json_error(c, 503, "Test signal not available on this build"); return; }
 	api_dsp(c, g_tone_cmd, args, NULL, 0);
 }
 
@@ -496,9 +500,13 @@ static void lower_priority(void)
 	if (sched_setscheduler(0, SCHED_IDLE, &sp)) fprintf(stderr, "openp2000-webui: SCHED_IDLE: %s\n", strerror(errno));
 #endif
 	if (setpriority(PRIO_PROCESS, 0, 19)) {}
-	/* a hard ceiling on our own memory; the page and buffers need well under 1 MiB */
-	struct rlimit rl = { 8 << 20, 8 << 20 };
-	setrlimit(RLIMIT_DATA, &rl);
+	/* a ceiling on our own memory; the page and buffers need well under 1 MiB. The soft limit
+	 * only: openp2000-testsignal, our child, lifts it again for the player */
+	struct rlimit rl;
+	if (!getrlimit(RLIMIT_DATA, &rl)) {
+		rl.rlim_cur = 8 << 20;
+		setrlimit(RLIMIT_DATA, &rl);
+	}
 }
 
 static void usage(void)

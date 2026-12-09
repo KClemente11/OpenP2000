@@ -127,7 +127,7 @@ ol.steps{padding-left:20px;margin:6px 0}ol.steps li{margin:4px 0}
         <label class="muted">Bands <select id="nb"><option>6</option><option selected>8</option><option>10</option></select></label>
       </div>
       <div class="row" id="liveRow"><button class="b" id="measure">Measure this position</button><span class="muted" id="mstat"></span></div>
-      <div class="row" id="fileRow"><button class="b sec" id="playpink">Play pink noise (20 s)</button>
+      <div class="row" id="fileRow"><button class="b sec" id="playpink">Play pink noise (20 s)</button><button class="b sec" id="stoppink">Stop</button>
         <label class="b sec">Add a recording<input type="file" id="file" accept="audio/*,video/*" class="hide"></label><span class="muted" id="fstat"></span></div>
       <div class="row"><span class="muted" id="npos">No positions measured.</span></div>
       <div class="row"><button class="b" id="fit" disabled>Propose EQ</button><button class="b" id="apply" disabled>Apply</button><button class="b sec" id="undo" disabled>Undo</button><button class="b sec" id="clear">Clear</button></div>
@@ -149,7 +149,7 @@ ol.steps{padding-left:20px;margin:6px 0}ol.steps li{margin:4px 0}
 (function(){
 'use strict';
 var $=function(id){return document.getElementById(id)};
-var csrf=null,writeOn=false,tab='overview',timer=null,dsp=null,prevEq=null,positions=[],proposal=null;
+var csrf=null,writeOn=false,toneOn=false,tab='overview',timer=null,dsp=null,prevEq=null,positions=[],proposal=null;
 var demo=/[?&]demo\b/.test(location.search);
 var C=Tune.thirdOctaveCenters(20,20000);
 
@@ -170,7 +170,7 @@ function dur(s){s=Math.floor(s);var d=Math.floor(s/86400),h=Math.floor(s%86400/3
 function start(){
   api('GET','/api/info').then(function(j){
     if(j._status!==200){$('hdr').textContent='unit not reachable';return;}
-    if(j.paired){csrf=j.csrf;writeOn=j.write;showApp();}else showPair();
+    if(j.paired){csrf=j.csrf;writeOn=j.write;toneOn=j.tone;showApp();}else showPair();
   }).catch(function(){$('hdr').textContent='unit not reachable';});
 }
 function showPair(){$('pair').classList.remove('hide');$('app').classList.add('hide');$('code').focus();}
@@ -181,7 +181,7 @@ function pair(){
   fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('code').value.trim()}),credentials:'same-origin'})
   .then(function(r){return r.json().then(function(j){j._status=r.status;return j;});})
   .then(function(j){
-    if(j._status===200){csrf=j.csrf;writeOn=j.write;showApp();}
+    if(j._status===200){csrf=j.csrf;writeOn=j.write;toneOn=j.tone;showApp();}
     else $('pairerr').textContent=j.retry_s?('Too many wrong codes; wait '+j.retry_s+' s.'):(j.error||'Pairing failed');
   });
 }
@@ -273,7 +273,9 @@ function loadDsp(){
     renderBands(e?e.bands:[]);draw();
   });
   $('wnote').textContent=writeOn?'':'Changes are off on this unit (read-only).';
-  ['reset','keep','apply','playpink','measure'].forEach(function(id){$(id).disabled=!writeOn;});
+  ['reset','keep','apply'].forEach(function(id){$(id).disabled=!writeOn;});
+  ['playpink','stoppink','measure'].forEach(function(id){$(id).disabled=!writeOn||!toneOn&&!(demo&&id==='measure');});
+  if(!toneOn){$('fstat').textContent=$('mstat').textContent='Test signal not available on this build';}
   var live=window.isSecureContext&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia;
   $('liveRow').classList.toggle('hide',!live&&!demo);
   $('micmode').textContent=live?'Live measurement with this device\'s microphone.':
@@ -327,7 +329,7 @@ $('measure').addEventListener('click',function(){
   .then(function(s){stream=s;actx=actx||new AudioContext();an=actx.createAnalyser();an.fftSize=16384;an.smoothingTimeConstant=0;actx.createMediaStreamSource(s).connect(an);
     $('mstat').textContent='noise floor...';return captureBands(an,3);})
   .then(function(f){floor=f;$('mstat').textContent='pink noise...';return api('POST','/api/dsp/test',{signal:'pink',seconds:14,level_dbfs:-20});})
-  .then(function(j){if(j._status!==200)throw new Error(j.error||'test signal refused');return sleep(2000);})
+  .then(function(j){if(j._status!==200)throw new Error(errText(j));return sleep(2000);})
   .then(function(){$('mstat').textContent='measuring...';return captureBands(an,8);})
   .then(function(lv){api('POST','/api/dsp/test',{signal:'stop'});
     positions.push({levels:lv,floor:floor});posNote();$('mstat').textContent='done';})
@@ -336,7 +338,8 @@ $('measure').addEventListener('click',function(){
 });
 
 /* recording upload (works on plain http): decode, skip 1.5 s at both ends */
-$('playpink').addEventListener('click',function(){api('POST','/api/dsp/test',{signal:'pink',seconds:20,level_dbfs:-20}).then(function(j){$('fstat').textContent=j._status===200?'playing 20 s: record now':(j.error||'refused');});});
+$('playpink').addEventListener('click',function(){api('POST','/api/dsp/test',{signal:'pink',seconds:20,level_dbfs:-20}).then(function(j){$('fstat').textContent=j._status===200?'playing 20 s: record now':errText(j);});});
+$('stoppink').addEventListener('click',function(){api('POST','/api/dsp/test',{signal:'stop'}).then(function(j){$('fstat').textContent=j._status===200?'stopped':errText(j);});});
 $('file').addEventListener('change',function(e){
   var f=e.target.files[0];if(!f)return;$('fstat').textContent='analysing '+f.name+'...';
   f.arrayBuffer().then(function(buf){var ctx=new (window.AudioContext||window.webkitAudioContext)();return new Promise(function(res,rej){ctx.decodeAudioData(buf,res,rej);});})

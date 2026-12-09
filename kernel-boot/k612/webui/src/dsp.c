@@ -20,7 +20,7 @@
 #define DSP_OUT_CAP (32 * 1024)
 
 const char *g_dsp_cmd = "/run/p2000-modules/bin/openp2000-dsp";
-const char *g_tone_cmd = "/run/p2000-modules/bin/openp2000-testsignal";
+const char *g_tone_cmd = "/newroot/usr/lib/openp2000/openp2000-testsignal";
 
 int dsp_run(struct sb *o, const char *cmd, const char *const *args, const char *in, size_t in_len)
 {

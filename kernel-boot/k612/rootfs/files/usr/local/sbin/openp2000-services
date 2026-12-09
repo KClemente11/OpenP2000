@@ -185,12 +185,13 @@ start_audio() {
 WEB_NAME=web
 WEB_ROOT=${OPENP2000_WEB_ROOT:-/newroot}		# the OpenP2000 root as seen from outside it
 WEB_BIN=/usr/lib/openp2000/openp2000-webui		# inside the root
+WEB_TONE=/usr/lib/openp2000/openp2000-testsignal	# inside the root (static; run from outside by path)
 WEB_CONF=/var/lib/openp2000/webui.conf		# inside the root; enabled=1 | enabled=0
 WEB_DSP_FLAG=/etc/openp2000/dsp-eq.enable		# inside the root: the separate DSP write switch
 WEB_LISTEN=${OPENP2000_WEB_LISTEN:-192.168.43.1:80}	# the access point's address only
 WEB_RUN=${OPENP2000_WEB_RUN:-/run/openp2000-webui}	# outside: pair-code, error (0700)
 WEB_LOG=${OPENP2000_WEB_LOG:-/run/openp2000-webui.log}
-WEB_KMOD=${OPENP2000_KMOD_BIN:-/run/p2000-modules/bin}	# outside: openp2000-dsp, openp2000-testsignal
+WEB_KMOD=${OPENP2000_KMOD_BIN:-/run/p2000-modules/bin}	# outside: openp2000-dsp
 # the command that enters the outside namespace from the root (tests replace it)
 WEB_ENTER=${OPENP2000_WEB_ENTER:-chroot /proc/1/root}
 
@@ -225,7 +226,7 @@ start_web() {
 	# tools are given only where they exist. Nothing here sends anything to the MCU.
 	set -- --listen "$WEB_LISTEN" --root "$WEB_ROOT" --pair-file "$WEB_RUN/pair-code" --write-file "$WEB_ROOT$WEB_DSP_FLAG"
 	[ -x "$WEB_KMOD/openp2000-dsp" ] && set -- "$@" --dsp "$WEB_KMOD/openp2000-dsp"
-	[ -x "$WEB_KMOD/openp2000-testsignal" ] && set -- "$@" --tone "$WEB_KMOD/openp2000-testsignal"
+	[ -x "$WEB_ROOT$WEB_TONE" ] && set -- "$@" --tone "$WEB_ROOT$WEB_TONE"
 	# No nice here (the initramfs BusyBox has none): the server puts itself at nice 19 and
 	# SCHED_IDLE when it starts (webui.c lower_priority). HUP ignored (no nohup outside).
 	( trap '' HUP; exec "$bin" "$@" > "$WEB_LOG" 2>&1 < /dev/null 9>&- ) &
@@ -238,6 +239,8 @@ start_web() {
 
 stop_web() {
 	stopone "$WEB_NAME"
+	# a test signal outlives the server (30 s at most): end it with the page
+	[ -x "$WEB_ROOT$WEB_TONE" ] && "$WEB_ROOT$WEB_TONE" --json stop > /dev/null 2>&1
 	rm -rf "$WEB_RUN"
 	stamp "web stopped"
 }

@@ -141,10 +141,15 @@ fi
 # The OpenP2000 web page server (kernel-boot/k612/webui, sh webui/build-armv7.sh): one static 112 KB
 # binary, /usr/lib/openp2000/openp2000-webui. Off until Settings > System > Web interface turns it on
 # (research/webui-integration.md). Without the file the image has no web page and the setting is hidden.
+# With it goes openp2000-testsignal, the page's test signal.
 WEBUI_BIN=${OPENP2000_WEBUI_BIN:-$HERE/../webui/build/armv7/openp2000-webui}
 if [ -f "$WEBUI_BIN" ]; then
   echo "web page server from $WEBUI_BIN goes into /usr/lib/openp2000/openp2000-webui"
   set -- "$@" -v "$WEBUI_BIN":/p2000-webui:ro
+  # its test-signal tool (the same build): never the server without it
+  TONE_BIN=${OPENP2000_TESTSIGNAL_BIN:-$HERE/../webui/build/armv7/openp2000-testsignal}
+  [ -f "$TONE_BIN" ] || { echo "no $TONE_BIN (webui/build-armv7.sh)" >&2; exit 1; }
+  set -- "$@" -v "$TONE_BIN":/p2000-testsignal:ro
 else
   echo "no $WEBUI_BIN (webui/build-armv7.sh): the image has no web page" >&2
 fi
@@ -177,6 +182,7 @@ docker run --platform linux/arm/v7 --name "$NAME" -v "$HERE":/p2000-rootfs:ro "$
     install -m 0755 -o root -g root /p2000-call-aec/openp2000-call-aec /usr/local/sbin/openp2000-call-aec
   fi
   [ ! -f /p2000-webui ] || install -D -m 0755 -o root -g root /p2000-webui /usr/lib/openp2000/openp2000-webui
+  [ ! -f /p2000-testsignal ] || install -D -m 0755 -o root -g root /p2000-testsignal /usr/lib/openp2000/openp2000-testsignal
   sh /p2000-rootfs/install-bins.sh	# /opt/openp2000 + MANIFEST.sha256, if the binaries are mounted
   mkdir -p /run /tmp
   apt-get clean
@@ -209,7 +215,7 @@ rm -f "$OUT/p2000-root.sqsh"
 # /.dockerenv and the container's own resolver files do not belong in the image.
 docker export "$NAME" | docker run --rm -i -e SQSH_COMP="$SQSH_COMP" -e SQSH_BLOCK="$SQSH_BLOCK" -v "$OUT":/out "$TOOLS" sh -ec '
   mksquashfs - /out/p2000-root.sqsh -tar $SQSH_COMP -b $SQSH_BLOCK -noappend -no-progress -all-root \
-    -e .dockerenv -e packages.txt -e packages-source.txt -e p2000-notices -e p2000-rootfs -e p2000-bins -e p2000-ffslim.tar -e p2000-ui -e p2000-webui -e p2000-aec-plugin.so -e p2000-call-aec > /out/mksquashfs.log 2>&1 || { tail -n 20 /out/mksquashfs.log >&2; exit 1; }
+    -e .dockerenv -e packages.txt -e packages-source.txt -e p2000-notices -e p2000-rootfs -e p2000-bins -e p2000-ffslim.tar -e p2000-ui -e p2000-webui -e p2000-testsignal -e p2000-aec-plugin.so -e p2000-call-aec > /out/mksquashfs.log 2>&1 || { tail -n 20 /out/mksquashfs.log >&2; exit 1; }
   unsquashfs -s /out/p2000-root.sqsh | grep -E "Filesystem size|Compression|Number of inodes"'
 (cd "$OUT" && shasum -a 256 p2000-root.sqsh > p2000-root.sqsh.sha256 && cat p2000-root.sqsh.sha256 && ls -l p2000-root.sqsh)
 docker cp "$NAME:/opt/openp2000/MANIFEST.sha256" "$OUT/openp2000-binaries.sha256" 2>/dev/null && cat "$OUT/openp2000-binaries.sha256" || rm -f "$OUT/openp2000-binaries.sha256"

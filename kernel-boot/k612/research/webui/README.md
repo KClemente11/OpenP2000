@@ -218,7 +218,8 @@ record-and-upload flow (A); `?demo` simulates a cabin for trying the flow on the
    streamed to the player — not in the prototype).
 2. **Prototype stand-in**: a helper `openp2000-testsignal --json pink|sweep|stop --level-dbfs N
    --seconds N` (`mock/openp2000-testsignal`); on the unit it would be a few lines of C writing pink
-   noise to `pw-cat --playback`.
+   noise to `pw-cat --playback`. (Done 2026-12-09 as `src/testsignal.c`, with `pacat`:
+   `../webui-integration.md`, last section.)
 
 For the analysis, the prototype's `ui/tune.js` (pink-noise RTA, greedy cut-biased peaking fit,
 16-slot packing) is self-contained and tested, but `main` has the better, already-tested

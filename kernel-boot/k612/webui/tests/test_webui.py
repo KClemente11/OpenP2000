@@ -23,6 +23,9 @@ DSP = os.path.join(TOP, "mock/openp2000-dsp")
 TONE = os.path.join(TOP, "mock/openp2000-testsignal")
 CODE = "246810"
 
+sys.path.insert(0, HERE)	# (-I: the script's directory is not on the path by itself)
+from test_testsignal import alive, fake_root
+
 
 def free_port():
     s = socket.socket()
@@ -35,7 +38,7 @@ def free_port():
 class Unit:
     """a server plus mock core in a fresh temporary tree"""
 
-    def __init__(self, write=True, core="ok", dsp=DSP, fixed_code=True, mdns=False, write_file=None):
+    def __init__(self, write=True, core="ok", dsp=DSP, fixed_code=True, mdns=False, write_file=None, tone=TONE, env_extra=None):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
         subprocess.run([sys.executable, "-I", os.path.join(TOP, "mock/mktree.py"), self.dir + "/tree"], check=True,
@@ -53,7 +56,7 @@ class Unit:
             self.core = subprocess.Popen(args, cwd=self.dir, stdout=subprocess.PIPE)
             self.core.stdout.readline()
         cmd = [BIN, "--listen", "127.0.0.1:%d" % self.port, "--prefix", self.dir + "/tree", "--core-sock", self.sock,
-               "--dsp", dsp, "--tone", TONE, "--pair-file", self.dir + "/run/pair-code", "--no-idle", "--host", "localhost"]
+               "--dsp", dsp, "--tone", tone, "--pair-file", self.dir + "/run/pair-code", "--no-idle", "--host", "localhost"]
         if fixed_code:
             cmd += ["--pair-code", CODE]
         if write:
@@ -63,7 +66,7 @@ class Unit:
         if mdns:
             self.mport = free_port()
             cmd += ["--mdns", "openp2000", "--mdns-if", "lo0" if sys.platform == "darwin" else "lo", "--mdns-port", str(self.mport)]
-        env = dict(os.environ, OPENP2000_DSP_STATE=self.dir + "/dsp.json")
+        env = dict(os.environ, OPENP2000_DSP_STATE=self.dir + "/dsp.json", **(env_extra or {}))
         self.log = open(self.dir + "/server.log", "w")
         self.proc = subprocess.Popen(cmd, cwd=self.dir, env=env, stderr=self.log)
         for _ in range(100):
@@ -409,6 +412,46 @@ class Variants(unittest.TestCase):
         finally:
             u.close()
             os.unlink(f.name)
+
+    def test_tone_backend_missing(self):
+        u = Unit(tone="/nonexistent/openp2000-testsignal")
+        try:
+            _, j = u.pair()
+            self.assertFalse(j["tone"])
+            self.assertFalse(u.req("GET", "/api/info")[2]["tone"])
+            st, _, j, _ = u.req("POST", "/api/dsp/test", {"signal": "pink"})
+            self.assertEqual((st, j["error"]), (503, "Test signal not available on this build"))
+            self.assertIn(b"Test signal not available on this build", u.req("GET", "/")[3])
+        finally:
+            u.close()
+
+    def test_real_tone_tool(self):
+        """the shipped openp2000-testsignal behind the server (fake root, fake pacat)"""
+        top = tempfile.TemporaryDirectory()
+        tool = fake_root(top.name)
+        with open(top.name + "/tmp/pacat.mode", "w") as f:
+            f.write("hang")
+        u = Unit(tone=tool, env_extra={"OPENP2000_ALLOW_NONROOT": "1", "OPENP2000_TESTSIGNAL_RUN": top.name + "/tmp"})
+        try:
+            self.assertTrue(u.pair()[1]["tone"])
+            t = time.time()
+            st, _, j, _ = u.req("POST", "/api/dsp/test", {"signal": "pink", "level_dbfs": 0, "seconds": 999})
+            self.assertEqual((st, j["playing"]), (200, {"signal": "pink", "level_dbfs": -20, "seconds": 30}))
+            self.assertLess(time.time() - t, 3)	# the server is not held while it plays
+            with open(top.name + "/tmp/pacat.pid") as f:
+                pid = int(f.read())
+            self.assertTrue(alive(pid))
+            self.assertEqual(u.req("POST", "/api/dsp/test", {"signal": "stop"})[2]["playing"], None)
+            time.sleep(0.2)
+            self.assertFalse(alive(pid))
+            with open(top.name + "/tmp/source-outputs", "w") as f:
+                f.write("1\n")
+            st, _, j, _ = u.req("POST", "/api/dsp/test", {"signal": "sweep"})
+            self.assertEqual((st, j["error"]["code"]), (429, "mic_in_use"))
+        finally:
+            u.req("POST", "/api/dsp/test", {"signal": "stop"})
+            u.close()
+            top.cleanup()
 
     def test_mdns_legacy_unicast(self):
         u = Unit(mdns=True)
