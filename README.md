@@ -128,8 +128,10 @@ file in [kernel-boot/PROVENANCE.md](kernel-boot/PROVENANCE.md).
 
 ## Credits
 
-- **[LIVI](https://github.com/f-io/LIVI) by Lasse Heitgres** (GPL-3.0). The
-  OpenP2000 user interface and CarPlay stack are a fork of LIVI.
+- **Based on LIVI by Lasse Heitgres (https://github.com/f-io/LIVI).** The
+  OpenP2000 user interface, with LIVI's CarPlay and Android Auto stacks, is
+  a fork of LIVI, used under GPL-3.0-or-later with LIVI's attribution term. The About screen on the unit carries the same
+  line and LIVI's copyright notice.
 - **ArkMicro's Linux 4.19 SDK for the ARK1668**, as published by Wh1terat in
   [`Wh1terat/linux-arkmicro`](https://github.com/Wh1terat/linux-arkmicro).
   It is the source of the chip maker's GPL drivers (display, NAND, USB,
