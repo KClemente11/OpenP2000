@@ -225,11 +225,8 @@ signal mixes with whatever is playing.
 - **Offered**: "Play pink noise (20 s)" and Stop, "Add a recording" (analysed in the browser). The sweep is in
   the API only. No per-channel signal.
 - **Needs a secure context** (not on plain http): "Measure this position" with the phone's microphone.
-- **Still broken, found by reading the code, not part of this change**: the page's Equaliser card, "Propose
-  EQ" and Apply/Keep/Reset/Undo call `openp2000-dsp --json get|set|save|reset`. The shipped
-  `tools/openp2000-dsp.c` has no such interface (only the host mock does), so on the unit they fail
-  ("backend gave no valid answer"; "Propose EQ" says "No equaliser to fill."). The on-screen Equalizer page
-  is not affected.
+- The Equaliser card, "Propose EQ", Apply, Undo and Reset: they failed because `openp2000-dsp` had no
+  `--json` mode (only the host mock did). Added afterwards: see "The web equaliser" below.
 
 ### Tests
 
@@ -249,3 +246,64 @@ signal mixes with whatever is playing.
 3. During a phone call and during Siri it is refused; a call arriving during the noise stops it.
 4. No dropouts in it or in CarPlay audio; `pidof pacat` is empty afterwards.
 5. Which source the car's amplifier must be on for the SoC's DAC to be heard.
+
+## The web equaliser (2026-12-09): `openp2000-dsp --json`
+
+Built and tested offline. **Not run on the unit.**
+
+**Contract** (server: `webui/src/dsp.c`, one JSON object per call):
+
+| Command | Does | Exit / HTTP |
+| --- | --- | --- |
+| `get` (`status`) | `{enabled, saved, applied, default, limits}`; sends and writes nothing, with or without the switch | 0 / 200 |
+| `set`, request on stdin | `{"eq":{"bands":[16],"preset"}, "apply":true}` or `{"bands":[{"index",…}], "apply":true}`; unknown or repeated keys, out-of-range values and more than 8 KiB are refused; without `apply` it only checks | 0 / 200, 2 / 400 |
+| `reset --apply` | the factory flat equaliser | as `set` |
+| `save` | writes nothing (applying already saved) | 0 / 200 |
+| any change without `dsp-eq.enable` | `not_enabled`, nothing sent or written | 8 / 403 |
+
+Also: 1 not sent (500), 3 no transmit gate (501), 4 gate report wrong (500), 6 another sender (429),
+7 cannot write the file (500).
+
+**One state, shared with the screen.**
+
+- `/var/lib/openp2000/dsp-eq.conf` is the equaliser, in the screen's format. Applying from the page writes
+  it (temporary file, rename), then sends it; if the send fails the old file is put back. The screen reads
+  the file every time it draws the page; the web page reads it when the Sound tab is opened.
+- `dsp-eq.conf.sent` (new, in `NAND_STATE_COPY`) records what the MCU was last sent (`applied`), by either
+  side. It is kept across restarts because the MCU keeps the values.
+- The screen keeps the file's frequencies and Q when a band is turned, but a preset or Reset there puts the
+  factory ones in the file and it asks for gains only. When the record says the MCU holds other frequencies
+  or Q, the tool then sends all three frames.
+- Both take `/run/p2000-mcu-tx.lock`; the tool reads the file again under the lock. The screen writes the
+  file without the lock, so two changes in the same instant end as "the last one wins", and the MCU ends
+  with what the file holds once the screen's send has run.
+- Limit: the screen has fixed band names. A frequency moved by the page shows under the usual name.
+- `openp2000-services` now gives the server `OPENP2000_DSP_FILE` and `OPENP2000_DSP_ENABLE` (`/newroot/…`).
+
+**To the MCU:** only 11/51, 11/70, 11/71 through the gate, same ranges, lengths and 50 ms spacing as
+before. The JSON mode waits 250 ms before each send, sends 11/51 always and 11/70 and 11/71 only when they
+differ from the record (or there is none). It leaves the server's SCHED_IDLE and nice 19 first, so that it
+cannot stall inside an open gate.
+
+**Apply / Undo / Reset.** There is no temporary apply: the MCU stores what it is sent, and nothing resends
+a start-up equaliser, so "not kept until Keep" could not be made true. The page's wording changed instead
+and the Keep button is gone. Apply and Reset are kept at once; Undo sends back what the page showed before,
+while that page stays open.
+
+**Needs a new root image and a new kernel** (the tool is in the kernel's modules image; the page, server,
+`openp2000-services` in the root). Tool size, static ARM stripped: 489,964 to 510,444 bytes; in an lz4
+squashfs of its own +17 KB. The zImage was not rebuilt (about 100 KB was spare under the cap).
+
+**Tests:** `tools/openp2000-dsp-test.py` (127 checks, host and `p2000-k419:0.3`), `webui/tests/test_webui.py`
+class `RealDsp` (the real tool behind the server, pty and simulated gate), `rootfs/test-webui-outside.sh`
+(the tool run outside the root on the root's files), `install/nand-test.sh`.
+
+**To check on the car** (owner's approval first; volume low):
+
+1. Change a band on the screen, open the Sound tab: the same value is shown.
+2. Apply a proposal: audible; `/var/log` or the page reports no error; the screen shows the gains.
+   This is the first time 11/70 and 11/71 with non-factory values reach the MCU from Linux.
+3. Undo and Reset to flat are audible; the screen follows.
+4. After Apply, choose a preset on the screen: it sounds like that preset.
+5. Power off for a minute: the equaliser sounds and reads the same.
+6. No dropouts in CarPlay audio while applying.

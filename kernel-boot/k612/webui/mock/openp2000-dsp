@@ -3,7 +3,8 @@
 # Copyright (C) 2026 Yoni Gozman
 """Mock of openp2000-dsp (research/dsp-eq/README.md section 2.3): the MCU's
 16-band peaking EQ, indexes canonical, gainDb/q accepted as conveniences.
-Subset: status, get, set (stdin), save, reset [--apply] [--save]. Nothing is
+Subset: status, get, set (stdin), save, reset [--apply]. As the real tool,
+applying also saves (one equaliser) and save writes nothing. Nothing is
 sent anywhere; state in $OPENP2000_DSP_STATE (default ./mock-dsp-state.json).
 One JSON object per call on stdout; exit codes as the real tool
 (0 ok, 2 refused input, 6 busy/rate limited)."""
@@ -12,7 +13,7 @@ import os
 import sys
 
 STATE = os.environ.get("OPENP2000_DSP_STATE", "mock-dsp-state.json")
-FACTORY_F = [31, 63, 80, 160, 375, 600, 800, 1000, 1250, 1600, 2200, 3150, 4400, 6300, 8000, 16000]
+FACTORY_F = [31, 63, 80, 160, 375, 600, 800, 1000, 1250, 1600, 2200, 3150, 4400, 6300, 8000, 18000]
 LIMITS = {"bands": 16, "freqHz": [31, 18000], "qIndex": [1, 295], "gainIndex": [0, 36], "flatGainIndex": 18,
           "gainDbStep": 0.6667, "minSendIntervalMs": 250, "maxGainIndexPolicy": 36}
 
@@ -106,7 +107,7 @@ if cmd == "status":
     reply(cmd, version="mock-0.1", gate="mock (nothing is sent)", applied=s["applied"] is not None,
           saved=s["saved"] is not None, limits=LIMITS)
 elif cmd == "get":
-    reply(cmd, saved=s["saved"], applied=s["applied"], default=flat(), limits=LIMITS)
+    reply(cmd, enabled=True, saved=s["saved"], applied=s["applied"], default=flat(), limits=LIMITS)
 elif cmd == "set":
     try:
         req = json.load(sys.stdin)
@@ -135,22 +136,16 @@ elif cmd == "set":
         old = s["applied"] or {"bands": []}
         sent = [c for c, k in (("51", "gainIndex"), ("70", "freqHz"), ("71", "qIndex"))
                 if [b[k] for b in new] != [b.get(k) for b in old["bands"]]]
-        s["applied"] = eq
-    if req.get("save"):
-        s["saved"] = eq
+        s["applied"] = s["saved"] = eq
+    elif req.get("save"):
+        refuse(cmd, "there is one equaliser: it is saved by applying it", "save")
     save_state(s)
     reply(cmd, applied=s["applied"], saved=s["saved"], sent=sent, dryRun=False)
 elif cmd == "save":
-    if not s["applied"]:
-        reply(cmd, 5, error={"code": "invalid_state_file", "message": "nothing applied this boot"})
-    s["saved"] = s["applied"]
-    save_state(s)
-    reply(cmd, applied=s["applied"], saved=s["saved"])
+    reply(cmd, applied=s["applied"], saved=s["saved"], sent=[])
 elif cmd == "reset":
     if "--apply" in args:
-        s["applied"] = flat()
-    if "--save" in args:
-        s["saved"] = flat()
+        s["applied"] = s["saved"] = flat()
     save_state(s)
     reply(cmd, applied=s["applied"], saved=s["saved"], sent=["51", "70", "71"] if "--apply" in args else [])
 else:

@@ -209,6 +209,9 @@ fake; stick; mkstate var/lib/bluetooth/../../../etc/x 2>/dev/null; run
 # the MCU car settings the UI writes are one of the files kept in the flash state
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/car-settings.conf "*) state_path_ok var/lib/openp2000/car-settings.conf ;; *) false ;; esac) &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/car-settings.conf (allowed by state_path_ok)" || bad "car-settings.conf not in NAND_STATE_COPY"
+# the record of what the MCU was last sent (openp2000-dsp): the MCU keeps it across a restart
+(. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/dsp-eq.conf.sent "*) state_path_ok var/lib/openp2000/dsp-eq.conf.sent ;; *) false ;; esac) &&
+	ok "NAND_STATE_COPY keeps var/lib/openp2000/dsp-eq.conf.sent (allowed by state_path_ok)" || bad "dsp-eq.conf.sent not in NAND_STATE_COPY"
 # the saved equalizer (Settings > Audio > Equalizer, research/dsp-eq) is kept too
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/dsp-eq.conf "*) state_path_ok var/lib/openp2000/dsp-eq.conf ;; *) false ;; esac) &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/dsp-eq.conf (allowed by state_path_ok)" || bad "dsp-eq.conf not in NAND_STATE_COPY"

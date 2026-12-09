@@ -73,7 +73,7 @@ for sym in p2000_tx_gate_store p2000_tx_gate_show pl011_gate_timeout; do
 done
 grep -qx "0 failed" "$OUT/mcu-ready-test.txt" 2>/dev/null && [ "$(grep -c '^ok' "$OUT/mcu-ready-test.txt")" -ge 34 ] &&
   ok "p2000-mcu-ready host test: $(grep -c '^ok' "$OUT/mcu-ready-test.txt") checks pass" || bad "p2000-mcu-ready host test failed or missing"
-grep -qx "0 failed" "$OUT/dsp-test.txt" 2>/dev/null && [ "$(grep -c '^ok' "$OUT/dsp-test.txt")" -ge 40 ] &&
+grep -qx "0 failed" "$OUT/dsp-test.txt" 2>/dev/null && [ "$(grep -c '^ok' "$OUT/dsp-test.txt")" -ge 120 ] &&
   ok "openp2000-dsp host test: $(grep -c '^ok' "$OUT/dsp-test.txt") checks pass" || bad "openp2000-dsp host test failed or missing"
 OFF_MTD=MTD
 [ "$VARIANT" = nand ] && OFF_MTD=

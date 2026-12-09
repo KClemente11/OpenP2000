@@ -83,12 +83,13 @@ int dsp_run(struct sb *o, const char *cmd, const char *const *args, const char *
 	if (rc == 0) {
 		sb_putn(o, out.s, out.len);
 		/* openp2000-dsp exit codes: 2 refused input, 3 no transmit gate,
-		 * 6 busy/rate limited, others failed; its JSON says why */
+		 * 6 busy/rate limited, 8 not enabled, others failed; its JSON says why */
 		switch (WEXITSTATUS(st)) {
 		case 0: break;
 		case 2: rc = 400; break;
 		case 3: rc = 501; break;
 		case 6: rc = 429; break;
+		case 8: rc = 403; break;
 		default: rc = 500; break;
 		}
 	}

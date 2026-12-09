@@ -247,6 +247,42 @@ svc stop web > "$T/out.21" 2>&1
 mv "$T/tone.hold" "$TONE"
 rm -f "$O/newroot/etc/openp2000/dsp-eq.enable"
 
+echo "== the equaliser: openp2000-dsp run by the server outside the root, on the root's files"
+# the real tool; there is no MCU port here, so a change must end with nothing sent
+mkdir -p "$O/run/p2000-modules/bin"
+cc -O2 -Wall -Wextra -Werror $CFLAGS_X -o "$O/run/p2000-modules/bin/openp2000-dsp" "$K/tools/openp2000-dsp.c" ||
+	bad "openp2000-dsp does not build"
+eqf=$N/var/lib/openp2000/dsp-eq.conf
+: > "$N/etc/openp2000/dsp-eq.enable"
+{ printf 'preset=screen\nEQ'; for f in 31 63 80 160 375 600 800 1000 1250 1600 2200 3150 4400 6300 8000 18000; do printf ' %s,81,18' $f; done; printf '\n'; } > "$eqf"
+cp "$eqf" "$T/eq.before"
+# eq PATH [BODY]: pair, GET or POST; prints "status body"
+eq() { python3 -I -c '
+import sys, json, http.client
+port, code, path = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+def req(method, path, body, h):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+    c.request(method, path, body, dict(h, **{"Content-Type": "application/json"}))
+    r = c.getresponse()
+    return r.status, r.getheader("set-cookie"), r.read().decode()
+st, ck, text = req("POST", "/api/pair", json.dumps({"code": code}), {})
+h = {"Cookie": ck.split(";")[0], "X-CSRF-Token": json.loads(text)["csrf"]}
+body = sys.argv[4] if len(sys.argv) > 4 else None
+st, _, text = req("POST" if body else "GET", path, body, h)
+print(st, text.strip())' "$PORT" "$(cat "$O/run/openp2000-webui/pair-code")" "$@"; }
+svc start web > "$T/out.22" 2>&1
+r=$(eq /api/dsp)
+case $r in '200 {"ok":true,"cmd":"get","enabled":true,"saved":{"preset":"screen",'*) ok "GET /api/dsp: the screen's file in /newroot, the switch seen" ;; *) bad "dsp get: $(echo "$r" | cut -c1-120)" ;; esac
+r=$(eq /api/dsp/reset '{}')
+case $r in '500 {"ok":false,"cmd":"reset","enabled":true,"error":{"code":"not_sent"'*) ok "reset with no MCU port: not sent, said so" ;; *) bad "dsp reset: $r" ;; esac
+cmp -s "$eqf" "$T/eq.before" && [ ! -e "$eqf.sent" ] && ok "nothing written" || bad "the equaliser file changed"
+rm -f "$N/etc/openp2000/dsp-eq.enable"
+r=$(eq /api/dsp)
+case $r in '200 {"ok":true,"cmd":"get","enabled":false,'*) ok "without the switch: not enabled" ;; *) bad "dsp get, no switch: $(echo "$r" | cut -c1-120)" ;; esac
+r=$(eq /api/dsp/reset '{}')
+case $r in 403\ *) ok "without the switch a change is refused (403)" ;; *) bad "dsp reset, no switch: $r" ;; esac
+svc stop web > "$T/out.23" 2>&1
+
 echo "== no command was missing"
 if notfound > "$T/missing"; then bad "a command or option is missing outside: $(tr '\n' '|' < "$T/missing")"; else ok "no 'not found' in any output or in the server's log"; fi
 

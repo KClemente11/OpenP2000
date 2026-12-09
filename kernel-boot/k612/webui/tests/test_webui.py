@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 Yoni Gozman
-"""Host tests for openp2000-webui against the mock tree, mock core and mock DSP.
+"""Host tests for openp2000-webui against the mock tree, mock core and mock DSP;
+RealDsp repeats the equaliser tests with tools/openp2000-dsp.c (built here, or
+$OPENP2000_DSP_BIN) writing to a pseudo-terminal behind a simulated gate.
 usage: python3 -I tests/test_webui.py [-v]   (after `make`)"""
 import http.client
+import importlib.util
 import json
 import os
 import random
@@ -116,6 +119,117 @@ class Unit:
         self.cookie = h["set-cookie"].split(";")[0]
         self.csrf = j["csrf"]
         return h, j
+
+
+def dsp_roundtrip(t, u):
+    """get, apply, refuse, save, reset as the page does them: one equaliser, applying keeps it"""
+    u.pair()
+    st, _, j, _ = u.req("GET", "/api/dsp")
+    t.assertEqual(st, 200, j)
+    t.assertEqual(len(j["default"]["bands"]), 16)
+    t.assertEqual(j["limits"]["bands"], 16)
+    bands = [{"freqHz": b["freqHz"], "q": b["q"], "gainDb": 0} for b in j["default"]["bands"]]
+    bands[1] = {"freqHz": 90, "q": 1.4, "gainDb": -6}
+    st, _, j, _ = u.req("POST", "/api/dsp/eq", {"eq": {"bands": bands, "preset": "autotune"}, "apply": True})
+    t.assertEqual(st, 200, j)
+    t.assertEqual((j["applied"]["bands"][1]["freqHz"], j["applied"]["bands"][1]["gainIndex"]), (90, 9))
+    t.assertEqual(j["saved"], j["applied"])
+    first = j["applied"]
+    bands[2] = {"freqHz": 80, "q": 1, "gainDb": 20}
+    st, _, j, _ = u.req("POST", "/api/dsp/eq", {"eq": {"bands": bands}, "apply": True})
+    t.assertEqual(st, 400)	# refused by the backend before any I/O
+    t.assertEqual(j["error"]["code"], "invalid_value")
+    t.assertEqual(u.req("GET", "/api/dsp")[2]["applied"], first)	# unchanged
+    st, _, j, _ = u.req("POST", "/api/dsp/save", {})
+    t.assertEqual((st, j["saved"]["bands"][1]["gainIndex"]), (200, 9))
+    st, _, j, _ = u.req("POST", "/api/dsp/reset", {})
+    t.assertEqual(st, 200, j)
+    t.assertTrue(all(b["gainIndex"] == 18 for b in j["applied"]["bands"]))
+    t.assertEqual(j["saved"], j["applied"])
+    # Undo, as the page sends it back
+    undo = [{k: b[k] for k in ("freqHz", "qIndex", "gainIndex")} for b in first["bands"]]
+    st, _, j, _ = u.req("POST", "/api/dsp/eq", {"eq": {"bands": undo, "preset": first["preset"]}, "apply": True})
+    t.assertEqual((st, j["applied"]), (200, first))
+
+
+class RealDsp(unittest.TestCase):
+    """the server with the real tool: a pty and a simulated gate instead of the MCU"""
+
+    @classmethod
+    def setUpClass(cls):
+        tools = os.path.join(TOP, "../tools")
+        spec = importlib.util.spec_from_file_location("mcuready", os.path.join(tools, "p2000-mcu-ready-test.py"))
+        cls.sim = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.sim)
+        cls.build = tempfile.TemporaryDirectory()
+        cls.tool = os.environ.get("OPENP2000_DSP_BIN")
+        if not cls.tool:
+            cls.tool = cls.build.name + "/openp2000-dsp"
+            subprocess.run(["cc", "-O2", "-Wall", "-Wextra", "-Werror", "-o", cls.tool, tools + "/openp2000-dsp.c"], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.build.cleanup()
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        d = self.dir.name
+        self.state, self.enable = d + "/dsp-eq.conf", d + "/dsp-eq.enable"
+        self.master, self.slave, name = self.sim.new_pty()
+        self.gate = self.sim.GateSim(d + "/gate", self.master)
+        # what the server runs: the tool, with the test port, gate and lock
+        with open(d + "/dsp", "w") as f:
+            f.write("#!/bin/sh\nexec '%s' --tty '%s' --gate-file '%s' --lock-file '%s' \"$@\"\n"
+                    % (self.tool, name, self.gate.path, d + "/tx.lock"))
+        os.chmod(d + "/dsp", 0o755)
+        self.u = Unit(write=False, write_file=self.enable, dsp=d + "/dsp",
+                      env_extra={"OPENP2000_DSP_FILE": self.state, "OPENP2000_DSP_ENABLE": self.enable})
+
+    def tearDown(self):
+        self.u.close()
+        self.gate.stop = True
+        time.sleep(0.1)	# let its reader end before the fd number is reused
+        os.close(self.master)
+        os.close(self.slave)
+        self.dir.cleanup()
+
+    def wire(self):
+        time.sleep(0.2)
+        with self.gate.lock:
+            self.gate.pump()
+        return self.gate.cmds, bytes(self.gate.inside), bytes(self.gate.outside)
+
+    def test_roundtrip(self):
+        open(self.enable, "w").close()
+        dsp_roundtrip(self, self.u)
+        cmds, inside, outside = self.wire()
+        self.assertEqual(outside, b"")
+        seen = []
+        while inside:	# only whole frames of group 0x11, 51/70/71, fixed lengths
+            self.assertEqual((inside[0], inside[2]), (0xFA, 0x11))
+            n = inside[4] + 7
+            self.assertIn((inside[3], n), ((0x51, 23), (0x70, 39), (0x71, 39)))
+            seen.append(inside[3])
+            inside = inside[n:]
+        self.assertEqual(seen, [0x51, 0x70, 0x71] * 3)	# apply, reset, undo; refusal and save sent nothing
+
+    def test_switch_absent(self):
+        self.u.pair()
+        st, _, j, _ = self.u.req("GET", "/api/dsp")
+        self.assertEqual((st, j["enabled"], j["saved"], j["applied"]), (200, False, None, None))
+        for path in ("eq", "reset", "save"):
+            self.assertEqual(self.u.req("POST", "/api/dsp/" + path, {})[0], 403, path)
+        self.assertEqual(self.wire(), ([], b"", b""))
+        self.assertFalse(os.path.exists(self.state))
+
+    def test_screen_file_shows_on_the_page(self):
+        with open(self.state, "w") as f:	# as the Equalizer screen writes it
+            f.write("# OpenP2000 equalizer, written by the Equalizer page (research/dsp-eq/README.md).\n"
+                    "preset=custom\nEQ " + " ".join("%d,81,%d" % (fr, 27 if fr == 63 else 18) for fr in
+                    (31, 63, 80, 160, 375, 600, 800, 1000, 1250, 1600, 2200, 3150, 4400, 6300, 8000, 18000)) + "\n")
+        self.u.pair()
+        j = self.u.req("GET", "/api/dsp")[2]
+        self.assertEqual((j["saved"]["preset"], j["saved"]["bands"][1]["gainDb"]), ("custom", 6.0))
 
 
 class Basic(unittest.TestCase):
@@ -242,29 +356,8 @@ class Basic(unittest.TestCase):
         self.assertEqual(self.u.req("PUT", "/api/dsp")[0], 405)
 
     def test_dsp_roundtrip(self):
-        """the openp2000-dsp contract (research/dsp-eq 2.3) through the server"""
-        self.u.pair()
-        st, _, j, _ = self.u.req("GET", "/api/dsp")
-        self.assertEqual(st, 200)
-        self.assertEqual(len(j["default"]["bands"]), 16)
-        self.assertEqual(j["limits"]["bands"], 16)
-        bands = [{"freqHz": b["freqHz"], "q": b["q"], "gainDb": 0} for b in j["default"]["bands"]]
-        bands[1] = {"freqHz": 90, "q": 1.4, "gainDb": -6}
-        st, _, j, _ = self.u.req("POST", "/api/dsp/eq", {"eq": {"bands": bands, "preset": "autotune"}, "apply": True, "save": False})
-        self.assertEqual(st, 200, j)
-        self.assertEqual((j["applied"]["bands"][1]["freqHz"], j["applied"]["bands"][1]["gainIndex"]), (90, 9))
-        self.assertIsNone(j["saved"])
-        bands[2] = {"freqHz": 80, "q": 1, "gainDb": 20}
-        st, _, j, _ = self.u.req("POST", "/api/dsp/eq", {"eq": {"bands": bands}, "apply": True})
-        self.assertEqual(st, 400)	# refused by the backend before any I/O
-        self.assertEqual(j["error"]["code"], "invalid_value")
-        self.assertEqual(self.u.req("GET", "/api/dsp")[2]["applied"]["bands"][2]["gainIndex"], 18)	# unchanged
-        st, _, j, _ = self.u.req("POST", "/api/dsp/save", {})
-        self.assertEqual((st, j["saved"]["bands"][1]["gainIndex"]), (200, 9))
-        st, _, j, _ = self.u.req("POST", "/api/dsp/reset", {})
-        self.assertEqual(st, 200)
-        self.assertTrue(all(b["gainIndex"] == 18 for b in j["applied"]["bands"]))
-        self.assertEqual(j["saved"]["bands"][1]["gainIndex"], 9)	# reset --apply keeps the saved one
+        """the openp2000-dsp --json contract through the server (the mock)"""
+        dsp_roundtrip(self, self.u)
 
     def test_test_signal_clamped(self):
         self.u.pair()

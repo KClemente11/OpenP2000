@@ -21,14 +21,20 @@ Confirmed on the car:
 - Headlight night mode and the kernel boot splash.
 - Recovery of the original kernel from a USB stick (run once).
 - Graphic equalizer (16 bands) sending to the MCU's DSP.
-- Web interface over plain http, switched on from Settings (test signal built,
-  not yet confirmed; its equaliser controls do not work yet).
+- Web interface over plain http, switched on from Settings (its test signal and
+  equaliser controls are built, not yet confirmed).
 
 Built, booted on the car, not yet confirmed working there:
 
 - SSH access page (on/off, password made on the unit).
 - Call quality settings page.
 - Per-unit Wi-Fi access point passphrase.
+
+Built, not yet run on the car:
+
+- Web interface equaliser controls: `openp2000-dsp` has the `--json` mode the
+  page needs. Apply, Undo and Reset to flat change the same equaliser as the
+  unit's screen and are kept; the "Keep for start-up" button is gone.
 
 Offline only:
 

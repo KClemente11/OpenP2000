@@ -39,7 +39,7 @@ procs = [(1, "init", 120), (212, "dropbear", 180), (230, "hostapd", 610), (301, 
          (416, "wireplumber", 6100), (420, "bluetoothd", 1400), (430, "avahi-daemon", 700), (2, "kthreadd", 0)]
 for pid, comm, rss_kib in procs:
     w(f"/proc/{pid}/stat", f"{pid} ({comm}) S 1 {pid} {pid} 0 -1 4194560 100 0 0 0 {pid * 3} {pid} 0 0 20 0 1 0 100 "
-      f"{rss_kib * 1024 * 4} {rss_kib * 1024 // os.sysconf("SC_PAGE_SIZE")} 4294967295 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n")
+      f"{rss_kib * 1024 * 4} {rss_kib * 1024 // os.sysconf('SC_PAGE_SIZE')} 4294967295 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0\n")
 mkdir("/sys/class/thermal")
 w("/sys/class/ubi/ubi0/mtd_num", "6\n")
 w("/sys/class/ubi/ubi0/total_eraseblocks", "180\n")

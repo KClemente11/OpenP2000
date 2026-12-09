@@ -112,7 +112,7 @@ NAND_STATE_ENABLE=etc/openp2000/state-flash.enable
 # carry, SSH material or anything from userdata: state_path_ok refuses such
 # names here too.
 NAND_STATE_BIND="var/lib/bluetooth var/lib/lockdown root/.local/state/wireplumber"
-NAND_STATE_COPY="root/.config/LIVI/devices.json var/lib/openp2000/car-settings.conf var/lib/openp2000/call-audio.conf root/.config/LIVI/cp/identity.json root/.config/LIVI/cp/pairings.json root/.config/LIVI/cp/accessory-id var/lib/openp2000/dsp-eq.conf var/lib/openp2000/webui.conf var/lib/openp2000/ui-settings.conf"
+NAND_STATE_COPY="root/.config/LIVI/devices.json var/lib/openp2000/car-settings.conf var/lib/openp2000/call-audio.conf root/.config/LIVI/cp/identity.json root/.config/LIVI/cp/pairings.json root/.config/LIVI/cp/accessory-id var/lib/openp2000/dsp-eq.conf var/lib/openp2000/dsp-eq.conf.sent var/lib/openp2000/webui.conf var/lib/openp2000/ui-settings.conf"
 NAND_STATE_SYNC_S=${NAND_STATE_SYNC_S:-5}
 # The rename OpenMMI -> OpenP2000 (2026-12-08): files a flash state saved under the
 # old names move to the new ones once, before they are copied in (state_migrate).

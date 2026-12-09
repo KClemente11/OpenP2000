@@ -134,10 +134,10 @@ DNS rebinding).
 | `GET /api/status` | `/proc/{uptime,loadavg,stat,meminfo,mounts,version,net/arp,<pid>/stat}`, `/sys/class/{thermal,ubi,bluetooth}`, `statvfs` on `/r/state`, `/newroot`, `/tmp`, `/run`; `/etc/p2000-kernel-id`, `/newroot/etc/p2000-root`, `/run/p2000-root.src`, `/run/p2000-net.status`, `/run/p2000-autostart.status`, tail of `/var/log/mcu.log`; **livi-core**: one `hello` → `welcome`, pruned to `sessions`, `front`, `nowPlaying` (no artwork), `devices`, `mfi` (config and telemetry dropped), cached 3 s | one object: `carplay`, `uptime_s`, `versions`, `cpu` (busy % since the previous request), `memory_kib`, `temperatures`, `storage`, `ubi`, `wifi`, `bluetooth`, `mcu`, `autostart`, `processes` |
 | `GET /api/logs` | — | the allowlist: autostart, kernel (`/dev/kmsg`, non-blocking), net, mcu, hostapd, dropbear, ui (`/tmp/openp2000-ui/log`), core (`/newroot/tmp/livi-core.log`), keys, webui |
 | `GET /api/logs/<name>?lines=N` | last 64 KiB, ≤ 1000 lines | filtered (4.6) |
-| `GET /api/dsp` | `openp2000-dsp --json get` | `{saved, applied, default, limits}` |
-| `POST /api/dsp/eq` (write) | `openp2000-dsp --json set`, body on stdin | `{"eq":{"bands":[16]},"apply":true,"save":false}` or partial `{"bands":[{"index",…}]}` |
-| `POST /api/dsp/save` (write) | `openp2000-dsp --json save` | makes the applied EQ the start-up EQ |
-| `POST /api/dsp/reset` (write) | `openp2000-dsp --json reset --apply` | flat now; the saved one stays |
+| `GET /api/dsp` | `openp2000-dsp --json get` | `{enabled, saved, applied, default, limits}` |
+| `POST /api/dsp/eq` (write) | `openp2000-dsp --json set`, body on stdin | `{"eq":{"bands":[16]},"apply":true}` or partial `{"bands":[{"index",…}],"apply":true}`; applying also saves |
+| `POST /api/dsp/save` (write) | `openp2000-dsp --json save` | writes nothing (applying already saved) |
+| `POST /api/dsp/reset` (write) | `openp2000-dsp --json reset --apply` | flat now, sent and saved |
 | `POST /api/dsp/test` (write) | test-signal helper `--json pink\|sweep\|stop --level-dbfs N --seconds N` | clamped server-side (4.5) |
 
 Tool exit codes map to HTTP: 0→200, 2 (refused input)→400, 3 (no transmit gate)→501, 6 (busy,
@@ -158,7 +158,8 @@ discard patches) or raise the cache to 10 s.
 `/run/p2000-modules/bin/openp2000-dsp` (reachable from outside the root, where the server runs).
 The EQ is the MCU's: **16 peaking bands, frequency 31-18000 Hz, Q index 1-295 (Q 24…0.40), gain
 index 0-36 (±12 dB in ⅔ dB steps), no shelves, no preamp, one EQ for both channels**; every apply is
-persistent in the MCU EEPROM by itself; the tool rate-limits (≥ 250 ms, ≤ 1200 bytes / 10 s). The
+persistent in the MCU EEPROM by itself; the tool waits 250 ms before each send (the byte budget of the
+design was not built). What is implemented: `research/webui-integration.md`, "The web equaliser". The
 web page only ever calls `get`, `set` (stdin), `save`, `reset --apply`. `mock/openp2000-dsp`
 implements that subset with the same validation and exit codes (no I/O). The tool interface is
 the pluggable seam: a SoC-side EQ (PipeWire filter-chain) could later answer the same JSON.

@@ -188,6 +188,7 @@ WEB_BIN=/usr/lib/openp2000/openp2000-webui		# inside the root
 WEB_TONE=/usr/lib/openp2000/openp2000-testsignal	# inside the root (static; run from outside by path)
 WEB_CONF=/var/lib/openp2000/webui.conf		# inside the root; enabled=1 | enabled=0
 WEB_DSP_FLAG=/etc/openp2000/dsp-eq.enable		# inside the root: the separate DSP write switch
+WEB_DSP_FILE=/var/lib/openp2000/dsp-eq.conf		# inside the root: the equalizer, shared with the screen
 WEB_LISTEN=${OPENP2000_WEB_LISTEN:-192.168.43.1:80}	# the access point's address only
 WEB_RUN=${OPENP2000_WEB_RUN:-/run/openp2000-webui}	# outside: pair-code, error (0700)
 WEB_LOG=${OPENP2000_WEB_LOG:-/run/openp2000-webui.log}
@@ -226,6 +227,8 @@ start_web() {
 	# tools are given only where they exist. Nothing here sends anything to the MCU.
 	set -- --listen "$WEB_LISTEN" --root "$WEB_ROOT" --pair-file "$WEB_RUN/pair-code" --write-file "$WEB_ROOT$WEB_DSP_FLAG"
 	[ -x "$WEB_KMOD/openp2000-dsp" ] && set -- "$@" --dsp "$WEB_KMOD/openp2000-dsp"
+	# openp2000-dsp runs outside the root too: the same paths the screen is given (p2000-autostart)
+	export OPENP2000_DSP_FILE="$WEB_ROOT$WEB_DSP_FILE" OPENP2000_DSP_ENABLE="$WEB_ROOT$WEB_DSP_FLAG"
 	[ -x "$WEB_ROOT$WEB_TONE" ] && set -- "$@" --tone "$WEB_ROOT$WEB_TONE"
 	# No nice here (the initramfs BusyBox has none): the server puts itself at nice 19 and
 	# SCHED_IDLE when it starts (webui.c lower_priority). HUP ignored (no nohup outside).

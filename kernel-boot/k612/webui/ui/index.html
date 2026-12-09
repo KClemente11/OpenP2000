@@ -111,7 +111,8 @@ ol.steps{padding-left:20px;margin:6px 0}ol.steps li{margin:4px 0}
       <canvas id="chart" width="900" height="260"></canvas>
       <div class="legend"><span><b class="lm"></b>measured</span><span><b class="lt"></b>target</span><span><b class="le"></b>EQ</span><span><b class="lp"></b>predicted</span></div>
       <table id="bands"></table>
-      <div class="row"><button class="b sec" id="reset">Reset to flat</button><button class="b sec" id="keep">Keep for start-up</button><span class="muted" id="wnote"></span></div>
+      <p class="muted">This is the same equaliser as the unit's Equalizer screen. A change is sent at once and kept, also after a restart. The screen shows these gains under its own fixed band names; a preset or Reset there returns the usual frequencies.</p>
+      <div class="row"><button class="b sec" id="reset">Reset to flat</button><span class="muted" id="wnote"></span></div>
     </div>
     <div class="card">
       <h2>Auto-tune</h2>
@@ -261,7 +262,8 @@ function loadLog(){
 $('logload').addEventListener('click',loadLog);$('logname').addEventListener('change',loadLog);$('loglines').addEventListener('change',loadLog);
 
 /* ---- sound ---- */
-/* openp2000-dsp get: {saved, applied, default, limits}; the MCU EQ is 16 peaking bands */
+/* openp2000-dsp get: {saved, applied, default, limits, enabled}; the MCU EQ is 16 peaking bands.
+ * saved: the file shared with the unit's screen; applied: what the MCU was last sent */
 function curEq(){return dsp?(dsp.applied||dsp.saved||dsp.default):null;}
 function simple(eq){return eq?eq.bands.filter(function(b){return b.gainDb;}).map(function(b){return{type:'peaking',freq:b.freqHz,gain_db:b.gainDb,q:b.q};}):[];}
 function errText(j){return j.error?(j.error.message||j.error):('HTTP '+j._status);}
@@ -269,11 +271,12 @@ function loadDsp(){
   api('GET','/api/dsp').then(function(j){
     if(j._status!==200){$('dspstate').textContent='Equaliser: '+errText(j);dsp=null;draw();return;}
     dsp=j;var e=curEq();
-    $('dspstate').textContent='MCU equaliser, 16 bands, '+simple(e).length+' not flat; '+(j.applied?'applied this boot':'not sent this boot')+', '+(j.saved?'saved for start-up':'nothing saved')+'.';
+    var same=j.applied&&j.saved&&JSON.stringify(j.applied.bands)===JSON.stringify(j.saved.bands);
+    $('dspstate').textContent='MCU equaliser, 16 bands, '+simple(e).length+' not flat.'+(j.enabled===false?' Not enabled on this unit: nothing is sent.':j.applied&&j.saved&&!same?' The setting on the unit\'s screen has not reached the DSP.':!j.applied&&!j.saved?' Never set here.':'');
     renderBands(e?e.bands:[]);draw();
   });
   $('wnote').textContent=writeOn?'':'Changes are off on this unit (read-only).';
-  ['reset','keep','apply'].forEach(function(id){$(id).disabled=!writeOn;});
+  ['reset','apply'].forEach(function(id){$(id).disabled=!writeOn;});
   ['playpink','stoppink','measure'].forEach(function(id){$(id).disabled=!writeOn||!toneOn&&!(demo&&id==='measure');});
   if(!toneOn){$('fstat').textContent=$('mstat').textContent='Test signal not available on this build';}
   var live=window.isSecureContext&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia;
@@ -285,7 +288,6 @@ function renderBands(b){
   $('bands').innerHTML=b.length?'<tr><th>#</th><th class="n">Freq</th><th class="n">Gain</th><th class="n">Q</th></tr>'+b.map(function(x,i){return'<tr'+(x.gainDb?'':' class="muted"')+'><td>'+(i+1)+'</td><td class="n">'+esc(x.freqHz)+' Hz</td><td class="n">'+(x.gainDb>0?'+':'')+esc(x.gainDb)+' dB</td><td class="n">'+esc(x.q)+'</td></tr>';}).join(''):'<tr><td class="muted">no equaliser</td></tr>';
 }
 $('reset').addEventListener('click',function(){prevEq=curEq();api('POST','/api/dsp/reset',{}).then(function(j){if(j._status!==200)alert(errText(j));loadDsp();$('undo').disabled=!prevEq;});});
-$('keep').addEventListener('click',function(){api('POST','/api/dsp/save',{}).then(function(j){$('fitnote').textContent=j._status===200?'Saved: this equaliser is sent again at every start.':'Not saved: '+errText(j);loadDsp();});});
 
 /* chart: log frequency 20 Hz-20 kHz, -15..+15 dB */
 function draw(){
@@ -371,13 +373,13 @@ function propose(){
 $('fit').addEventListener('click',propose);
 $('apply').addEventListener('click',function(){
   if(!proposal)return;prevEq=curEq();
-  api('POST','/api/dsp/eq',{eq:{bands:proposal.send,preset:'autotune'},apply:true,save:false}).then(function(j){
+  api('POST','/api/dsp/eq',{eq:{bands:proposal.send,preset:'autotune'},apply:true}).then(function(j){
     if(j._status!==200){alert('Not applied: '+errText(j));return;}
-    proposal=null;$('undo').disabled=!prevEq;$('keep').disabled=!writeOn;
-    $('fitnote').textContent='Applied (not saved: the start-up equaliser is unchanged until you press Keep). Measure again to verify.';loadDsp();});
+    proposal=null;$('undo').disabled=!prevEq;
+    $('fitnote').textContent='Applied and kept. Undo puts back the one before, as long as this page stays open. Measure again to verify.';loadDsp();});
 });
 $('undo').addEventListener('click',function(){if(!prevEq)return;
-  api('POST','/api/dsp/eq',{eq:{bands:prevEq.bands.map(function(b){return{freqHz:b.freqHz,qIndex:b.qIndex,gainIndex:b.gainIndex};}),preset:prevEq.preset||'custom'},apply:true,save:false})
+  api('POST','/api/dsp/eq',{eq:{bands:prevEq.bands.map(function(b){return{freqHz:b.freqHz,qIndex:b.qIndex,gainIndex:b.gainIndex};}),preset:prevEq.preset||'custom'},apply:true})
   .then(function(j){if(j._status!==200)alert(errText(j));prevEq=null;$('undo').disabled=true;loadDsp();});});
 $('clear').addEventListener('click',function(){positions=[];proposal=null;posNote();$('fitnote').textContent='';loadDsp();});
 
