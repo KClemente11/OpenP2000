@@ -1,0 +1,3427 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 09:47:12 +1100
+Subject: [PATCH 8/8] OpenP2000: Raspberry Pi 5 install and trial scripts
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ scripts/collect-pi-logs.command               |   4 +
+ scripts/install/pi5-fast/Dockerfile           |   6 +
+ scripts/install/pi5-fast/README.md            | 229 ++++++++++++++
+ scripts/install/pi5-fast/boot-trial.py        | 230 ++++++++++++++
+ scripts/install/pi5-fast/build-image.sh       |  31 ++
+ scripts/install/pi5-fast/build.sh             |  94 ++++++
+ scripts/install/pi5-fast/collect-pi-logs.py   | 282 ++++++++++++++++++
+ .../pi5-fast/compositor-profile-trial.py      | 249 ++++++++++++++++
+ scripts/install/pi5-fast/configure.py         | 253 ++++++++++++++++
+ scripts/install/pi5-fast/install-root.sh      |  30 ++
+ scripts/install/pi5-fast/livi-boot-report     |  13 +
+ .../install/pi5-fast/network-boot-trial.py    | 273 +++++++++++++++++
+ scripts/install/pi5-fast/prepare.py           |  51 ++++
+ scripts/install/pi5-fast/scrub-boot-trial.py  | 187 ++++++++++++
+ scripts/install/pi5-fast/test_boot_trial.py   | 102 +++++++
+ .../install/pi5-fast/test_collect_pi_logs.py  |  63 ++++
+ .../pi5-fast/test_compositor_profile_trial.py | 231 ++++++++++++++
+ .../pi5-fast/test_network_boot_trial.py       | 196 ++++++++++++
+ .../install/pi5-fast/test_scrub_boot_trial.py | 184 ++++++++++++
+ .../install/pi5-fast/test_ui_boot_trial.py    | 208 +++++++++++++
+ scripts/install/pi5-fast/ui-boot-trial.py     | 228 ++++++++++++++
+ scripts/install/pi5-fast/validate.py          |  81 +++++
+ scripts/local-carplay-test.command            |   9 +
+ 23 files changed, 3234 insertions(+)
+ create mode 100755 scripts/collect-pi-logs.command
+ create mode 100644 scripts/install/pi5-fast/Dockerfile
+ create mode 100644 scripts/install/pi5-fast/README.md
+ create mode 100644 scripts/install/pi5-fast/boot-trial.py
+ create mode 100755 scripts/install/pi5-fast/build-image.sh
+ create mode 100755 scripts/install/pi5-fast/build.sh
+ create mode 100644 scripts/install/pi5-fast/collect-pi-logs.py
+ create mode 100644 scripts/install/pi5-fast/compositor-profile-trial.py
+ create mode 100644 scripts/install/pi5-fast/configure.py
+ create mode 100755 scripts/install/pi5-fast/install-root.sh
+ create mode 100755 scripts/install/pi5-fast/livi-boot-report
+ create mode 100644 scripts/install/pi5-fast/network-boot-trial.py
+ create mode 100644 scripts/install/pi5-fast/prepare.py
+ create mode 100644 scripts/install/pi5-fast/scrub-boot-trial.py
+ create mode 100644 scripts/install/pi5-fast/test_boot_trial.py
+ create mode 100644 scripts/install/pi5-fast/test_collect_pi_logs.py
+ create mode 100644 scripts/install/pi5-fast/test_compositor_profile_trial.py
+ create mode 100644 scripts/install/pi5-fast/test_network_boot_trial.py
+ create mode 100644 scripts/install/pi5-fast/test_scrub_boot_trial.py
+ create mode 100644 scripts/install/pi5-fast/test_ui_boot_trial.py
+ create mode 100644 scripts/install/pi5-fast/ui-boot-trial.py
+ create mode 100644 scripts/install/pi5-fast/validate.py
+ create mode 100755 scripts/local-carplay-test.command
+
+diff --git a/scripts/collect-pi-logs.command b/scripts/collect-pi-logs.command
+new file mode 100755
+index 00000000..36229f3d
+--- /dev/null
++++ b/scripts/collect-pi-logs.command
+@@ -0,0 +1,4 @@
++#!/bin/zsh
++set -eu
++LIVI_SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
++exec python3 "$LIVI_SCRIPT_DIR/install/pi5-fast/collect-pi-logs.py" "$@"
+diff --git a/scripts/install/pi5-fast/Dockerfile b/scripts/install/pi5-fast/Dockerfile
+new file mode 100644
+index 00000000..541de9cd
+--- /dev/null
++++ b/scripts/install/pi5-fast/Dockerfile
+@@ -0,0 +1,6 @@
++FROM debian:trixie-slim
++RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
++    ca-certificates dosfstools e2fsprogs fdisk file jq kmod openssh-client \
++    parted python3 rsync shellcheck squashfs-tools systemd udev util-linux xz-utils \
++    && rm -rf /var/lib/apt/lists/*
++WORKDIR /builder
+diff --git a/scripts/install/pi5-fast/README.md b/scripts/install/pi5-fast/README.md
+new file mode 100644
+index 00000000..55db2962
+--- /dev/null
++++ b/scripts/install/pi5-fast/README.md
+@@ -0,0 +1,229 @@
++# Pi 5 fast-boot CarPlay test image
++
++Builds a private flash image for Raspberry Pi 5 and the Waveshare 9.3-inch
++1600×600 HDMI/USB capacitive display. LIVI 10.2.0 starts directly under its native
++DRM/Wayland compositor. There is no desktop or display manager.
++
++## Build
++
++This is a private image assembly tool, not a source-to-binary builder. It requires
++the two verified ARM64 native overrides described below. The main local checkout
++retains those binaries and all cached inputs; a fresh clone does not include them.
++
++From the repository root, with Docker running and Python 3 installed:
++
++```sh
++scripts/install/pi5-fast/build-image.sh
++```
++
++The existing approved `certificate.p7b` and `identity.pk8` are read from LIVI's
++user-data directory. Set `LIVI_MFI_DIR` to use another explicitly selected directory.
++Identity bytes are never copied into source or Docker image layers. They are
++embedded in the final SD image with directory mode 0700 and file mode 0600.
++
++The upstream source baseline and download checksums are pinned. Descendant
++commits are accepted by the ancestry guard; review image-template compatibility
++when upgrading the baseline. The rolling nightly URL is
++checked against the expected hash and fails if upstream replaces it. Inputs are
++cached under `.cache/pi5-fast`; output goes under `dist/pi5-fastboot`. A rerun
++resumes the local image rather than deleting it. Remove only that build's output
++image to start fresh. Both cache and output paths are ignored by Git.
++
++The Debian container tag and apt repositories are not snapshot-pinned, so a new
++assembly can differ from the retained image even with pinned download hashes.
++Keep the recorded image/binary manifests when comparing builds.
++
++The privileged container mounts image files and the selected authentication
++folder; it never receives an SD card or a physical disk. Do not publish the
++resulting private test image or its access files.
++
++## Flash and connect
++
++- Use Raspberry Pi Imager's custom-image option with the resulting `.img.xz`.
++  Skip OS customization: the user, region, kiosk and Wi-Fi are already configured.
++- Use an 8 GB or larger SD card. The fixed image is 6 GiB and avoids a first-boot
++  resize/reboot. Remaining card capacity is unused until explicitly expanded.
++- Attach the display to HDMI0, nearest the Pi's USB-C power input, and attach its
++  USB touch/power connection. Display mode and CarPlay video are 1600×600.
++- Pair the iPhone with **LIVI-Pi5** in Bluetooth and approve CarPlay.
++- `START-HERE.txt` alongside the image contains the generated login and AP
++  passwords. SSH is available over Ethernet at `livi@livi-pi5.local`.
++
++## Startup choices
++
++- Raspberry Pi OS Lite 64-bit Trixie, with all dependencies installed offline.
++- LIVI pre-extracted under `/opt/LIVI`; no FUSE mount or extraction at startup.
++- UI and dedicated Wi-Fi AP start in parallel without waiting for internet.
++- Native onboard `wlan0` and `hci0`; Australian regulatory domain, non-DFS channel
++  36, 5 GHz, conservative 20 MHz channel width.
++- Bluetooth and WirePlumber are preconfigured to avoid first-launch restarts.
++- Cloud-init is disabled after offline image provisioning; no boot-time reconfiguration.
++- No user wizard, disk-swap allocation, first-boot resize, automatic EEPROM
++  rewrite, Plymouth splash, serial console, or background apt/man-db jobs.
++- Filesystem checks, ext4 journaling, device discovery, audio, IPv6, Bluetooth
++  firmware and accelerated graphics remain available. No overclock is applied.
++- Kiosk restarts on exit, so a slowly powered screen can recover. Stop it
++  deliberately with `sudo systemctl stop livi-kiosk`.
++
++`sudo livi-boot-report` reports systemd timings, critical chains, radio state and
++logs. Actual power-on-to-UI and power-on-to-CarPlay timings require a physical Pi
++and the intended SD card, screen and iPhone. No numerical boot-time claim has
++been made from the container checks.
++
++The builder validates ARM64 executable dependencies, H.264/H.265 parsers and
++decoders, Wayland sink loading, systemd units, sudoers, authentication permissions,
++display configuration, and both filesystems. The complete package inventory and
++verification reports accompany the output.
++
++## Physical boot-speed trial, 2026-10-30
++
++Four reboots of the same Pi 5, SD card and LIVI configuration compared the
++existing image against adding `/etc/cloud/cloud-init.disabled`:
++
++| Measurement | Existing | Cloud-init disabled |
++| --- | --- | --- |
++| Linux startup, run 1 | 5.636 s | 4.457 s |
++| Linux startup, run 2 | 5.615 s | 4.435 s |
++| Mean | 5.626 s | 4.446 s |
++
++Mean improvement was 1.180 s (21%). These are `systemd-analyze time` kernel plus
++userspace measurements from reboots; firmware startup, first visible frame and
++phone connection time are not included. This is not a cold power-on timing.
++LIVI core/UI/compositor, display connector, Bluetooth and Wi-Fi AP checks passed
++after each reboot; LIVI's config hash stayed unchanged. The user confirmed that
++the display and wireless CarPlay still work. The marker remains on the Pi.
++The temporary recovery service/timer was removed and the Mac's Wi-Fi restored.
++
++`boot-trial.py` provides root-only snapshots, marker-only apply, and rollback;
++it never reboots or changes networks itself. The eight marker/snapshot tests run
++with `python3 -m unittest discover -s scripts/install/pi5-fast -p 'test_boot_trial.py'`.
++On the tested Pi, undo the change with
++`sudo python3 /home/livi/.cache/livi-boot-trial.py rollback` and then reboot.
++Private measurements are saved under `dist/pi5-boot-trials/20261030-115528/`.
++
++## Follow-up software boot trials, 2026-10-30
++
++No further startup change was retained. Cloud-init remains disabled.
++
++| Measurement, seconds from kernel start | Current setup, mean of 2 | Without session/network ordering, mean of 2 |
++| --- | --- | --- |
++| Linux startup complete | 4.470 | 6.232 |
++| LIVI core process launched | 4.450 | 3.475 |
++| LIVI compositor process launched | 4.760 | 3.850 |
++| LIVI UI process launched | 7.275 | 6.860 |
++
++The session/network experiment copied the exact installed user-session unit and
++removed only its `After=network.target` token. All local-filesystem, NSS and
++audio/session ordering was preserved. Audio, radios and display process checks
++passed, but networking and total Linux startup regressed. The experiment was
++rejected and the vendor unit restored; it is not part of the image configuration.
++Process launch is not the time of the first displayed frame. These reboot
++measurements exclude firmware and CarPlay handover.
++
++A separate, guarded snapshot-reaper experiment verified plain ext4 storage,
++no LVM devices and no leftover e2scrub mapper snapshots. Its one exploratory
++measurement was 4.517 s, without a clear gain; the service mask was removed.
++The collection guard stopped after a normal `huVolume` update. All startup-critical
++configuration hashes matched. Normal filesystem checks and journaling were retained.
++
++The manual `network-boot-trial.py` and `scrub-boot-trial.py` helpers preserve
++backups and offer `inspect`, `snapshot LABEL`, `apply` and `rollback`. Neither
++reboots nor changes networks itself. They are diagnostic tools, not enabled image
++features. The unit-copy experiment must be reviewed against the installed vendor
++unit on every system upgrade; it is intentionally absent from normal startup.
++Run all 87 Python regression checks with
++`python3 -m unittest discover -s scripts/install/pi5-fast -p 'test_*.py'`.
++Private reports are under `dist/pi5-network-boot-trials/20261030-123347/` and
++`dist/pi5-scrub-boot-trials/20261030-124034/`.
++
++Final restored reboot: 4.452 s Linux startup. Software health checks passed;
++the user confirmed display and wireless CarPlay. Both experiment overrides
++and temporary recovery timers were removed; cloud-init remains disabled.
++The Mac returned to its original home network. No flash-image startup
++configuration changed during these follow-up trials.
++
++## Verified compositor readiness improvement, 2026-10-30
++
++The core now retries the compositor control socket every 50 ms for at most the
++first five seconds, then returns to the normal 500 ms cadence. The first successful
++connection also ends fast polling. Graphics initialization and UI readiness gating
++remain unchanged. The three new paused-clock socket tests cover delayed startup,
++the five-second limit and reconnect cadence; all 29 media tests, formatting and
++Clippy checks passed.
++
++Two baseline and two candidate reboots on the physical Pi measured:
++
++| Measurement, seconds from kernel start | Baseline mean | Faster initial polling mean |
++| --- | --- | --- |
++| LIVI UI process launched | 7.310 | 7.060 |
++| Linux startup complete | 4.493 | 4.488 |
++| Dedicated Wi-Fi AP started | 4.337 | 4.327 |
++
++UI process launch improved by 0.250 s. This is not a measurement of the first
++visible frame, power-on time or CarPlay connection time. The user confirmed
++display, touch and wireless CarPlay after the change. Audio/radio/display checks
++passed on both candidate boots; only a runtime `huVolume` update is permitted
++without invalidating startup-critical configuration comparisons.
++
++The working Pi retains the candidate core. The image builder uses the same verified
++binary from `.cache/pi5-fast/livi-core-patched` and verifies installed bytes against
++both native overrides. The original core is kept in
++`.cache/pi5-fast/livi-core-before-ui-readiness` and on the Pi under
++`/var/lib/livi/ui-boot-trial-20261030/livi-core.before`.
++Rollback on the tested Pi is
++`sudo python3 /home/livi/.cache/livi-ui-boot-trial.py rollback`, followed by reboot.
++The manual `ui-boot-trial.py` validates ARM64 ELF, SHA and libraries, makes an atomic
++replacement, and protects against overwriting unrelated changes during rollback.
++All 68 Python helper tests passed. Reports are in
++`dist/pi5-ui-boot-trials/20261030-133951/`.
++
++## Compositor initialization profiling, 2026-10-30
++
++Optional `LIVI_BOOT_TRACE=1` instrumentation now records bounded one-shot monotonic
++initialization phases and the first main UI-containing DRM frame completion.
++It does not count blank/video/decoration-only frames as UI. Six frame/trace tests
++bring the compositor suite to 26 tests; formatting and Clippy passed.
++
++Two temporary instrumented reboots measured GBM device creation at **1.194 s mean**.
++State setup was 0.109 s, input setup 0.124 s, renderer/shaders 0.082 s, and connector
++scanning 0.001 s. The first UI-containing DRM frame completed at **7.472 s after
++Linux started**, not at an externally measured power-on time.
++
++Retained firmware logs reported OS handoff at 9191/9239 ms on their own clock.
++The installed EEPROM dates from 2025-08-27 and has BOOT_UART=1. SD is already first
++in its boot order. No firmware setting or EEPROM version was changed. The firmware
++and Linux clock origins were not correlated, so their times are not combined.
++
++The original compositor and normal environment were restored, followed by a healthy
++normal reboot. Display, touch and wireless CarPlay were confirmed. The faster core
++and working flash image remain unchanged. Trace logs are opt-in only; no additional
++recording service remains running.
++
++The manual `compositor-profile-trial.py` helper makes atomic compositor/environment
++changes and safely restores both. Its 19 fake-root tests bring all helper tests to
++87. Detailed measurements and the temporary binary are under
++`dist/pi5-compositor-profiles/20261030-140229/`, including `REPORT.md` and `findings.json`.
++
++## Sources
++
++- [LIVI source](https://github.com/f-io/LIVI/tree/e7b20b818f052958afc95dcf91acc25c70643c02)
++- [Raspberry Pi OS Lite](https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-2026-10-06/)
++- [Waveshare panel instructions](https://www.waveshare.com/wiki/9.3inch_1600x600_LCD)
++- [Raspberry Pi boot configuration](https://www.raspberrypi.com/documentation/computers/config_txt.html)
++
++## Verified fixes and diagnostic collection
++
++The corrected image includes loadable sudo-rule filenames, preserved display modes,
++and progressive 1600x600 selection. Verification passed 13 core tests, 20 compositor
++tests and 44 image checks. Wireless CarPlay was confirmed on the physical Pi 5
++with iPhone Personal Hotspot off and USB disconnected.
++
++The tested native overrides are required in .cache/pi5-fast/ as
++livi-core-patched and livi-compositor-patched. Copies and the source patch are
++provided in dist/pi5-fastboot/native-fixes/; restore them from there if the cache
++is cleared. The builder refuses to silently use the affected upstream binaries.
++
++The Mac fallback collector is scripts/collect-pi-logs.command. It saves local
++Bluetooth/display/boot logs and restores the original Wi-Fi on success, failure
++or interruption. Use --check for a prerequisite-only check or --no-switch when
++already connected to the Pi. Reports go under dist/pi5-diagnostics/.
+diff --git a/scripts/install/pi5-fast/boot-trial.py b/scripts/install/pi5-fast/boot-trial.py
+new file mode 100644
+index 00000000..a245f913
+--- /dev/null
++++ b/scripts/install/pi5-fast/boot-trial.py
+@@ -0,0 +1,230 @@
++#!/usr/bin/env python3
++"""Reversible, marker-only cloud-init boot trial. Never reboots the machine."""
++import argparse
++import hashlib
++import json
++import os
++from pathlib import Path
++import re
++import shutil
++import shlex
++import socket
++import subprocess
++import tempfile
++import time
++
++TRIAL_DIR = "/var/lib/livi/boot-trial-20261030"
++MARKER = "/etc/cloud/cloud-init.disabled"
++UNITS = ("livi-kiosk.service", "livi-wifi-ap.service", "bluetooth.service",
++         "user@1000.service", "NetworkManager.service", "cloud-init-local.service",
++         "cloud-init-network.service", "cloud-init-main.service", "cloud-init.service", "cloud-config.service",
++         "cloud-final.service")
++FIELDS = ("Id", "LoadState", "ActiveState", "SubState", "Result", "UnitFileState",
++          "ActiveEnterTimestampMonotonic", "InactiveExitTimestampMonotonic",
++          "ExecMainStartTimestampMonotonic", "ExecMainExitTimestampMonotonic",
++          "FragmentPath", "DropInPaths")
++
++
++def run(args, timeout=5):
++    try:
++        proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
++        return {"returncode": proc.returncode, "stdout": proc.stdout[:65536],
++                "stderr": proc.stderr[:4096]}
++    except (OSError, subprocess.TimeoutExpired) as exc:
++        return {"returncode": None, "error": str(exc)}
++
++
++def digest(path):
++    try:
++        return hashlib.sha256(path.read_bytes()).hexdigest()
++    except OSError:
++        return None
++
++
++def atomic_json(path, value):
++    fd, name = tempfile.mkstemp(prefix=".trial-", dir=str(path.parent))
++    try:
++        with os.fdopen(fd, "w") as stream:
++            os.fchmod(stream.fileno(), 0o600)
++            json.dump(value, stream, indent=2, sort_keys=True)
++            stream.write("\n")
++            stream.flush()
++            os.fsync(stream.fileno())
++        os.replace(name, path)
++    finally:
++        if os.path.exists(name):
++            os.unlink(name)
++
++
++class Trial:
++    def __init__(self, root=Path("/")):
++        self.root = Path(root)
++        self.directory = self.at(TRIAL_DIR)
++        self.marker = self.at(MARKER)
++        self.metadata_path = self.directory / "metadata.json"
++
++    def at(self, absolute):
++        return self.root / absolute.lstrip("/")
++
++    def prepare(self):
++        if self.root == Path("/") and os.geteuid() != 0:
++            raise RuntimeError("Run as root; no changes made")
++        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
++        self.directory.chmod(0o700)
++
++    def metadata(self):
++        if not self.metadata_path.exists():
++            return None
++        return json.loads(self.metadata_path.read_text())
++
++    def observe_cloud_init(self):
++        units = [unit for unit in UNITS if unit.startswith("cloud-")]
++        observed = run(["systemctl", "show", *units,
++                        "--property=" + ",".join(FIELDS)])
++        fingerprints = {}
++        for line in observed.get("stdout", "").splitlines():
++            if line.startswith(("FragmentPath=", "DropInPaths=")):
++                for filename in shlex.split(line.partition("=")[2]):
++                    if filename.startswith("/"):
++                        fingerprints[filename] = digest(self.at(filename))
++        return {"units": observed, "unit_config_sha256": fingerprints}
++
++    def apply(self):
++        self.prepare()
++        previous = self.metadata()
++        if previous and previous["status"] == "applied":
++            if not self.marker.is_file() or digest(self.marker) != previous["applied_marker_sha256"]:
++                raise RuntimeError("Applied marker changed externally; inspect before continuing")
++            return {"status": "already-applied", "reboot_required": True,
++                    "message": "No changes; helper never reboots"}
++        if previous and previous["status"] != "rolled-back":
++            raise RuntimeError("An interrupted trial exists; run rollback first")
++        if self.marker.is_symlink() or (self.marker.exists() and not self.marker.is_file()):
++            raise RuntimeError("Refusing non-regular cloud-init marker")
++        existed = self.marker.exists()
++        if existed:
++            shutil.copy2(self.marker, self.directory / "marker.before")
++            (self.directory / "marker.before").chmod(0o600)
++        before_stat = self.marker.stat() if existed else None
++        metadata = {
++            "version": 1, "status": "applying", "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
++            "marker_existed": existed, "marker_sha256_before": digest(self.marker),
++            "marker_stat_before": ({"mode": before_stat.st_mode & 0o7777,
++                                    "uid": before_stat.st_uid, "gid": before_stat.st_gid} if existed else None),
++            "cloud_init_units_before": self.observe_cloud_init(),
++            "only_system_change": MARKER,
++            "rollback": "sudo python3 " + shlex.quote(str(Path(__file__).resolve())) + " rollback",
++            "applied_marker_sha256": digest(self.marker) if existed else hashlib.sha256(b"").hexdigest(),
++        }
++        atomic_json(self.metadata_path, metadata)
++        if not existed:
++            if not self.marker.parent.is_dir():
++                raise RuntimeError("/etc/cloud is missing; rollback trial metadata before retrying")
++            fd = os.open(self.marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
++            os.close(fd)
++        metadata["status"] = "applied"
++        atomic_json(self.metadata_path, metadata)
++        return {"status": "applied", "marker_created": not existed,
++                "reboot_required": not existed, "message": "Helper never reboots"}
++
++    def rollback(self):
++        self.prepare()
++        metadata = self.metadata()
++        if not metadata:
++            return {"status": "no-trial", "reboot_required": False}
++        if metadata["status"] == "rolled-back":
++            return {"status": "already-rolled-back", "reboot_required": False}
++        if self.marker.is_symlink():
++            raise RuntimeError("Marker replaced by symlink; refusing rollback")
++        if metadata["marker_existed"]:
++            # Existing markers were never edited. Do not overwrite later external edits.
++            if digest(self.marker) != metadata["marker_sha256_before"]:
++                raise RuntimeError("Original marker changed externally; backup retained for manual recovery")
++        elif self.marker.exists():
++            if not self.marker.is_file() or digest(self.marker) != metadata["applied_marker_sha256"]:
++                raise RuntimeError("Trial marker changed externally; refusing to delete it")
++            self.marker.unlink()
++        metadata["status"] = "rolled-back"
++        metadata["rolled_back_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
++        atomic_json(self.metadata_path, metadata)
++        return {"status": "rolled-back", "reboot_required": not metadata["marker_existed"],
++                "message": "Helper never reboots"}
++
++    def snapshot(self, label):
++        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", label):
++            raise ValueError("Invalid snapshot label")
++        self.prepare()
++        def read(path):
++            try:
++                return self.at(path).read_text().strip()
++            except OSError:
++                return None
++        deadline = time.monotonic() + 12
++        timing = None
++        while time.monotonic() < deadline:
++            timing = run(["systemd-analyze", "time"], timeout=max(0.1, min(3, deadline - time.monotonic())))
++            if timing.get("returncode") == 0:
++                break
++            time.sleep(min(0.3, max(0, deadline - time.monotonic())))
++        config = self.at("/home/livi/.config/LIVI/config.json")
++        connector_states = {}
++        for status in self.at("/sys/class/drm").glob("card*-*/status"):
++            try:
++                connector_states[str(status.relative_to(self.root))] = status.read_text().strip()
++            except OSError:
++                pass
++        core_socket = self.at("/run/user/1000/livi/core.sock")
++        core_socket_accepting = False
++        if core_socket.exists():
++            try:
++                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
++                    probe.settimeout(1)
++                    probe.connect(str(core_socket))
++                    core_socket_accepting = True
++            except OSError:
++                pass
++        boot_id = read("/proc/sys/kernel/random/boot_id")
++        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
++        path = self.directory / (stamp + "-" + label + "-" + (boot_id or "unknown") + ".json")
++        snapshot = {
++            "label": label, "captured_utc": stamp, "path": str(path),
++            "boot_id": boot_id, "uptime": read("/proc/uptime"),
++            "os_release": read("/etc/os-release"), "kernel": read("/proc/version"),
++            "pi_issue": read("/etc/rpi-issue"),
++            "systemd_analyze_time": timing,
++            "critical_chain": run(["systemd-analyze", "critical-chain"]),
++            "livi_critical_chain": run(["systemd-analyze", "critical-chain", "livi-kiosk.service"]),
++            "blame": run(["systemd-analyze", "blame"]),
++            "manager_timestamps": run(["systemctl", "show", "--property=" + ",".join(
++                name + "TimestampMonotonic" for name in ("Firmware", "Loader", "Kernel", "InitRD", "Userspace", "Finish"))]),
++            "services": run(["systemctl", "show", *UNITS, "--property=" + ",".join(FIELDS)]),
++            "core_socket_exists": core_socket.exists(),
++            "core_socket_accepting": core_socket_accepting,
++            "processes": run(["ps", "-C", "livi-core,livi-ui,livi-compositor", "-o", "comm=,etimes="]),
++            "drm_connectors": connector_states,
++            "config_sha256": digest(config),
++            "cloud_init_disabled": self.marker.exists(),
++        }
++        atomic_json(path, snapshot)
++        return snapshot
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("command", choices=("snapshot", "apply", "rollback"))
++    parser.add_argument("label", nargs="?")
++    args = parser.parse_args()
++    if args.command == "snapshot" and not args.label:
++        parser.error("snapshot requires a label")
++    if args.command != "snapshot" and args.label:
++        parser.error("only snapshot takes a label")
++    trial = Trial()
++    try:
++        result = trial.snapshot(args.label) if args.command == "snapshot" else getattr(trial, args.command)()
++    except (RuntimeError, ValueError, OSError) as exc:
++        parser.exit(1, "Error: " + str(exc) + "\n")
++    print(json.dumps(result, indent=2, sort_keys=True))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/scripts/install/pi5-fast/build-image.sh b/scripts/install/pi5-fast/build-image.sh
+new file mode 100755
+index 00000000..ed56e4c9
+--- /dev/null
++++ b/scripts/install/pi5-fast/build-image.sh
+@@ -0,0 +1,31 @@
++#!/bin/bash
++set -euo pipefail
++LIVI_BUILD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++LIVI_SOURCE_DIR="$(cd "$LIVI_BUILD_DIR/../../.." && pwd)"
++LIVI_MFI_DIR="${LIVI_MFI_DIR:-}"
++if [[ -z "$LIVI_MFI_DIR" ]]; then
++  if [[ "$(uname -s)" == Darwin ]]; then
++    LIVI_MFI_DIR="$HOME/Library/Application Support/LIVI/mfi"
++  else
++    LIVI_MFI_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/LIVI/mfi"
++  fi
++fi
++for name in certificate.p7b identity.pk8; do
++  if [[ ! -s "$LIVI_MFI_DIR/$name" ]]; then
++    printf 'Missing %s; point LIVI_MFI_DIR at the approved identity folder.\n' "$name" >&2
++    exit 1
++  fi
++done
++if ! git -C "$LIVI_SOURCE_DIR" merge-base --is-ancestor e7b20b818f052958afc95dcf91acc25c70643c02 HEAD; then
++  printf 'This builder requires LIVI baseline e7b20b81 in its history. Fetch full history or review template compatibility.\n' >&2
++  exit 1
++fi
++python3 "$LIVI_BUILD_DIR/prepare.py"
++docker build --platform linux/arm64 -t livi-pi5-image-builder:local "$LIVI_BUILD_DIR"
++docker run --rm --name livi-pi5-image-build --privileged --platform linux/arm64 \
++  --mount "type=bind,source=$LIVI_SOURCE_DIR/.cache/pi5-fast,target=/inputs" \
++  --mount "type=bind,source=$LIVI_SOURCE_DIR/dist/pi5-fastboot,target=/output" \
++  --mount "type=bind,source=$LIVI_BUILD_DIR,target=/builder,readonly" \
++  --mount "type=bind,source=$LIVI_SOURCE_DIR,target=/source,readonly" \
++  --mount "type=bind,source=$LIVI_MFI_DIR,target=/auth,readonly" \
++  livi-pi5-image-builder:local bash /builder/build.sh
+diff --git a/scripts/install/pi5-fast/build.sh b/scripts/install/pi5-fast/build.sh
+new file mode 100755
+index 00000000..82700383
+--- /dev/null
++++ b/scripts/install/pi5-fast/build.sh
+@@ -0,0 +1,94 @@
++#!/bin/bash
++set -Eeuo pipefail
++
++# Runs only in the build container. /output holds ordinary image files, never disks.
++IMAGE=/output/LIVI-Pi5-10.2.0-fastboot.img
++ROOT=/mnt/livi-root
++# Never silently omit the regression-tested display fixes.
++for binary in livi-core livi-compositor; do
++  if [[ ! -x "/inputs/${binary}-patched" ]]; then
++    echo "Missing tested native fix: ${binary}-patched. See pi5-fast/README.md." >&2
++    exit 1
++  fi
++done
++LOOP=
++cleanup() {
++  local status=$?
++  trap - EXIT
++  if mountpoint -q "$ROOT"; then
++    umount -R "$ROOT" || true
++  fi
++  if [[ -n "$LOOP" ]]; then losetup -d "$LOOP"; fi
++  exit "$status"
++}
++trap cleanup EXIT
++
++mkdir -p /output "$ROOT"
++if [[ ! -f "$IMAGE" ]]; then
++  cp --sparse=always /inputs/base.img "$IMAGE"
++  truncate -s 6G "$IMAGE"
++  parted -s "$IMAGE" resizepart 2 100%
++fi
++LOOP=$(losetup --find --show --partscan "$IMAGE")
++for part in 1 2; do
++  node="${LOOP}p${part}"
++  if [[ ! -b "$node" ]]; then
++    dev=$(cat "/sys/class/block/$(basename "$node")/dev")
++    mknod "$node" b "${dev%:*}" "${dev#*:}"
++  fi
++done
++e2fsck -fy "${LOOP}p2" || [[ $? -eq 1 ]]
++resize2fs "${LOOP}p2"
++mount "${LOOP}p2" "$ROOT"
++mount "${LOOP}p1" "$ROOT/boot/firmware"
++mount --bind /dev "$ROOT/dev"
++mount -t proc proc "$ROOT/proc"
++mount -t sysfs -o ro sysfs "$ROOT/sys"
++mkdir -p "$ROOT/run"
++if [[ ! -e "$ROOT/etc/resolv.conf.livi-build-original" && ! -L "$ROOT/etc/resolv.conf.livi-build-original" ]]; then
++  cp -a "$ROOT/etc/resolv.conf" "$ROOT/etc/resolv.conf.livi-build-original"
++fi
++rm -f "$ROOT/etc/resolv.conf"
++cp -L /etc/resolv.conf "$ROOT/etc/resolv.conf"
++printf '#!/bin/sh\nexit 101\n' > "$ROOT/usr/sbin/policy-rc.d"
++chmod 755 "$ROOT/usr/sbin/policy-rc.d"
++
++echo 'Installing runtime packages into the image (not at first boot).'
++cp /builder/install-root.sh "$ROOT/tmp/livi-install-root.sh"
++chroot "$ROOT" /bin/bash /tmp/livi-install-root.sh > /output/package-install.log 2>&1
++rm "$ROOT/tmp/livi-install-root.sh"
++
++if [[ ! -x "$ROOT/opt/LIVI/AppRun" ]]; then
++  chmod +x /inputs/LIVI-10.2.0-linux-arm64.AppImage
++  offset=$(/inputs/LIVI-10.2.0-linux-arm64.AppImage --appimage-offset)
++  mkdir -p "$ROOT/opt"
++  unsquashfs -no-progress -o "$offset" -d "$ROOT/opt/LIVI" /inputs/LIVI-10.2.0-linux-arm64.AppImage > /output/app-extract.log
++fi
++# Local regression-tested core override fixes canonical displayMode persistence.
++if [[ -f /inputs/livi-core-patched ]]; then
++  install -m 0755 /inputs/livi-core-patched "$ROOT/opt/LIVI/resources/core/livi-core"
++fi
++if [[ -f /inputs/livi-compositor-patched ]]; then
++  install -m 0755 /inputs/livi-compositor-patched "$ROOT/opt/LIVI/resources/compositor/livi-compositor"
++fi
++python3 /builder/configure.py "$ROOT"
++python3 /builder/validate.py "$ROOT" | tee /output/validation.json
++
++rm -f "$ROOT/usr/sbin/policy-rc.d" "$ROOT/etc/resolv.conf"
++mv "$ROOT/etc/resolv.conf.livi-build-original" "$ROOT/etc/resolv.conf"
++rm -rf "$ROOT/var/lib/apt/lists/"* "$ROOT/var/cache/apt/archives/"*.deb
++truncate -s 0 "$ROOT/etc/machine-id"
++rm -f "$ROOT/var/lib/dbus/machine-id"
++ln -s /etc/machine-id "$ROOT/var/lib/dbus/machine-id"
++sync
++umount -R "$ROOT"
++e2fsck -fn "${LOOP}p2" > /output/rootfs-check.txt 2>&1
++fsck.vfat -n "${LOOP}p1" > /output/bootfs-check.txt 2>&1
++sfdisk -d "$IMAGE" > /output/partition-table.txt
++losetup -d "$LOOP"
++LOOP=
++echo 'Compressing the validated flash image.'
++xz -T2 -3 --keep --force "$IMAGE"
++cd /output
++sha256sum "$(basename "$IMAGE").xz" > SHA256SUMS
++echo 'Flash image complete.'
+diff --git a/scripts/install/pi5-fast/collect-pi-logs.py b/scripts/install/pi5-fast/collect-pi-logs.py
+new file mode 100644
+index 00000000..0dfc5658
+--- /dev/null
++++ b/scripts/install/pi5-fast/collect-pi-logs.py
+@@ -0,0 +1,282 @@
++#!/usr/bin/env python3
++"""Collect Pi diagnostics offline, then restore the Mac's original Wi-Fi."""
++import argparse
++import datetime
++import getpass
++import json
++import os
++from pathlib import Path
++import re
++import signal
++import socket
++import subprocess
++import sys
++import tempfile
++import time
++
++PI_SSID = 'LIVI-Pi5'
++PI_IP = '10.10.0.1'
++NETWORKSETUP = '/usr/sbin/networksetup'
++REMOTE_SCRIPT = r'''#!/bin/bash
++set +e
++export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
++section() { printf '\n[%s]\n' "$1"; }
++section 'Board and boot'
++date --iso-8601=seconds
++cat /proc/device-tree/model; printf '\n'
++uname -a
++uptime
++systemd-analyze time
++systemd-analyze critical-chain livi-kiosk.service bluetooth.service livi-wifi-ap.service
++section 'Services'
++systemctl --no-pager --full status livi-kiosk.service bluetooth.service livi-wifi-ap.service
++systemctl cat livi-kiosk.service bluetooth.service
++section 'Bluetooth adapter'
++timeout 10s bluetoothctl show
++rfkill list
++ls -l /sys/class/bluetooth/
++section 'Network'
++ip -brief address
++iw dev wlan0 info
++section 'Effective LIVI configuration, passwords excluded'
++python3 - <<'PY'
++import json
++from pathlib import Path
++p = Path.home()/'.config/LIVI/config.json'
++d = json.loads(p.read_text())
++keys = ['carName','wirelessCpEnabled','wirelessAaEnabled','btAdapter',
++        'wifiInterface','wifiDedicatedInterface','country','wifiType','wifiChannel',
++        'wifiChannelWidth','autoConn','projectionWidth','projectionHeight',
++        'projectionFps','displayMode','mainScreenWidth','mainScreenHeight',
++        'uiZoomPercent','kiosk']
++print(json.dumps({k:d.get(k) for k in keys}, indent=2))
++PY
++section 'Display connectors and EDID'
++cat /proc/cmdline
++for connector in /sys/class/drm/card*-*; do
++  [ -f "$connector/status" ] || continue
++  printf '\n%s: ' "$connector"; cat "$connector/status"
++  cat "$connector/modes" 2>/dev/null
++  if [ -r "$connector/edid" ]; then
++    printf 'EDID base64: '; base64 -w0 "$connector/edid"; printf '\n'
++  fi
++done
++section 'Boot journal'
++journalctl -b --no-pager -o short-monotonic -n 450 \
++  -u livi-kiosk.service -u bluetooth.service -u livi-wifi-ap.service
++section 'Kernel radio and display events'
++journalctl -b -k --no-pager | grep -Ei 'bluetooth|hci|brcm|firmware|drm|hdmi|edid|vc4' | tail -160
++section 'LIVI logs'
++for logfile in "$HOME"/.config/LIVI/log/*.log; do
++  [ -f "$logfile" ] || continue
++  printf '\n%s\n' "${logfile##*/}"
++  tail -220 "$logfile"
++done
++section 'Diagnostics complete'
++'''
++
++
++def query(command):
++    try:
++        return subprocess.run(command, capture_output=True, text=True, timeout=10)
++    except (OSError, subprocess.TimeoutExpired):
++        return None
++
++
++def current_ssid(interface):
++    result = query([NETWORKSETUP, '-getairportnetwork', interface])
++    if result and result.returncode == 0:
++        match = re.search(r'^Current Wi-Fi Network:\s*(.+)$', result.stdout, re.M)
++        if match:
++            return match.group(1).strip()
++    return None
++
++
++def current_router(interface):
++    result = query(['/usr/sbin/ipconfig', 'getoption', interface, 'router'])
++    if result and result.returncode == 0:
++        match = re.search(r'\b(?:\d{1,3}\.){3}\d{1,3}\b', result.stdout)
++        if match:
++            return match.group(0)
++    return None
++
++
++def join_network(interface, ssid, password):
++    command = [NETWORKSETUP, '-setairportnetwork', interface, ssid]
++    if password:
++        command.append(password)
++    try:
++        result = subprocess.run(command, capture_output=True, text=True, timeout=35)
++    except subprocess.TimeoutExpired:
++        raise RuntimeError('Wi-Fi association command timed out.') from None
++    output = (result.stdout + result.stderr).strip()
++    if result.returncode or re.search(r'error|could not|cannot|failed|not authorized', output, re.I):
++        if password:
++            output = output.replace(password, '[redacted]')
++        raise RuntimeError('Wi-Fi association failed: ' + (output or 'no details'))
++
++
++def wait_for_ssh(timeout=35):
++    deadline = time.monotonic() + timeout
++    while time.monotonic() < deadline:
++        try:
++            with socket.create_connection((PI_IP, 22), timeout=2):
++                return
++        except OSError:
++            time.sleep(1)
++    raise RuntimeError('The Pi SSH service was not reachable at ' + PI_IP)
++
++
++def collect_ssh(credentials, host_key, report_dir):
++    parts = host_key.read_text().split()
++    if len(parts) < 2 or parts[0] != 'ssh-ed25519':
++        raise RuntimeError('The pinned Pi SSH public key is invalid.')
++    with tempfile.TemporaryDirectory(prefix='livi-ssh-') as temp:
++        private = Path(temp)
++        secret = private / 'password'
++        secret.write_text(credentials['password'])
++        secret.chmod(0o600)
++        askpass = private / 'askpass'
++        askpass.write_text('#!/bin/sh\nexec /bin/cat "$LIVI_PASSWORD_FILE"\n')
++        askpass.chmod(0o700)
++        known = private / 'known_hosts'
++        known.write_text(PI_IP + ' ' + ' '.join(parts[:2]) + '\n')
++        env = os.environ.copy()
++        env.update(SSH_ASKPASS=str(askpass), SSH_ASKPASS_REQUIRE='force',
++                   DISPLAY='livi-diagnostics', LIVI_PASSWORD_FILE=str(secret))
++        command = ['/usr/bin/ssh', '-T', '-o', 'ConnectTimeout=8',
++                   '-o', 'ConnectionAttempts=1', '-o', 'NumberOfPasswordPrompts=1',
++                   '-o', 'PreferredAuthentications=password', '-o', 'PubkeyAuthentication=no',
++                   '-o', 'StrictHostKeyChecking=yes', '-o', 'HostKeyAlgorithms=ssh-ed25519',
++                   '-o', 'UserKnownHostsFile=' + str(known),
++                   credentials.get('user', 'livi') + '@' + PI_IP, 'bash -s']
++        logfile = report_dir / 'pi-diagnostics.txt'
++        with logfile.open('w') as log:
++            logfile.chmod(0o600)
++            try:
++                result = subprocess.run(command, input=REMOTE_SCRIPT, text=True,
++                                        stdout=log, stderr=subprocess.STDOUT,
++                                        env=env, timeout=100)
++            except subprocess.TimeoutExpired:
++                raise RuntimeError('SSH diagnostics timed out; partial logs were saved.') from None
++        if result.returncode:
++            raise RuntimeError('SSH diagnostics failed; details are in pi-diagnostics.txt.')
++
++
++def restore_network(interface, ssid, password, router):
++    print('Restoring your original Wi-Fi. Please leave this Terminal window open.', flush=True)
++    # Finish restoration even if Ctrl+C, hangup or TERM arrives during this step.
++    handlers = {sig: signal.signal(sig, signal.SIG_IGN)
++                for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
++    try:
++        for attempt in range(2):
++            try:
++                join_network(interface, ssid, password)
++                deadline = time.monotonic() + 25
++                while time.monotonic() < deadline:
++                    if current_ssid(interface) == ssid or (router and current_router(interface) == router):
++                        return True
++                    time.sleep(1)
++            except RuntimeError:
++                pass
++            if attempt == 0 and not password and sys.stdin.isatty():
++                print('Saved credentials did not restore Wi-Fi. Enter its password to retry.')
++                password = getpass.getpass('Original Wi-Fi password: ')
++        return False
++    finally:
++        for sig, handler in handlers.items():
++            signal.signal(sig, handler)
++
++
++def run_session(interface, original, original_password, router, credentials, host_key, report_dir, no_switch=False):
++    result = {'started': datetime.datetime.now().astimezone().isoformat(),
++              'logs_collected': False, 'wifi_restored': no_switch}
++    attempted_switch = False
++    try:
++        if not no_switch:
++            attempted_switch = True  # A failed join may still change the association.
++            print('Joining LIVI-Pi5. Internet may disconnect until restoration completes.', flush=True)
++            join_network(interface, PI_SSID, credentials['wifi_password'])
++        wait_for_ssh()
++        print('Collecting Pi diagnostics over its local Wi-Fi connection.', flush=True)
++        collect_ssh(credentials, host_key, report_dir)
++        result['logs_collected'] = True
++    except KeyboardInterrupt:
++        result['error'] = 'Interrupted; attempted to restore Wi-Fi.'
++    except Exception as error:
++        result['error'] = str(error)
++    finally:
++        if attempted_switch:
++            try:
++                result['wifi_restored'] = restore_network(interface, original, original_password, router)
++            except Exception:
++                result['wifi_restored'] = False
++        result['finished'] = datetime.datetime.now().astimezone().isoformat()
++        (report_dir / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
++    return result
++
++
++def main():
++    root = Path(__file__).resolve().parents[3]
++    build = root / 'dist/pi5-fastboot'
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--check', action='store_true', help='Check prerequisites without changing networks.')
++    parser.add_argument('--no-switch', action='store_true', help='Collect only; you already joined the Pi manually.')
++    parser.add_argument('--interface', default='en0')
++    parser.add_argument('--original-ssid', help='Original Wi-Fi name, if macOS hides it.')
++    parser.add_argument('--credentials', type=Path, default=build / 'access.json')
++    parser.add_argument('--host-key', type=Path, default=build / 'pi-ssh-hostkey.pub')
++    parser.add_argument('--output', type=Path, default=root / 'dist/pi5-diagnostics')
++    args = parser.parse_args()
++    if sys.platform != 'darwin':
++        parser.error('Run this on the Mac that holds the image credentials.')
++    credentials = json.loads(args.credentials.read_text())
++    if not all(credentials.get(key) for key in ['password', 'wifi_password']):
++        parser.error('The Pi credentials file is incomplete.')
++    if not args.host_key.is_file():
++        parser.error('The pinned Pi public host key is missing.')
++    original = args.original_ssid or current_ssid(args.interface)
++    router = current_router(args.interface)
++    if args.check:
++        print('Credentials and pinned Pi SSH key: available.')
++        print('Current Wi-Fi name: ' + ('available' if original else 'hidden by macOS; script will ask before switching.'))
++        print('Current Wi-Fi router: ' + ('available' if router else 'unavailable'))
++        print('Check complete. No networks changed.')
++        return 0
++    original_password = None
++    if not args.no_switch:
++        if not sys.stdin.isatty():
++            parser.error('Run interactively in Terminal so restoration details can be confirmed.')
++        if not original:
++            print('macOS hid the current Wi-Fi name. Enter it so the script can reconnect afterward.')
++            original = input('Original Wi-Fi network name: ').strip()
++        if not original or original == PI_SSID:
++            parser.error('Provide your original internet Wi-Fi name, or use --no-switch if already on the Pi.')
++        # Read this before disconnecting; blank means try the Mac's saved credentials.
++        original_password = getpass.getpass('Original Wi-Fi password (Enter to try saved credentials): ') or None
++        print('Original Wi-Fi recorded. The script restores it after success, failure or Ctrl+C.')
++    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
++    report_dir = args.output / stamp
++    report_dir.mkdir(parents=True, mode=0o700)
++    def interrupted(signum, frame):
++        raise KeyboardInterrupt
++    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
++        signal.signal(sig, interrupted)
++    result = run_session(args.interface, original, original_password, router,
++                         credentials, args.host_key, report_dir, args.no_switch)
++    if result.get('error'):
++        print(result['error'])
++    print('Logs saved to: ' + str(report_dir))
++    if not result['wifi_restored']:
++        print('Automatic Wi-Fi restoration failed. Use the macOS Wi-Fi menu to reconnect to: ' + original)
++        return 2
++    print('Network restoration complete.' if not args.no_switch else 'Collection finished without changing Wi-Fi.')
++    return 0 if result['logs_collected'] else 1
++
++
++if __name__ == '__main__':
++    try:
++        sys.exit(main())
++    except KeyboardInterrupt:
++        print('\nCancelled before switching networks.')
++        sys.exit(130)
+diff --git a/scripts/install/pi5-fast/compositor-profile-trial.py b/scripts/install/pi5-fast/compositor-profile-trial.py
+new file mode 100644
+index 00000000..4ce79f1d
+--- /dev/null
++++ b/scripts/install/pi5-fast/compositor-profile-trial.py
+@@ -0,0 +1,249 @@
++#!/usr/bin/env python3
++"""Transactional temporary compositor boot profiling. Never reboots or changes EEPROM."""
++import argparse
++import hashlib
++import importlib.util
++import json
++import os
++from pathlib import Path
++import re
++import shlex
++import shutil
++import stat
++import time
++
++_here = Path(__file__).resolve().parent
++_source = _here / "ui-boot-trial.py"
++if not _source.exists():
++    _source = _here / "livi-ui-boot-trial.py"
++_spec = importlib.util.spec_from_file_location("livi_ui_boot_trial", _source)
++ui = importlib.util.module_from_spec(_spec)
++_spec.loader.exec_module(ui)
++network = ui.network
++base = ui.base
++run = base.run
++TARGET = "/opt/LIVI/resources/compositor/livi-compositor"
++CANDIDATE = "/home/livi/.cache/livi-compositor-profile"
++DROPIN = "/etc/systemd/system/livi-kiosk.service.d/90-boot-trace.conf"
++DROPIN_BYTES = b"[Service]\nEnvironment=LIVI_BOOT_TRACE=1\n"
++TRIAL_DIR = "/var/lib/livi/compositor-profile-20261030"
++
++
++def checked(args):
++    result = run(args)
++    if result.get("returncode") != 0:
++        raise RuntimeError("Command failed: " + shlex.join(args))
++    return result
++
++
++class CompositorProfileTrial(network.NetworkTrial):
++    def __init__(self, root=Path("/")):
++        super().__init__(root)
++        self.directory = self.at(TRIAL_DIR)
++        self.metadata_path = self.directory / "metadata.json"
++        self.target = self.at(TARGET)
++        self.candidate = self.at(CANDIDATE)
++        self.backup = self.directory / "livi-compositor.before"
++        self.dropin = self.at(DROPIN)
++        self.core = self.at(ui.TARGET)
++
++    def preserved_fingerprints(self):
++        # Reuse the UI trial's well-defined startup fingerprints, but retain the core too.
++        preserved = ui.UiBootTrial.preserved_fingerprints(self)
++        preserved["core_binary_sha256"] = base.digest(self.core)
++        return preserved
++
++    def dropin_owned(self):
++        return not self.dropin.is_symlink() and self.dropin.is_file() and self.dropin.read_bytes() == DROPIN_BYTES
++
++    def inspect(self):
++        metadata = self.metadata()
++        current = base.digest(self.target) if not self.target.is_symlink() else None
++        return {"compositor_binary_sha256": current, "core_binary_sha256": base.digest(self.core),
++                "profile_trial_applied": bool(metadata and metadata["status"] == "applied" and current == metadata["candidate_sha256"] and self.dropin_owned()),
++                "trace_dropin_owned": self.dropin_owned(), "preserved_fingerprints": self.preserved_fingerprints(),
++                "trial_metadata": metadata}
++
++    def verify_applied(self, metadata):
++        ui.regular(self.target)
++        if base.digest(self.target) != metadata["candidate_sha256"]:
++            raise RuntimeError("Compositor changed externally")
++        info = self.target.stat()
++        expected = metadata["original_stat"]
++        if (stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid) != (expected["mode"], expected["uid"], expected["gid"]):
++            raise RuntimeError("Compositor mode or ownership changed externally")
++        if not self.dropin_owned():
++            raise RuntimeError("Trace drop-in changed externally")
++        if self.preserved_fingerprints() != metadata["preserved_fingerprints"]:
++            raise RuntimeError("Working core or unrelated startup configuration changed")
++        env = checked(["systemctl", "show", "livi-kiosk.service", "--property=Environment", "--value"])["stdout"]
++        if "LIVI_BOOT_TRACE=1" not in shlex.split(env):
++            raise RuntimeError("Trace environment did not become effective")
++
++    def apply(self, expected_sha256):
++        if not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha256):
++            raise ValueError("apply requires a 64-character hexadecimal SHA256")
++        expected_sha256 = expected_sha256.lower()
++        self.prepare()
++        previous = self.metadata()
++        if previous and previous["status"] == "applied":
++            if previous["candidate_sha256"] != expected_sha256:
++                raise RuntimeError("Different trial already applied; rollback first")
++            self.verify_applied(previous)
++            return {"status": "already-applied", "reboot_required": True}
++        if previous and previous["status"] != "rolled-back":
++            raise RuntimeError("Interrupted trial exists; run rollback first")
++        if self.dropin.exists() or self.dropin.is_symlink():
++            raise RuntimeError("Preexisting trace drop-in; refusing trial")
++        if not previous and (self.backup.exists() or self.backup.is_symlink()):
++            raise RuntimeError("Preexisting backup without metadata")
++        ui.validate_elf(self.target)
++        ui.validate_elf(self.candidate)
++        ui.regular(self.core)
++        env = checked(["systemctl", "show", "livi-kiosk.service", "--property=Environment", "--value"])["stdout"]
++        if any(value.startswith("LIVI_BOOT_TRACE=") for value in shlex.split(env)):
++            raise RuntimeError("Preexisting trace environment; refusing conflict")
++        candidate_bytes = self.candidate.read_bytes()
++        if hashlib.sha256(candidate_bytes).hexdigest() != expected_sha256:
++            raise RuntimeError("Candidate SHA256 mismatch")
++        ldd = {"skipped": "fake-root test"}
++        if self.root == Path("/"):
++            ldd = run(["ldd", str(self.candidate)])
++            if ldd.get("returncode") != 0 or "not found" in (ldd.get("stdout", "") + ldd.get("stderr", "")).lower():
++                raise RuntimeError("Candidate shared-library validation failed")
++        info = self.target.stat()
++        original = self.target.read_bytes()
++        original_sha = hashlib.sha256(original).hexdigest()
++        if original_sha == expected_sha256:
++            raise RuntimeError("Candidate is identical to current compositor")
++        original_stat = {"mode": stat.S_IMODE(info.st_mode), "uid": info.st_uid, "gid": info.st_gid}
++        ui.atomic_binary(self.backup, original, 0o755, os.geteuid(), os.getegid())
++        metadata = {"version": 1, "status": "applying",
++                    "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
++                    "original_sha256": original_sha, "candidate_sha256": expected_sha256,
++                    "original_stat": original_stat, "candidate_ldd": ldd,
++                    "dropin_sha256": hashlib.sha256(DROPIN_BYTES).hexdigest(),
++                    "dropin_parent_existed": self.dropin.parent.exists(),
++                    "preserved_fingerprints": self.preserved_fingerprints(),
++                    "only_system_changes": [TARGET, DROPIN],
++                    "rollback": "sudo python3 " + shlex.quote(str(Path(__file__).resolve())) + " rollback"}
++        base.atomic_json(self.metadata_path, metadata)
++        ui.regular(self.target)
++        if base.digest(self.target) != original_sha:
++            raise RuntimeError("Compositor changed during preparation")
++        ui.atomic_binary(self.target, candidate_bytes, **original_stat)
++        self.dropin.parent.mkdir(parents=True, exist_ok=True)
++        network.atomic_bytes(self.dropin, DROPIN_BYTES, replace=False)
++        checked(["systemctl", "daemon-reload"])
++        self.verify_applied(metadata)
++        metadata["status"] = "applied"
++        base.atomic_json(self.metadata_path, metadata)
++        return {"status": "applied", "reboot_required": True,
++                "compositor_binary_sha256": expected_sha256, "message": "Helper never reboots"}
++
++    def rollback(self):
++        self.prepare()
++        metadata = self.metadata()
++        if not metadata:
++            return {"status": "no-trial", "reboot_required": False}
++        if metadata["status"] == "rolled-back":
++            return {"status": "already-rolled-back", "reboot_required": False}
++        ui.regular(self.target)
++        current = base.digest(self.target)
++        if current not in (metadata["candidate_sha256"], metadata["original_sha256"]):
++            raise RuntimeError("Compositor changed externally; refusing rollback")
++        if current == metadata["original_sha256"] and metadata["status"] not in ("applying", "rolling-back"):
++            raise RuntimeError("Applied compositor was replaced externally")
++        if self.dropin.exists() or self.dropin.is_symlink():
++            if not self.dropin_owned():
++                raise RuntimeError("Trace drop-in changed externally; refusing rollback")
++        if current == metadata["candidate_sha256"]:
++            info = self.target.stat()
++            expected = metadata["original_stat"]
++            if (stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid) != (expected["mode"], expected["uid"], expected["gid"]):
++                raise RuntimeError("Compositor mode or ownership changed externally")
++            ui.regular(self.backup)
++            if base.digest(self.backup) != metadata["original_sha256"]:
++                raise RuntimeError("Original compositor backup changed")
++        metadata["status"] = "rolling-back"
++        base.atomic_json(self.metadata_path, metadata)
++        if current == metadata["candidate_sha256"]:
++            ui.atomic_binary(self.target, self.backup.read_bytes(), **metadata["original_stat"])
++            if base.digest(self.target) != metadata["original_sha256"]:
++                raise RuntimeError("Restored compositor verification failed")
++        if self.dropin_owned():
++            self.dropin.unlink()
++        if not metadata["dropin_parent_existed"]:
++            try:
++                self.dropin.parent.rmdir()
++            except OSError:
++                pass
++        checked(["systemctl", "daemon-reload"])
++        metadata["status"] = "rolled-back"
++        metadata["rolled_back_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
++        base.atomic_json(self.metadata_path, metadata)
++        return {"status": "rolled-back", "reboot_required": True, "message": "Helper never reboots"}
++
++    def trace_lines(self):
++        log = self.at("/home/livi/.config/LIVI/log/compositor.log")
++        try:
++            with log.open("rb") as stream:
++                stream.seek(0, os.SEEK_END)
++                stream.seek(max(0, stream.tell() - 524288))
++                text = stream.read().decode("utf-8", errors="replace")
++            return [line for line in text.splitlines() if "[boot-trace]" in line][-300:]
++        except OSError:
++            return []
++
++    def firmware_facts(self):
++        result = {"bootloader_version": run(["vcgencmd", "bootloader_version"]),
++                  "bootloader_config": run(["vcgencmd", "bootloader_config"]),
++                  "get_throttled": run(["vcgencmd", "get_throttled"]),
++                  "vclog_msg": run(["vclog", "--msg"]),
++                  "vclog_assert": run(["vclog", "--assert"])}
++        optional_version = shutil.which("rpi-bootloader-version")
++        if optional_version:
++            result["rpi_bootloader_version"] = run([optional_version])
++        try:
++            result["kernel_cmdline"] = self.at("/proc/cmdline").read_text().strip()
++        except OSError:
++            pass
++        chosen = self.at("/proc/device-tree/chosen")
++        result["chosen_bootloader_property_names"] = sorted(path.name for path in chosen.glob("*bootloader*"))
++        bootloader = chosen / "bootloader"
++        try:
++            result["chosen_bootloader_child_property_names"] = sorted(path.name for path in bootloader.iterdir())
++        except OSError:
++            result["chosen_bootloader_child_property_names"] = []
++        return result
++
++    def snapshot(self, label):
++        result = super().snapshot(label)
++        inspection = self.inspect()
++        for key in ("compositor_binary_sha256", "core_binary_sha256", "profile_trial_applied"):
++            result[key] = inspection[key]
++        result["trace_lines"] = self.trace_lines()
++        result["firmware_facts"] = self.firmware_facts()
++        base.atomic_json(Path(result["path"]), result)
++        return result
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("command", choices=("inspect", "snapshot", "apply", "rollback"))
++    parser.add_argument("argument", nargs="?")
++    args = parser.parse_args()
++    if args.command in ("snapshot", "apply") and not args.argument:
++        parser.error(args.command + " requires " + ("a label" if args.command == "snapshot" else "a SHA256"))
++    if args.command in ("inspect", "rollback") and args.argument:
++        parser.error(args.command + " takes no argument")
++    trial = CompositorProfileTrial()
++    try:
++        result = getattr(trial, args.command)(args.argument) if args.command in ("snapshot", "apply") else getattr(trial, args.command)()
++    except (RuntimeError, ValueError, OSError) as exc:
++        parser.exit(1, "Error: " + str(exc) + "\n")
++    print(json.dumps(result, indent=2, sort_keys=True))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/scripts/install/pi5-fast/configure.py b/scripts/install/pi5-fast/configure.py
+new file mode 100644
+index 00000000..b822b1dc
+--- /dev/null
++++ b/scripts/install/pi5-fast/configure.py
+@@ -0,0 +1,253 @@
++#!/usr/bin/env python3
++"""Preconfigure the offline rootfs. Identity inputs are mounted read-only, not in source."""
++import json
++import os
++from pathlib import Path
++import re
++import secrets
++import shutil
++import subprocess
++import sys
++
++root = Path(sys.argv[1])
++output = Path('/output')
++source = Path('/source')
++uid = 1000
++
++def write(path, text, mode=0o644):
++    target = root / path.lstrip('/')
++    target.parent.mkdir(parents=True, exist_ok=True)
++    target.write_text(text)
++    target.chmod(mode)
++    return target
++
++def chroot(*args, **kwargs):
++    return subprocess.run(['chroot', str(root), *args], check=True, **kwargs)
++
++credentials_file = output / 'access.json'
++if credentials_file.exists():
++    credentials = json.loads(credentials_file.read_text())
++else:
++    credentials = {'user': 'livi', 'password': secrets.token_urlsafe(18),
++                   'wifi_password': secrets.token_urlsafe(15)}
++    credentials_file.write_text(json.dumps(credentials, indent=2) + '\n')
++    credentials_file.chmod(0o600)
++chroot('/usr/sbin/chpasswd', input=f'livi:{credentials["password"]}\n', text=True)
++write('/etc/hostname', 'livi-pi5\n')
++hosts = (root / 'etc/hosts').read_text()
++hosts = re.sub(r'^127\.0\.1\.1.*$', '127.0.1.1\tlivi-pi5', hosts, flags=re.M)
++if '127.0.1.1' not in hosts:
++    hosts += '\n127.0.1.1\tlivi-pi5\n'
++write('/etc/hosts', hosts)
++
++config = {
++    'carName': 'LIVI-Pi5', 'wirelessCpEnabled': True, 'wirelessAaEnabled': False,
++    'wifiDedicatedInterface': True, 'wifiInterface': 'wlan0', 'btAdapter': 'hci0',
++    'wifiType': '5ghz', 'wifiChannel': 36, 'wifiChannelWidth': 20, 'country': 'AU',
++    'wifiPassword': credentials['wifi_password'], 'autoConn': True,
++    'timezone': 'Australia/Sydney', 'startPage': '/',
++    'kiosk': {'main': True, 'cluster': False, 'aux': False},
++    'projectionWidth': 1600, 'projectionHeight': 600, 'projectionFps': 60,
++    'mainScreenWidth': 1600, 'mainScreenHeight': 600,
++    'displayMode': {'main': '1600x600', 'cluster': '', 'aux': ''},
++    'gpsEnabled': False, 'debugLogging': False,
++}
++data = root / 'home/livi/.config/LIVI'
++data.mkdir(parents=True, exist_ok=True)
++write('/home/livi/.config/LIVI/config.json', json.dumps(config, indent=2) + '\n', 0o600)
++auth = data / 'mfi'
++auth.mkdir(exist_ok=True, mode=0o700)
++for name in ('certificate.p7b', 'identity.pk8'):
++    shutil.copyfile(Path('/auth') / name, auth / name)
++    (auth / name).chmod(0o600)
++os.chown(auth, uid, uid)
++driver = data / 'driver'
++driver.mkdir(exist_ok=True)
++helper = root / 'opt/LIVI/resources/driver/livi-helperd'
++shutil.copy2(helper, driver / 'livi-helperd')
++shutil.copy2(helper, root / 'usr/local/sbin/livi-helperd')
++for path in [data.parent, data, *data.rglob('*')]:
++    os.chown(path, uid, uid)
++
++assets = source / 'assets/linux'
++for name in ('99-LIVI-helper.sudoers.template', '99-LIVI-wifi-ap.sudoers.template'):
++    content = (assets / name).read_text().replace('__USERNAME__', 'livi').replace('__SYSTEMCTL__', '/usr/bin/systemctl')
++    # sudo ignores drop-in basenames containing a dot, even when visudo accepts them.
++    (root / 'etc/sudoers.d' / name.replace('.template', '')).unlink(missing_ok=True)
++    write('/etc/sudoers.d/' + name.replace('.sudoers.template', ''), content, 0o440)
++write('/etc/udev/rules.d/99-LIVI.rules', (assets / '99-LIVI.rules.template').read_text())
++(root / 'usr/local/lib/livi').mkdir(parents=True, exist_ok=True)
++shutil.copy2(assets / 'livi-touch-filter', root / 'usr/local/lib/livi/livi-touch-filter')
++write('/etc/pam.d/livi-kiosk', 'auth required pam_permit.so\n@include common-account\n@include common-session\n')
++write('/etc/security/limits.d/99-livi.conf', 'livi - rtprio 70\nlivi - memlock unlimited\n')
++write('/home/livi/.config/wireplumber/wireplumber.conf.d/99-livi-hfp.conf', 'monitor.bluez.properties = {\n  bluez5.roles = [ a2dp_sink a2dp_source ]\n}\n')
++write('/usr/local/lib/livi/livi-power.sh', '''#!/bin/bash
++set -euo pipefail
++case "${1:-}" in
++  poweroff) systemctl poweroff ;;
++  reboot) systemctl reboot ;;
++  *) exit 2 ;;
++esac
++''', 0o755)
++write('/etc/sudoers.d/99-LIVI-power', 'livi ALL=(root) NOPASSWD: /usr/local/lib/livi/livi-power.sh *\n', 0o440)
++write('/usr/local/lib/livi/livi-set-time.sh', '''#!/bin/bash
++set -euo pipefail
++case "${1:-}" in
++  tz)
++    zone="${2:-}"
++    [[ "$zone" =~ ^[A-Za-z0-9_+/-]{1,64}$ ]] || exit 2
++    [[ -f "/usr/share/zoneinfo/$zone" ]] || exit 3
++    timedatectl set-timezone "$zone"
++    ;;
++  *)
++    arg="${1:-}"
++    [[ "$arg" =~ ^[0-9]{10,11}$ ]] || exit 2
++    date -u -s "@$arg" >/dev/null
++    command -v fake-hwclock >/dev/null 2>&1 && fake-hwclock save || true
++    ;;
++esac
++''', 0o755)
++write('/etc/sudoers.d/99-LIVI-time', 'livi ALL=(root) NOPASSWD: /usr/local/lib/livi/livi-set-time.sh *\n', 0o440)
++
++write('/etc/systemd/system/livi-kiosk.service', '''# LIVI-KIOSK-VERSION=2
++[Unit]
++Description=LIVI fast-boot kiosk
++After=systemd-user-sessions.service seatd.service user@1000.service
++Wants=seatd.service user@1000.service
++Conflicts=getty@tty1.service
++StartLimitIntervalSec=0
++
++[Service]
++Type=simple
++User=livi
++PAMName=livi-kiosk
++WorkingDirectory=/home/livi
++TTYPath=/dev/tty1
++TTYReset=yes
++TTYVHangup=yes
++StandardInput=tty-fail
++StandardOutput=journal
++StandardError=inherit
++Environment=LIVI_KIOSK=1
++Environment=LIVI_HELPER_BIN=/home/livi/.config/LIVI/driver/livi-helperd
++ExecStart=/opt/LIVI/AppRun
++Restart=always
++RestartSec=1
++TimeoutStopSec=8
++
++[Install]
++WantedBy=multi-user.target
++''')
++ap_unit = (assets / 'livi-wifi-ap.service.template').read_text().replace('__USERNAME__', 'livi')
++write('/etc/systemd/system/livi-wifi-ap.service', ap_unit)
++# Preserve the exact upstream unit, so LIVI's reconciler does not reinstall it.
++write('/etc/systemd/system/livi-wifi-ap.service.d/10-radio-ready.conf', '''[Unit]
++After=sys-subsystem-net-devices-wlan0.device
++Requires=sys-subsystem-net-devices-wlan0.device
++''')
++write('/etc/NetworkManager/conf.d/99-livi-ap-unmanaged.conf', '[keyfile]\nunmanaged-devices=interface-name:wlan0\n')
++write('/etc/NetworkManager/conf.d/99-livi-wifi-powersave.conf', '[connection]\nwifi.powersave=2\nwifi-sec.pmf=2\n')
++write('/etc/modprobe.d/99-livi-regdom.conf', 'options cfg80211 ieee80211_regdom=AU\n')
++write('/etc/modules-load.d/livi.conf', 'cdc_ncm\ncdc_ether\nipheth\n')
++write('/var/lib/systemd/linger/livi', '')
++generator = root / 'etc/systemd/system-generators/rpi-swap-generator'
++generator.parent.mkdir(parents=True, exist_ok=True)
++if not generator.is_symlink():
++    generator.symlink_to('/dev/null')
++
++# Match bluetoothd::setup exactly to avoid its five-second restart on first boot.
++bluetooth_conf = (root / 'etc/bluetooth/main.conf').read_text()
++original_class = next((line for line in bluetooth_conf.splitlines() if re.match(r'^\s*#?\s*Class\s*=', line)), '')
++bluetooth_conf = re.sub(r'^\s*#?\s*Class\s*=.*$', 'Class = 0x200418', bluetooth_conf, count=1, flags=re.M)
++if 'Class = 0x200418' not in bluetooth_conf:
++    bluetooth_conf = bluetooth_conf.replace('[General]', '[General]\nClass = 0x200418', 1)
++write('/etc/bluetooth/main.conf', bluetooth_conf)
++write('/var/lib/livi/main-conf-class', original_class)
++bluetoothd = next(p for p in ['/usr/libexec/bluetooth/bluetoothd', '/usr/lib/bluetooth/bluetoothd', '/usr/sbin/bluetoothd'] if (root / p.lstrip('/')).exists())
++write('/etc/systemd/system/bluetooth.service.d/livi-no-sap.conf', f'[Service]\nExecStart=\nExecStart={bluetoothd} --noplugin=midi\n')
++
++# Provisioning is complete in this image. Physical A/B boot tests showed that
++# leaving cloud-init enabled delays every boot by about 1.18 seconds.
++write('/etc/cloud/cloud-init.disabled', '')
++
++# No first-boot package installation, user wizard, swap allocation or EEPROM writes.
++disabled = ['NetworkManager-wait-online.service', 'systemd-networkd-wait-online.service',
++            'userconfig.service', 'sshswitch.service', 'rpi-resize.service',
++            'rpi-resize-swap-file.service', 'rpi-eeprom-update.service', 'hostapd.service',
++            'apt-daily.timer', 'apt-daily-upgrade.timer', 'man-db.timer', 'e2scrub_all.timer',
++            'getty@tty1.service', 'serial-getty@ttyAMA10.service']
++for unit in disabled:
++    subprocess.run(['chroot', str(root), '/usr/bin/systemctl', 'disable', unit],
++                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
++    unit_path = root / 'etc/systemd/system' / unit
++    if unit_path.is_symlink():
++        unit_path.unlink()
++    elif unit_path.exists():
++        unit_path.rename(unit_path.with_name(unit + '.livi-original'))
++    chroot('/usr/bin/systemctl', 'mask', unit, stdout=subprocess.DEVNULL)
++for unit in ['livi-kiosk.service', 'livi-wifi-ap.service', 'seatd.service', 'bluetooth.service', 'avahi-daemon.service', 'ssh.service', 'NetworkManager.service']:
++    chroot('/usr/bin/systemctl', 'enable', unit, stdout=subprocess.DEVNULL)
++if (root / 'usr/lib/systemd/system/hciuart.service').exists() or (root / 'lib/systemd/system/hciuart.service').exists():
++    chroot('/usr/bin/systemctl', 'enable', 'hciuart.service', stdout=subprocess.DEVNULL)
++chroot('/usr/bin/systemctl', 'set-default', 'multi-user.target', stdout=subprocess.DEVNULL)
++user_units = root / 'home/livi/.config/systemd/user'
++for target, unit in [('sockets.target', 'pipewire.socket'), ('sockets.target', 'pipewire-pulse.socket'), ('pipewire.service', 'wireplumber.service')]:
++    folder = user_units / (target + '.wants')
++    folder.mkdir(parents=True, exist_ok=True)
++    link = folder / unit
++    if not link.exists() and not link.is_symlink():
++        link.symlink_to('/usr/lib/systemd/user/' + unit)
++for path in [root / 'home/livi/.config', *(root / 'home/livi/.config').rglob('*')]:
++    os.lchown(path, uid, uid)
++write('/etc/ssh/sshd_config.d/50-livi.conf', 'PermitRootLogin no\nPasswordAuthentication yes\n')
++write('/etc/systemd/journald.conf.d/livi.conf', '[Journal]\nStorage=volatile\nRuntimeMaxUse=32M\n')
++# Seed the initial offline clock from build time instead of the OS image date.
++# This prevents future-password warnings and stale certificate-validation time.
++clock = root / 'var/lib/systemd/timesync/clock'
++clock.parent.mkdir(parents=True, exist_ok=True)
++clock.touch()
++
++boot = root / 'boot/firmware'
++config_txt = (boot / 'config.txt').read_text()
++config_txt = re.sub(r'^camera_auto_detect=1$', 'camera_auto_detect=0', config_txt, flags=re.M)
++config_txt = re.sub(r'^display_auto_detect=1$', 'display_auto_detect=0', config_txt, flags=re.M)
++config_txt += '\n[all]\n# LIVI Pi 5 fast boot, HDMI Waveshare 1600x600\ndisable_splash=1\nboot_delay=0\ndisable_poe_fan=1\n'
++(boot / 'config.txt').write_text(config_txt)
++cmdline = (boot / 'cmdline.txt').read_text().split()
++cmdline = [arg for arg in cmdline if arg != 'resize' and not arg.startswith(('console=', 'init=', 'video=', 'systemd.run='))]
++cmdline += ['quiet', 'loglevel=3', 'vt.global_cursor_default=0', 'console=tty3', 'video=HDMI-A-1:1600x600@60D']
++(boot / 'cmdline.txt').write_text(' '.join(cmdline) + '\n')
++# Debian's resize kernel flag was removed above; the ready image already has 5.5 GiB root.
++write('/etc/motd', 'LIVI Pi 5 wireless CarPlay test image\nRun livi-boot-report for boot timing and diagnostics.\n')
++shutil.copy2('/builder/livi-boot-report', root / 'usr/local/bin/livi-boot-report')
++(root / 'usr/local/bin/livi-boot-report').chmod(0o755)
++chroot('/usr/sbin/visudo', '-c', stdout=subprocess.DEVNULL)
++
++access = f'''LIVI Pi 5 local test image
++Flash LIVI-Pi5-10.2.0-fastboot.img.xz as a custom image; skip Imager OS customization.
++8 GB or larger SD card. Raspberry Pi 5, HDMI0 (port nearest USB-C), Waveshare 1600x600.
++Connect the screen's USB power/touch connection and HDMI. Use a suitable Pi 5 power supply.
++
++Verified wireless test: turn iPhone Personal Hotspot OFF and disconnect USB tethering.
++Wireless CarPlay: pair the iPhone with LIVI-Pi5 in Bluetooth and allow CarPlay.
++Wi-Fi AP: LIVI-Pi5 (5 GHz, channel 36, 20 MHz, country AU)
++Wi-Fi password: {credentials['wifi_password']}
++
++SSH over Ethernet: ssh livi@livi-pi5.local
++Login password: {credentials['password']}
++Run: sudo livi-boot-report
++Stop kiosk: sudo systemctl stop livi-kiosk
++Restart kiosk: sudo systemctl restart livi-kiosk
++Power off: sudo poweroff
++
++Authentication: the experimental DiPlay identity approved for this local test is embedded.
++This is a private test image. Physical Pi 5 boot time and wireless CarPlay remain to be measured.
++LIVI app and AP start in parallel, with no internet/network-online dependency.
++No desktop, login wizard, first-boot installation, first-boot resize or swap-file allocation.
++Runtime diagnostics: ~/.config/LIVI/log/ and journalctl -b -u livi-kiosk -u livi-wifi-ap.
++No Mac or phone pairing records are embedded: pair this Pi as a new receiver.
++'''
++(output / 'START-HERE.txt').write_text(access)
++(output / 'START-HERE.txt').chmod(0o600)
++write('/boot/firmware/LIVI-START.txt', 'LIVI Pi 5 fastboot image. See the accompanying START-HERE.txt for credentials and setup.\nHDMI0, Waveshare 1600x600, USB touch. Bluetooth name: LIVI-Pi5.\n')
++print('Offline LIVI, radio, display, user and kiosk configuration completed.')
+diff --git a/scripts/install/pi5-fast/install-root.sh b/scripts/install/pi5-fast/install-root.sh
+new file mode 100755
+index 00000000..5da2159e
+--- /dev/null
++++ b/scripts/install/pi5-fast/install-root.sh
+@@ -0,0 +1,30 @@
++#!/bin/bash
++set -euo pipefail
++export DEBIAN_FRONTEND=noninteractive
++apt-get update
++# Native compositor and bundled GStreamer: no X11 server or desktop environment.
++apt-get install -y --no-install-recommends \
++  bluez libspa-0.2-bluetooth hostapd dnsmasq-base iw rfkill iproute2 \
++  avahi-daemon avahi-utils pulseaudio-utils libva2 libva-drm2 libva-x11-2 \
++  libssh-4 libfontconfig1 libxkbcommon0 libseat1 libinput10 libgbm1 \
++  libegl1 libgles2 libgl1 libxrender1 libxcb-render0 libwayland-client0 libwayland-cursor0 libwayland-egl1 \
++  libgl1-mesa-dri libegl-mesa0 mesa-libgallium libpam-systemd dbus-user-session \
++  seatd pipewire pipewire-pulse wireplumber xdg-user-dirs sudo openssh-server \
++  ca-certificates fonts-dejavu-core libssl3t64 file fuse3
++if ! id livi >/dev/null 2>&1; then
++  LIVI_BASE_USER=$(getent passwd 1000 | cut -d: -f1 || true)
++  if [[ -n "$LIVI_BASE_USER" ]]; then
++    usermod --login livi --home /home/livi --move-home --shell /bin/bash "$LIVI_BASE_USER"
++    LIVI_BASE_GROUP=$(getent group 1000 | cut -d: -f1)
++    if [[ "$LIVI_BASE_GROUP" != livi ]]; then groupmod --new-name livi "$LIVI_BASE_GROUP"; fi
++  else
++    useradd --create-home --uid 1000 --user-group --shell /bin/bash livi
++  fi
++fi
++for group in video render input plugdev audio adm sudo; do
++  if getent group "$group" >/dev/null; then usermod -aG "$group" livi; fi
++done
++ssh-keygen -A
++ln -snf /usr/share/zoneinfo/Australia/Sydney /etc/localtime
++printf 'Australia/Sydney\n' > /etc/timezone
++apt-get clean
+diff --git a/scripts/install/pi5-fast/livi-boot-report b/scripts/install/pi5-fast/livi-boot-report
+new file mode 100755
+index 00000000..282e8ce3
+--- /dev/null
++++ b/scripts/install/pi5-fast/livi-boot-report
+@@ -0,0 +1,13 @@
++#!/bin/bash
++set -u
++date --iso-8601=seconds
++systemd-analyze time
++systemd-analyze critical-chain livi-kiosk.service livi-wifi-ap.service
++systemd-analyze blame | head -25
++systemctl --no-pager --full status livi-kiosk.service livi-wifi-ap.service bluetooth.service seatd.service
++journalctl -b -o short-monotonic --no-pager -u livi-kiosk -u livi-wifi-ap | tail -150
++cat /proc/device-tree/model
++printf '\n'
++iw dev wlan0 info
++bluetoothctl show
++grep -hE 'LIVI connected|MFi|auth succeeded|RECORD|decoded format|error|failed' /home/livi/.config/LIVI/log/*.log | tail -45
+diff --git a/scripts/install/pi5-fast/network-boot-trial.py b/scripts/install/pi5-fast/network-boot-trial.py
+new file mode 100644
+index 00000000..090b0251
+--- /dev/null
++++ b/scripts/install/pi5-fast/network-boot-trial.py
+@@ -0,0 +1,273 @@
++#!/usr/bin/env python3
++"""Reversible user-session network ordering boot trial. Never reboots."""
++import argparse
++import hashlib
++import importlib.util
++import json
++import os
++from pathlib import Path
++import re
++import shlex
++import tempfile
++import time
++
++_here = Path(__file__).resolve().parent
++_source = _here / "boot-trial.py"
++if not _source.exists():
++    _source = _here / "livi-boot-trial.py"
++_spec = importlib.util.spec_from_file_location("livi_cloud_boot_trial", _source)
++base = importlib.util.module_from_spec(_spec)
++_spec.loader.exec_module(base)
++run = base.run
++UNIT = "systemd-user-sessions.service"
++OVERRIDE = "/etc/systemd/system/" + UNIT
++TRIAL_DIR = "/var/lib/livi/network-boot-trial-20261030"
++PROPERTIES = tuple(dict.fromkeys((*base.FIELDS, "After", "Before", "Wants", "Requires")))
++BOOT_CONFIG_KEYS = (
++    "kiosk", "autoConn", "wirelessCpEnabled", "btAdapter", "wifiInterface",
++    "wifiDedicatedInterface", "country", "wifiType", "wifiChannel", "wifiChannelWidth",
++    "displayMode", "projectionWidth", "projectionHeight", "projectionFps", "startPage", "uiZoomPercent",
++)
++
++
++def json_digest(value):
++    canonical = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
++    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
++
++
++
++def checked(args):
++    result = run(args)
++    if result.get("returncode") != 0:
++        raise RuntimeError("Command failed: " + shlex.join(args) + ": " + result.get("stderr", result.get("error", "")))
++    return result
++
++
++def unit_after_spans(data):
++    """Find After values in [Unit], including systemd continuation lines."""
++    section = None
++    offset = 0
++    continuing = False
++    spans = []
++    for line in data.splitlines(keepends=True):
++        text = line.decode("utf-8")
++        stripped = text.strip()
++        if not continuing and stripped.startswith("[") and stripped.endswith("]"):
++            section = stripped
++        value_at = None
++        if continuing:
++            value_at = 0
++        elif section == "[Unit]" and not stripped.startswith(("#", ";")):
++            match = re.match(rb"[ \t]*After[ \t]*=", line)
++            if match:
++                value_at = match.end()
++        if value_at is not None:
++            # Unit identifiers are ASCII; remove only the token, retaining whitespace.
++            for match in re.finditer(rb"(?<![^ \t\r\n])network\.target(?![^ \t\r\n])", line[value_at:]):
++                spans.append((offset + value_at + match.start(), offset + value_at + match.end()))
++            continuing = line.rstrip(b"\r\n").endswith(b"\\")
++        else:
++            continuing = False
++        offset += len(line)
++    return spans
++
++
++def without_network_after(data):
++    spans = unit_after_spans(data)
++    if not spans:
++        raise RuntimeError("Installed unit has no network.target After token; no change applicable")
++    for start, end in reversed(spans):
++        data = data[:start] + data[end:]
++    return data
++
++
++def atomic_bytes(path, data, mode=0o644, replace=True):
++    fd, name = tempfile.mkstemp(prefix=".network-trial-", dir=str(path.parent))
++    try:
++        with os.fdopen(fd, "wb") as stream:
++            os.fchmod(stream.fileno(), mode)
++            stream.write(data)
++            stream.flush()
++            os.fsync(stream.fileno())
++        if replace:
++            os.replace(name, path)
++        else:
++            # Atomic, no-clobber installation also closes the precheck race.
++            os.link(name, path)
++    finally:
++        if os.path.exists(name):
++            os.unlink(name)
++
++
++class NetworkTrial(base.Trial):
++    def __init__(self, root=Path("/")):
++        super().__init__(root)
++        self.directory = self.at(TRIAL_DIR)
++        self.metadata_path = self.directory / "metadata.json"
++        self.override = self.at(OVERRIDE)
++
++    def unit_state(self):
++        shown = checked(["systemctl", "show", UNIT, "--property=" + ",".join(PROPERTIES)])
++        properties = dict(line.split("=", 1) for line in shown["stdout"].splitlines() if "=" in line)
++        return {"properties": properties,
++                "effective_unit": checked(["systemctl", "cat", UNIT])["stdout"]}
++
++    def inspect(self):
++        state = self.unit_state()
++        properties = state["properties"]
++        state["network_wait_removed"] = "network.target" not in properties.get("After", "").split()
++        state["override_present"] = self.override.exists() or self.override.is_symlink()
++        state["trial_metadata"] = self.metadata()
++        state["cloud_init_disabled"] = self.marker.exists()
++        return state
++
++    def verify_applied(self, metadata):
++        if self.override.is_symlink() or base.digest(self.override) != metadata["override_sha256"]:
++            raise RuntimeError("Trial override changed externally; refusing modification")
++        state = self.unit_state()
++        properties = state["properties"]
++        after = set(properties.get("After", "").split())
++        if properties.get("FragmentPath") != OVERRIDE:
++            raise RuntimeError("Effective fragment is not the trial override")
++        if "network.target" in after:
++            raise RuntimeError("Effective After still includes network.target")
++        missing = set(metadata["after_before"]) - {"network.target"} - after
++        if missing:
++            raise RuntimeError("Unrelated effective After dependencies were lost: " + ", ".join(sorted(missing)))
++        return state
++
++    def apply(self):
++        self.prepare()
++        previous = self.metadata()
++        if previous and previous["status"] == "applied":
++            self.verify_applied(previous)
++            return {"status": "already-applied", "reboot_required": True, "message": "Helper never reboots"}
++        if previous and previous["status"] != "rolled-back":
++            raise RuntimeError("Interrupted trial exists; run rollback first")
++        if self.override.exists() or self.override.is_symlink():
++            raise RuntimeError("Preexisting /etc override or symlink; refusing trial")
++        state = self.unit_state()
++        properties = state["properties"]
++        fragment = properties.get("FragmentPath", "")
++        if not fragment.startswith(("/usr/lib/systemd/system/", "/lib/systemd/system/")):
++            raise RuntimeError("Expected installed vendor unit fragment")
++        source = self.at(fragment)
++        original = source.read_bytes()
++        candidate = without_network_after(original)
++        if "network.target" not in properties.get("After", "").split():
++            raise RuntimeError("Effective unit does not wait for network.target")
++        for dropin in shlex.split(properties.get("DropInPaths", "")):
++            if unit_after_spans(self.at(dropin).read_bytes()):
++                raise RuntimeError("Conflicting drop-in reintroduces network.target: " + dropin)
++        atomic_bytes(self.directory / "unit.before", original, 0o600)
++        metadata = {"version": 1, "status": "applying",
++                    "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
++                    "source_fragment": fragment, "source_sha256": hashlib.sha256(original).hexdigest(),
++                    "override_sha256": hashlib.sha256(candidate).hexdigest(),
++                    "state_before": state, "after_before": properties.get("After", "").split(),
++                    "only_system_change": OVERRIDE,
++                    "cloud_init_marker_sha256": base.digest(self.marker),
++                    "rollback": "sudo python3 " + shlex.quote(str(Path(__file__).resolve())) + " rollback"}
++        base.atomic_json(self.metadata_path, metadata)
++        self.override.parent.mkdir(parents=True, exist_ok=True)
++        # Recheck after backup, so an existing override is never silently replaced.
++        if self.override.exists() or self.override.is_symlink():
++            raise RuntimeError("Override appeared during preparation; inspect before continuing")
++        atomic_bytes(self.override, candidate, replace=False)
++        checked(["systemctl", "daemon-reload"])
++        self.verify_applied(metadata)
++        metadata["status"] = "applied"
++        base.atomic_json(self.metadata_path, metadata)
++        return {"status": "applied", "reboot_required": True,
++                "network_wait_removed": True, "message": "Helper never reboots"}
++
++    def rollback(self):
++        self.prepare()
++        metadata = self.metadata()
++        if not metadata:
++            return {"status": "no-trial", "reboot_required": False}
++        if metadata["status"] == "rolled-back":
++            return {"status": "already-rolled-back", "reboot_required": False}
++        if self.override.is_symlink():
++            raise RuntimeError("Override replaced by symlink; refusing rollback")
++        if self.override.exists():
++            if not self.override.is_file() or base.digest(self.override) != metadata["override_sha256"]:
++                raise RuntimeError("Override changed externally; refusing rollback")
++            self.override.unlink()
++        checked(["systemctl", "daemon-reload"])
++        metadata["status"] = "rolled-back"
++        metadata["rolled_back_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
++        base.atomic_json(self.metadata_path, metadata)
++        return {"status": "rolled-back", "reboot_required": True, "message": "Helper never reboots"}
++
++    def process_start_times(self):
++        names = {"livi-ui", "livi-core", "livi-compositor", "pipewire", "wireplumber"}
++        ticks = os.sysconf("SC_CLK_TCK")
++        processes = []
++        for proc in self.at("/proc").iterdir():
++            if not proc.name.isdigit():
++                continue
++            try:
++                name = (proc / "comm").read_text().strip()
++                if name not in names:
++                    continue
++                fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
++                processes.append({"pid": int(proc.name), "comm": name,
++                                  "start_ticks_since_kernel": int(fields[19]),
++                                  "start_seconds_since_kernel": int(fields[19]) / ticks})
++            except (OSError, IndexError, ValueError):
++                continue
++        return {"clock_ticks_per_second": ticks, "processes": sorted(processes, key=lambda item: (item["comm"], item["pid"]))}
++
++    def config_fingerprints(self):
++        # Hash values locally; snapshots never contain the config or its values.
++        try:
++            config = json.loads(self.at("/home/livi/.config/LIVI/config.json").read_text())
++            if not isinstance(config, dict):
++                raise ValueError("Configuration is not an object")
++            full = {"sha256": json_digest(config),
++                    "fields": {key: json_digest(value) for key, value in sorted(config.items())}}
++            selected = {key: config[key] for key in BOOT_CONFIG_KEYS if key in config}
++            boot = {"sha256": json_digest(selected),
++                    "fields": {key: json_digest(value) for key, value in selected.items()},
++                    "missing_fields": [key for key in BOOT_CONFIG_KEYS if key not in config]}
++            return full, boot
++        except (OSError, ValueError, TypeError):
++            # Parsing errors may contain portions of values, so do not serialize them.
++            return {"available": False}, {"available": False}
++
++    def snapshot(self, label):
++        snapshot = super().snapshot(label)
++        state = self.unit_state()
++        snapshot["user_sessions_unit"] = state
++        snapshot["network_wait_removed"] = "network.target" not in state["properties"].get("After", "").split()
++        snapshot["process_start_times"] = self.process_start_times()
++        audio = run(["runuser", "-u", "livi", "--", "env", "XDG_RUNTIME_DIR=/run/user/1000",
++                     "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus",
++                     "systemctl", "--user", "is-active", "pipewire.service", "wireplumber.service"])
++        audio["both_active"] = audio.get("returncode") == 0 and audio.get("stdout", "").splitlines() == ["active", "active"]
++        snapshot["audio_health"] = audio
++        snapshot["config_fingerprint"], snapshot["boot_config_fingerprint"] = self.config_fingerprints()
++        base.atomic_json(Path(snapshot["path"]), snapshot)
++        return snapshot
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("command", choices=("inspect", "snapshot", "apply", "rollback"))
++    parser.add_argument("label", nargs="?")
++    args = parser.parse_args()
++    if args.command == "snapshot" and not args.label:
++        parser.error("snapshot requires a label")
++    if args.command != "snapshot" and args.label:
++        parser.error("only snapshot takes a label")
++    trial = NetworkTrial()
++    try:
++        result = trial.snapshot(args.label) if args.command == "snapshot" else getattr(trial, args.command)()
++    except (RuntimeError, ValueError, OSError) as exc:
++        parser.exit(1, "Error: " + str(exc) + "\n")
++    print(json.dumps(result, indent=2, sort_keys=True))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/scripts/install/pi5-fast/prepare.py b/scripts/install/pi5-fast/prepare.py
+new file mode 100644
+index 00000000..2b96e318
+--- /dev/null
++++ b/scripts/install/pi5-fast/prepare.py
+@@ -0,0 +1,51 @@
++#!/usr/bin/env python3
++"""Fetch pinned, checksum-verified inputs. Requires only Python's standard library."""
++from concurrent.futures import ThreadPoolExecutor
++import hashlib
++import json
++import lzma
++from pathlib import Path
++import shutil
++import urllib.request
++
++root = Path(__file__).resolve().parents[3]
++cache = root / '.cache/pi5-fast'
++cache.mkdir(parents=True, exist_ok=True)
++inputs = [
++    ('raspios-trixie-arm64-lite.img.xz',
++     'https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-2026-10-06/2026-10-06-raspios-trixie-arm64-lite.img.xz',
++     '483db18a48da399b5b7022ffae9a07bc6d99daab30e593aedac09b69ff422843'),
++    ('LIVI-10.2.0-linux-arm64.AppImage',
++     'https://github.com/f-io/LIVI/releases/download/nightly/LIVI-10.2.0-linux-arm64.AppImage',
++     'ed861717a2c40835b8069be59666ee021a8e81fc9870455dc8e8c1cd7534a970'),
++]
++
++def digest(path):
++    with path.open('rb') as file:
++        return hashlib.file_digest(file, 'sha256').hexdigest()
++
++def fetch(item):
++    name, url, expected = item
++    path = cache / name
++    if not path.exists():
++        print('Downloading ' + name, flush=True)
++        tmp = path.with_suffix(path.suffix + '.partial')
++        urllib.request.urlretrieve(url, tmp)
++        tmp.rename(path)
++    if digest(path) != expected:
++        raise RuntimeError(f'Checksum mismatch: {path}; rolling nightly may have changed. Refusing to use it.')
++    print('Verified ' + name, flush=True)
++
++with ThreadPoolExecutor(max_workers=2) as pool:
++    list(pool.map(fetch, inputs))
++base = cache / 'base.img'
++stamp = cache / 'base-image.json'
++valid = base.exists() and stamp.exists() and json.loads(stamp.read_text()).get('raw_sha256') == digest(base)
++if not valid:
++    print('Unpacking the verified base image.', flush=True)
++    with lzma.open(cache / inputs[0][0], 'rb') as src, base.open('wb') as dst:
++        shutil.copyfileobj(src, dst, 1024 * 1024)
++    stamp.write_text(json.dumps({'raw_sha256': digest(base), 'compressed_sha256': inputs[0][2]}) + '\n')
++output = root / 'dist/pi5-fastboot'
++output.mkdir(parents=True, exist_ok=True)
++output.chmod(0o700)
+diff --git a/scripts/install/pi5-fast/scrub-boot-trial.py b/scripts/install/pi5-fast/scrub-boot-trial.py
+new file mode 100644
+index 00000000..efe08311
+--- /dev/null
++++ b/scripts/install/pi5-fast/scrub-boot-trial.py
+@@ -0,0 +1,187 @@
++#!/usr/bin/env python3
++"""Reversible e2scrub snapshot-reaper boot trial. Never reboots or changes fsck."""
++import argparse
++import hashlib
++import importlib.util
++import json
++import os
++from pathlib import Path
++import shlex
++import time
++
++_here = Path(__file__).resolve().parent
++_source = _here / "network-boot-trial.py"
++if not _source.exists():
++    _source = _here / "livi-network-boot-trial.py"
++_spec = importlib.util.spec_from_file_location("livi_network_boot_trial", _source)
++network = importlib.util.module_from_spec(_spec)
++_spec.loader.exec_module(network)
++base = network.base
++run = base.run
++UNIT = "e2scrub_reap.service"
++MASK = "/etc/systemd/system/" + UNIT
++TRIAL_DIR = "/var/lib/livi/scrub-boot-trial-20261030"
++
++
++def checked(args):
++    result = run(args)
++    if result.get("returncode") != 0:
++        raise RuntimeError("Command failed: " + shlex.join(args) + ": " + result.get("stderr", result.get("error", "")))
++    return result
++
++
++class ScrubTrial(network.NetworkTrial):
++    def __init__(self, root=Path("/")):
++        super().__init__(root)
++        self.directory = self.at(TRIAL_DIR)
++        self.metadata_path = self.directory / "metadata.json"
++        self.reaper_mask = self.at(MASK)
++
++    def reaper_state(self):
++        result = checked(["systemctl", "show", UNIT, "--property=" + ",".join(network.PROPERTIES)])
++        properties = dict(line.split("=", 1) for line in result["stdout"].splitlines() if "=" in line)
++        return {"properties": properties,
++                "effective_unit": run(["systemctl", "cat", UNIT]),
++                "journal": run(["journalctl", "-b", "-u", UNIT, "--no-pager", "-o", "short-monotonic", "-n", "100"])}
++
++    def preserved_fingerprints(self):
++        return {"cloud_init_marker_sha256": base.digest(self.marker),
++                "user_sessions_override_sha256": base.digest(self.override)}
++
++    def storage_guard(self):
++        block_result = checked(["lsblk", "-J", "-o", "NAME,TYPE,FSTYPE"])
++        root_result = checked(["findmnt", "-J", "-o", "SOURCE,FSTYPE", "/"])
++        try:
++            blocks = json.loads(block_result["stdout"])["blockdevices"]
++            roots = json.loads(root_result["stdout"])["filesystems"]
++            flattened = []
++            def visit(entries):
++                for entry in entries:
++                    flattened.append(entry)
++                    visit(entry.get("children", []))
++            visit(blocks)
++            if any(entry.get("type") == "lvm" for entry in flattened):
++                raise RuntimeError("LVM device present; refusing to mask snapshot cleanup")
++            if len(roots) != 1:
++                raise RuntimeError("Cannot identify a unique root filesystem")
++            root = roots[0]
++            source = root.get("source", "")
++            matches = [entry for entry in flattened if entry.get("name") == Path(source).name]
++            if not source.startswith("/dev/") or root.get("fstype") != "ext4" or len(matches) != 1 or matches[0].get("type") != "part" or matches[0].get("fstype") != "ext4":
++                raise RuntimeError("Root must be a plain ext4 block partition")
++        except (ValueError, KeyError, TypeError, AttributeError) as exc:
++            raise RuntimeError("Unrecognized block/root filesystem evidence") from exc
++        mapper = self.at("/dev/mapper")
++        snapshots = sorted(path.name for path in mapper.glob("*e2scrub*"))
++        if snapshots:
++            raise RuntimeError("Existing e2scrub mapper snapshots; refusing mask")
++        return {"lsblk": json.loads(block_result["stdout"]),
++                "findmnt": json.loads(root_result["stdout"]),
++                "mapper_e2scrub_snapshots": snapshots,
++                "root_is_plain_ext4_partition": True, "no_lvm_devices": True}
++
++    def mask_owned(self):
++        return self.reaper_mask.is_symlink() and os.readlink(self.reaper_mask) == "/dev/null"
++
++    def verify_applied(self, metadata):
++        if not self.mask_owned():
++            raise RuntimeError("Trial mask changed externally; refusing modification")
++        if self.preserved_fingerprints() != metadata["preserved_fingerprints"]:
++            raise RuntimeError("Unrelated startup configuration changed during trial")
++        state = self.reaper_state()
++        if state["properties"].get("LoadState") != "masked":
++            raise RuntimeError("Effective e2scrub_reap unit is not masked")
++        return state
++
++    def inspect(self):
++        state = self.reaper_state()
++        return {"reaper_unit": state,
++                "scrub_reaper_masked": state["properties"].get("LoadState") == "masked",
++                "mask_points_to_dev_null": self.mask_owned(),
++                "preserved_fingerprints": self.preserved_fingerprints(),
++                "trial_metadata": self.metadata()}
++
++    def apply(self):
++        self.prepare()
++        evidence = self.storage_guard()
++        previous = self.metadata()
++        if previous and previous["status"] == "applied":
++            self.verify_applied(previous)
++            return {"status": "already-applied", "reboot_required": True, "message": "Helper never reboots"}
++        if previous and previous["status"] != "rolled-back":
++            raise RuntimeError("Interrupted trial exists; run rollback first")
++        if self.reaper_mask.exists() or self.reaper_mask.is_symlink():
++            raise RuntimeError("Preexisting e2scrub_reap override or symlink; refusing trial")
++        state = self.reaper_state()
++        properties = state["properties"]
++        if properties.get("LoadState") != "loaded":
++            raise RuntimeError("Expected loaded vendor e2scrub_reap unit")
++        fragment = properties.get("FragmentPath", "")
++        if not fragment.startswith(("/usr/lib/systemd/system/", "/lib/systemd/system/")):
++            raise RuntimeError("Expected installed vendor e2scrub_reap fragment")
++        original = self.at(fragment).read_bytes()
++        network.atomic_bytes(self.directory / "unit.before", original, 0o600)
++        metadata = {"version": 1, "status": "applying",
++                    "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
++                    "source_fragment": fragment, "source_sha256": hashlib.sha256(original).hexdigest(),
++                    "state_before": state, "storage_evidence": evidence,
++                    "preserved_fingerprints": self.preserved_fingerprints(),
++                    "only_system_change": MASK, "mask_target": "/dev/null",
++                    "rollback": "sudo python3 " + shlex.quote(str(Path(__file__).resolve())) + " rollback"}
++        base.atomic_json(self.metadata_path, metadata)
++        self.reaper_mask.parent.mkdir(parents=True, exist_ok=True)
++        # symlink creation is atomic and refuses an existing file or symlink.
++        self.reaper_mask.symlink_to("/dev/null")
++        checked(["systemctl", "daemon-reload"])
++        self.verify_applied(metadata)
++        metadata["status"] = "applied"
++        base.atomic_json(self.metadata_path, metadata)
++        return {"status": "applied", "reboot_required": True,
++                "scrub_reaper_masked": True, "message": "Helper never reboots"}
++
++    def rollback(self):
++        self.prepare()
++        metadata = self.metadata()
++        if not metadata:
++            return {"status": "no-trial", "reboot_required": False}
++        if metadata["status"] == "rolled-back":
++            return {"status": "already-rolled-back", "reboot_required": False}
++        if self.reaper_mask.exists() or self.reaper_mask.is_symlink():
++            if not self.mask_owned():
++                raise RuntimeError("Mask changed externally; refusing rollback")
++            self.reaper_mask.unlink()
++        checked(["systemctl", "daemon-reload"])
++        metadata["status"] = "rolled-back"
++        metadata["rolled_back_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
++        base.atomic_json(self.metadata_path, metadata)
++        return {"status": "rolled-back", "reboot_required": True, "message": "Helper never reboots"}
++
++    def snapshot(self, label):
++        result = super().snapshot(label)
++        state = self.reaper_state()
++        result["scrub_reaper_unit"] = state
++        result["scrub_reaper_masked"] = state["properties"].get("LoadState") == "masked"
++        result["startup_preserved_fingerprints"] = self.preserved_fingerprints()
++        base.atomic_json(Path(result["path"]), result)
++        return result
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("command", choices=("inspect", "snapshot", "apply", "rollback"))
++    parser.add_argument("label", nargs="?")
++    args = parser.parse_args()
++    if args.command == "snapshot" and not args.label:
++        parser.error("snapshot requires a label")
++    if args.command != "snapshot" and args.label:
++        parser.error("only snapshot takes a label")
++    trial = ScrubTrial()
++    try:
++        result = trial.snapshot(args.label) if args.command == "snapshot" else getattr(trial, args.command)()
++    except (RuntimeError, ValueError, OSError) as exc:
++        parser.exit(1, "Error: " + str(exc) + "\n")
++    print(json.dumps(result, indent=2, sort_keys=True))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/scripts/install/pi5-fast/test_boot_trial.py b/scripts/install/pi5-fast/test_boot_trial.py
+new file mode 100644
+index 00000000..8db7817d
+--- /dev/null
++++ b/scripts/install/pi5-fast/test_boot_trial.py
+@@ -0,0 +1,102 @@
++import importlib.util
++import json
++from pathlib import Path
++import stat
++import tempfile
++import unittest
++from unittest.mock import patch
++
++spec = importlib.util.spec_from_file_location("boot_trial", str(Path(__file__).with_name("boot-trial.py")))
++module = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(module)
++
++
++class TrialTests(unittest.TestCase):
++    def setUp(self):
++        self.temp = tempfile.TemporaryDirectory()
++        self.addCleanup(self.temp.cleanup)
++        self.trial = module.Trial(Path(self.temp.name))
++        self.trial.marker.parent.mkdir(parents=True)
++        self.mock_observe = patch.object(self.trial, "observe_cloud_init", return_value={"units": "unchanged"})
++        self.mock_observe.start()
++        self.addCleanup(self.mock_observe.stop)
++
++    def test_new_marker_apply_idempotence_and_rollback(self):
++        self.assertTrue(self.trial.apply()["marker_created"])
++        self.assertEqual(self.trial.marker.read_bytes(), b"")
++        metadata_before = self.trial.metadata_path.read_bytes()
++        self.assertEqual(self.trial.apply()["status"], "already-applied")
++        self.assertEqual(self.trial.metadata_path.read_bytes(), metadata_before)
++        self.assertEqual(stat.S_IMODE(self.trial.directory.stat().st_mode), 0o700)
++        self.assertEqual(stat.S_IMODE(self.trial.metadata_path.stat().st_mode), 0o600)
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++        self.assertFalse(self.trial.marker.exists())
++        self.assertEqual(self.trial.rollback()["status"], "already-rolled-back")
++
++    def test_existing_marker_preserves_contents_mode_and_mtime(self):
++        self.trial.marker.write_bytes(b"preexisting reason\n")
++        self.trial.marker.chmod(0o640)
++        before = self.trial.marker.stat()
++        self.assertFalse(self.trial.apply()["marker_created"])
++        self.assertEqual((self.trial.directory / "marker.before").read_bytes(), b"preexisting reason\n")
++        self.trial.rollback()
++        self.assertEqual(self.trial.marker.read_bytes(), b"preexisting reason\n")
++        after = self.trial.marker.stat()
++        self.assertEqual(stat.S_IMODE(after.st_mode), 0o640)
++        self.assertEqual(after.st_mtime_ns, before.st_mtime_ns)
++
++    def test_external_marker_edits_never_deleted(self):
++        self.trial.apply()
++        self.trial.marker.write_text("new owner")
++        with self.assertRaisesRegex(RuntimeError, "changed externally"):
++            self.trial.rollback()
++        with self.assertRaisesRegex(RuntimeError, "changed externally"):
++            self.trial.apply()
++        self.assertEqual(self.trial.marker.read_text(), "new owner")
++
++    def test_interrupted_apply_requires_rollback(self):
++        self.trial.apply()
++        data = self.trial.metadata()
++        data["status"] = "applying"
++        module.atomic_json(self.trial.metadata_path, data)
++        with self.assertRaisesRegex(RuntimeError, "interrupted"):
++            self.trial.apply()
++        self.trial.rollback()
++        self.assertFalse(self.trial.marker.exists())
++
++    def test_reapply_after_rollback(self):
++        self.trial.apply()
++        self.trial.rollback()
++        self.assertTrue(self.trial.apply()["marker_created"])
++        self.trial.rollback()
++
++    def test_symlink_refused(self):
++        target = Path(self.temp.name) / "elsewhere"
++        target.write_text("keep")
++        self.trial.marker.symlink_to(target)
++        with self.assertRaisesRegex(RuntimeError, "non-regular"):
++            self.trial.apply()
++        self.assertEqual(target.read_text(), "keep")
++
++    def test_snapshot_redacts_config_and_keeps_health(self):
++        config = self.trial.at("/home/livi/.config/LIVI/config.json")
++        config.parent.mkdir(parents=True)
++        config.write_text('{"wifiPassword":"do-not-print"}')
++        boot_id = self.trial.at("/proc/sys/kernel/random/boot_id")
++        boot_id.parent.mkdir(parents=True)
++        boot_id.write_text("test-boot")
++        with patch.object(module, "run", return_value={"returncode": 0, "stdout": "ready"}):
++            snapshot = self.trial.snapshot("baseline")
++        self.assertEqual(snapshot["boot_id"], "test-boot")
++        self.assertEqual(snapshot["config_sha256"], module.digest(config))
++        saved = Path(snapshot["path"]).read_text()
++        self.assertNotIn("do-not-print", saved)
++        self.assertEqual(json.loads(saved), snapshot)
++
++    def test_invalid_label_refused(self):
++        with self.assertRaises(ValueError):
++            self.trial.snapshot("../../outside")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/scripts/install/pi5-fast/test_collect_pi_logs.py b/scripts/install/pi5-fast/test_collect_pi_logs.py
+new file mode 100644
+index 00000000..dfc8b92d
+--- /dev/null
++++ b/scripts/install/pi5-fast/test_collect_pi_logs.py
+@@ -0,0 +1,63 @@
++import importlib.util
++from pathlib import Path
++import tempfile
++import unittest
++from unittest.mock import patch
++
++spec = importlib.util.spec_from_file_location('pi_logs', Path(__file__).with_name('collect-pi-logs.py'))
++module = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(module)
++
++
++class RestorationTests(unittest.TestCase):
++    def run_case(self, join_error=None, collect_error=None, no_switch=False, restore_ok=True):
++        with tempfile.TemporaryDirectory() as temp:
++            report = Path(temp)
++            with patch.object(module, 'join_network', side_effect=join_error) as join, \
++                 patch.object(module, 'wait_for_ssh'), \
++                 patch.object(module, 'collect_ssh', side_effect=collect_error) as collect, \
++                 patch.object(module, 'restore_network', return_value=restore_ok) as restore:
++                result = module.run_session('en0', 'Original', 'not-logged', '192.168.86.1',
++                                            {'password': 'secret', 'wifi_password': 'pi-secret'},
++                                            Path('hostkey'), report, no_switch)
++                summary = (report / 'summary.json').read_text()
++                self.assertNotIn('secret', summary)
++                self.assertNotIn('not-logged', summary)
++                return result, join.call_count, collect.call_count, restore.call_count
++
++    def test_success_restores_original_network(self):
++        result, joins, collects, restores = self.run_case()
++        self.assertTrue(result['logs_collected'])
++        self.assertTrue(result['wifi_restored'])
++        self.assertEqual((joins, collects, restores), (1, 1, 1))
++
++    def test_failed_association_still_restores(self):
++        result, _, collects, restores = self.run_case(join_error=RuntimeError('Join failed'))
++        self.assertFalse(result['logs_collected'])
++        self.assertTrue(result['wifi_restored'])
++        self.assertEqual((collects, restores), (0, 1))
++
++    def test_ssh_failure_restores(self):
++        result, _, _, restores = self.run_case(collect_error=RuntimeError('SSH failed'))
++        self.assertIn('SSH failed', result['error'])
++        self.assertTrue(result['wifi_restored'])
++        self.assertEqual(restores, 1)
++
++    def test_ctrl_c_restores(self):
++        result, _, _, restores = self.run_case(collect_error=KeyboardInterrupt())
++        self.assertTrue(result['wifi_restored'])
++        self.assertIn('Interrupted', result['error'])
++        self.assertEqual(restores, 1)
++
++    def test_failed_restoration_is_reported(self):
++        result, _, _, _ = self.run_case(restore_ok=False)
++        self.assertFalse(result['wifi_restored'])
++
++    def test_manual_network_mode_never_changes_wifi(self):
++        result, joins, collects, restores = self.run_case(no_switch=True)
++        self.assertTrue(result['logs_collected'])
++        self.assertEqual((joins, collects, restores), (0, 1, 0))
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/scripts/install/pi5-fast/test_compositor_profile_trial.py b/scripts/install/pi5-fast/test_compositor_profile_trial.py
+new file mode 100644
+index 00000000..cf1a683c
+--- /dev/null
++++ b/scripts/install/pi5-fast/test_compositor_profile_trial.py
+@@ -0,0 +1,231 @@
++import hashlib
++import importlib.util
++import json
++from pathlib import Path
++import tempfile
++import unittest
++from unittest.mock import patch
++
++spec = importlib.util.spec_from_file_location("profile_trial", Path(__file__).with_name("compositor-profile-trial.py"))
++m = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(m)
++
++
++def elf(payload):
++    header = bytearray(64)
++    header[:7] = b"\x7fELF\x02\x01\x01"
++    header[16:18] = (3).to_bytes(2, "little")
++    header[18:20] = (183).to_bytes(2, "little")
++    return bytes(header) + payload
++
++
++class ProfileTests(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(self.tmp.cleanup)
++        self.trial = m.CompositorProfileTrial(Path(self.tmp.name))
++        self.original = elf(b"original compositor")
++        self.candidate = elf(b"instrumented compositor")
++        self.trial.target.parent.mkdir(parents=True)
++        self.trial.target.write_bytes(self.original)
++        self.trial.target.chmod(0o751)
++        self.trial.candidate.parent.mkdir(parents=True)
++        self.trial.candidate.write_bytes(self.candidate)
++        self.sha = hashlib.sha256(self.candidate).hexdigest()
++        self.trial.core.parent.mkdir(parents=True)
++        self.trial.core.write_bytes(elf(b"working core unchanged"))
++        self.trial.marker.parent.mkdir(parents=True)
++        self.trial.marker.write_bytes(b"cloud marker")
++        self.trial.override.parent.mkdir(parents=True)
++        self.trial.override.write_bytes(b"network override")
++        self.trial.at(m.ui.REAP_MASK).symlink_to("/dev/null")
++        self.config = self.trial.at("/home/livi/.config/LIVI/config.json")
++        self.config.parent.mkdir(parents=True)
++        self.config.write_text('{"password":"super-secret"}')
++        self.auth = self.config.parent / "mfi" / "identity.pk8"
++        self.auth.parent.mkdir()
++        self.auth.write_bytes(b"untouched private key")
++        self.calls = []
++        self.fail_reload = False
++        self.existing_environment = ""
++        self.patcher = patch.object(m, "run", side_effect=self.fake_run)
++        self.patcher.start()
++        self.addCleanup(self.patcher.stop)
++
++    def fake_run(self, args, **kwargs):
++        self.calls.append(args)
++        if args[:2] == ["systemctl", "show"]:
++            return {"returncode": 0, "stdout": "LIVI_BOOT_TRACE=1" if self.trial.dropin_owned() else self.existing_environment}
++        if args == ["systemctl", "daemon-reload"]:
++            return {"returncode": 1 if self.fail_reload else 0, "stdout": ""}
++        if args[0] in ("vcgencmd", "vclog", "/fake/rpi-bootloader-version"):
++            return {"returncode": 0, "stdout": "read-only firmware fact"}
++        raise AssertionError(args)
++
++    def test_apply_only_changes_compositor_and_owned_dropin(self):
++        before = self.trial.preserved_fingerprints()
++        info = self.trial.target.stat()
++        self.assertEqual(self.trial.apply(self.sha)["status"], "applied")
++        self.assertEqual(self.trial.target.read_bytes(), self.candidate)
++        after = self.trial.target.stat()
++        self.assertEqual((after.st_mode & 0o777, after.st_uid, after.st_gid), (0o751, info.st_uid, info.st_gid))
++        self.assertEqual(self.trial.backup.read_bytes(), self.original)
++        self.assertEqual(self.trial.dropin.read_bytes(), m.DROPIN_BYTES)
++        self.assertEqual(before, self.trial.preserved_fingerprints())
++        self.assertEqual(self.config.read_text(), '{"password":"super-secret"}')
++        self.assertEqual(self.auth.read_bytes(), b"untouched private key")
++        self.assertTrue(self.trial.inspect()["profile_trial_applied"])
++        self.assertFalse(any(arg in {"reboot", "rpi-eeprom-update"} for args in self.calls for arg in args))
++
++    def test_reject_invalid_sha_and_hash_mismatch(self):
++        with self.assertRaises(ValueError):
++            self.trial.apply("invalid")
++        with self.assertRaisesRegex(RuntimeError, "SHA256"):
++            self.trial.apply("0" * 64)
++        self.assertEqual(self.trial.target.read_bytes(), self.original)
++
++    def test_reject_invalid_candidate_elf(self):
++        self.trial.candidate.write_bytes(b"invalid")
++        with self.assertRaisesRegex(RuntimeError, "ARM64"):
++            self.trial.apply(self.sha)
++
++    def test_reject_candidate_symlink(self):
++        self.trial.candidate.unlink()
++        self.trial.candidate.symlink_to(self.trial.target)
++        with self.assertRaisesRegex(RuntimeError, "non-symlink"):
++            self.trial.apply(self.sha)
++
++    def test_preexisting_dropin_refused(self):
++        self.trial.dropin.parent.mkdir()
++        self.trial.dropin.write_bytes(b"preexisting config")
++        with self.assertRaisesRegex(RuntimeError, "Preexisting"):
++            self.trial.apply(self.sha)
++        self.assertEqual(self.trial.dropin.read_bytes(), b"preexisting config")
++
++    def test_preexisting_dropin_symlink_refused(self):
++        self.trial.dropin.parent.mkdir()
++        self.trial.dropin.symlink_to("/nonexistent")
++        with self.assertRaisesRegex(RuntimeError, "Preexisting"):
++            self.trial.apply(self.sha)
++
++    def test_existing_trace_environment_refused(self):
++        self.existing_environment = "OTHER=value LIVI_BOOT_TRACE=0"
++        with self.assertRaisesRegex(RuntimeError, "environment"):
++            self.trial.apply(self.sha)
++
++    def test_apply_idempotent(self):
++        self.trial.apply(self.sha)
++        self.trial.candidate.unlink()
++        self.assertEqual(self.trial.apply(self.sha)["status"], "already-applied")
++        self.assertEqual(self.calls.count(["systemctl", "daemon-reload"]), 1)
++
++    def test_rollback_restores_binary_and_removes_only_owned_dropin(self):
++        self.trial.dropin.parent.mkdir()
++        other = self.trial.dropin.parent / "10-existing.conf"
++        other.write_bytes(b"unrelated")
++        before = self.trial.preserved_fingerprints()
++        self.trial.apply(self.sha)
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++        self.assertEqual(self.trial.target.read_bytes(), self.original)
++        self.assertEqual(self.trial.target.stat().st_mode & 0o777, 0o751)
++        self.assertFalse(self.trial.dropin.exists())
++        self.assertEqual(other.read_bytes(), b"unrelated")
++        self.assertEqual(self.trial.preserved_fingerprints(), before)
++        self.assertEqual(self.trial.rollback()["status"], "already-rolled-back")
++
++    def test_rollback_removes_new_empty_dropin_directory(self):
++        self.trial.apply(self.sha)
++        self.trial.rollback()
++        self.assertFalse(self.trial.dropin.parent.exists())
++
++    def test_external_dropin_edit_prevents_partial_rollback(self):
++        self.trial.apply(self.sha)
++        self.trial.dropin.write_bytes(b"external edit")
++        with self.assertRaisesRegex(RuntimeError, "drop-in changed"):
++            self.trial.rollback()
++        self.assertEqual(self.trial.target.read_bytes(), self.candidate)
++
++    def test_external_binary_edit_prevents_rollback(self):
++        self.trial.apply(self.sha)
++        self.trial.target.write_bytes(elf(b"external"))
++        with self.assertRaisesRegex(RuntimeError, "externally"):
++            self.trial.rollback()
++        self.assertTrue(self.trial.dropin_owned())
++
++    def test_working_core_change_detected_and_never_restored(self):
++        self.trial.apply(self.sha)
++        self.trial.core.write_bytes(elf(b"external working core"))
++        with self.assertRaisesRegex(RuntimeError, "Working core"):
++            self.trial.apply(self.sha)
++        self.trial.rollback()
++        self.assertEqual(self.trial.core.read_bytes(), elf(b"external working core"))
++
++    def test_partial_failure_before_binary_copy_recovers(self):
++        real = m.ui.atomic_binary
++        def interrupted(path, *args, **kwargs):
++            if path == self.trial.target:
++                raise OSError("interrupted")
++            return real(path, *args, **kwargs)
++        with patch.object(m.ui, "atomic_binary", side_effect=interrupted):
++            with self.assertRaises(OSError):
++                self.trial.apply(self.sha)
++        self.assertEqual(self.trial.metadata()["status"], "applying")
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++
++    def test_partial_failure_after_binary_before_dropin_recovers(self):
++        with patch.object(m.network, "atomic_bytes", side_effect=OSError("interrupted")):
++            with self.assertRaises(OSError):
++                self.trial.apply(self.sha)
++        self.assertEqual(self.trial.target.read_bytes(), self.candidate)
++        self.trial.rollback()
++        self.assertEqual(self.trial.target.read_bytes(), self.original)
++        self.assertFalse(self.trial.dropin.exists())
++
++    def test_reload_failure_and_rollback_resumption(self):
++        self.fail_reload = True
++        with self.assertRaises(RuntimeError):
++            self.trial.apply(self.sha)
++        with self.assertRaises(RuntimeError):
++            self.trial.rollback()
++        self.assertEqual(self.trial.metadata()["status"], "rolling-back")
++        self.assertEqual(self.trial.target.read_bytes(), self.original)
++        self.fail_reload = False
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++
++    def test_trace_filter_and_read_only_firmware_commands(self):
++        log = self.config.parent / "log" / "compositor.log"
++        log.parent.mkdir()
++        log.write_text("secret=super-secret\n[boot-trace] phase=drm-ready elapsed_ms=10\nordinary line\n[boot-trace] phase=first-frame elapsed_ms=50\n")
++        self.assertEqual(len(self.trial.trace_lines()), 2)
++        self.assertNotIn("super-secret", json.dumps(self.trial.trace_lines()))
++        bootloader = self.trial.at("/proc/device-tree/chosen/bootloader")
++        bootloader.mkdir(parents=True)
++        (bootloader / "timestamp").write_bytes(b"raw timestamp")
++        with patch.object(m.shutil, "which", return_value=None):
++            facts = self.trial.firmware_facts()
++        self.assertIn("bootloader_config", facts)
++        self.assertIn("vclog_msg", facts)
++        self.assertEqual(facts["chosen_bootloader_child_property_names"], ["timestamp"])
++        self.assertEqual(self.calls, [["vcgencmd", "bootloader_version"], ["vcgencmd", "bootloader_config"],
++                                     ["vcgencmd", "get_throttled"], ["vclog", "--msg"], ["vclog", "--assert"]])
++
++    def test_optional_read_only_bootloader_version(self):
++        with patch.object(m.shutil, "which", return_value="/fake/rpi-bootloader-version"):
++            result = self.trial.firmware_facts()
++        self.assertIn("rpi_bootloader_version", result)
++        self.assertIn(["/fake/rpi-bootloader-version"], self.calls)
++
++    def test_snapshot_inherits_metrics_and_reports_actual_core(self):
++        self.trial.prepare()
++        output = self.trial.directory / "snapshot.json"
++        inherited = {"path": str(output), "audio_health": {"both_active": True}, "config_fingerprint": {"sha256": "safe"}}
++        with patch.object(m.network.NetworkTrial, "snapshot", return_value=inherited):
++            result = self.trial.snapshot("profile")
++        self.assertEqual(result["core_binary_sha256"], hashlib.sha256(self.trial.core.read_bytes()).hexdigest())
++        self.assertFalse(result["profile_trial_applied"])
++        self.assertTrue(result["audio_health"]["both_active"])
++        self.assertEqual(json.loads(output.read_text()), result)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/scripts/install/pi5-fast/test_network_boot_trial.py b/scripts/install/pi5-fast/test_network_boot_trial.py
+new file mode 100644
+index 00000000..fee4a7ee
+--- /dev/null
++++ b/scripts/install/pi5-fast/test_network_boot_trial.py
+@@ -0,0 +1,196 @@
++import importlib.util
++import json
++from pathlib import Path
++import tempfile
++import unittest
++from unittest.mock import patch
++
++spec = importlib.util.spec_from_file_location("network_trial", Path(__file__).with_name("network-boot-trial.py"))
++m = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(m)
++
++UNIT = b"# vendor comment\n[Unit]\nDescription=Permit User Sessions\nAfter=remote-fs.target nss-user-lookup.target network.target home.mount\n\n[Service]\nType=oneshot\nExecStart=/usr/lib/systemd/systemd-user-sessions start\nRemainAfterExit=yes\n"
++
++
++class TrialTests(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(self.tmp.cleanup)
++        self.root = Path(self.tmp.name)
++        self.trial = m.NetworkTrial(self.root)
++        self.vendor = self.trial.at("/usr/lib/systemd/system/" + m.UNIT)
++        self.vendor.parent.mkdir(parents=True)
++        self.vendor.write_bytes(UNIT)
++        self.trial.marker.parent.mkdir(parents=True)
++        self.trial.marker.write_bytes(b"retained cloud marker")
++        self.first_metadata = self.trial.at(m.base.TRIAL_DIR + "/metadata.json")
++        self.first_metadata.parent.mkdir(parents=True)
++        self.first_metadata.write_bytes(b'{"status":"applied"}')
++        self.calls = []
++        self.dropins = ""
++        self.force_network = False
++        self.fail_reload = False
++        self.patcher = patch.object(m, "run", side_effect=self.fake_run)
++        self.patcher.start()
++        self.addCleanup(self.patcher.stop)
++
++    def fake_run(self, args, **kwargs):
++        self.calls.append(args)
++        if args[:2] == ["systemctl", "show"]:
++            override = self.trial.override.exists()
++            after = "home.mount basic.target nss-user-lookup.target remote-fs.target"
++            if not override or self.force_network:
++                after += " network.target"
++            fragment = m.OVERRIDE if override else "/usr/lib/systemd/system/" + m.UNIT
++            return {"returncode": 0, "stdout": "FragmentPath=" + fragment + "\nDropInPaths=" + self.dropins + "\nAfter=" + after + "\n", "stderr": ""}
++        if args[:2] == ["systemctl", "cat"]:
++            src = self.trial.override if self.trial.override.exists() else self.vendor
++            return {"returncode": 0, "stdout": src.read_text(), "stderr": ""}
++        if args == ["systemctl", "daemon-reload"]:
++            return {"returncode": 1 if self.fail_reload else 0, "stdout": "", "stderr": "reload failure" if self.fail_reload else ""}
++        if args[0] == "runuser":
++            return {"returncode": 0, "stdout": "active\nactive\n", "stderr": ""}
++        raise AssertionError(args)
++
++    def test_apply_exact_bytes_and_preserve_other_trial(self):
++        result = self.trial.apply()
++        self.assertEqual(result["status"], "applied")
++        self.assertEqual(self.trial.override.read_bytes(), UNIT.replace(b"network.target", b""))
++        self.assertEqual(self.vendor.read_bytes(), UNIT)
++        self.assertEqual(self.trial.marker.read_bytes(), b"retained cloud marker")
++        self.assertEqual(self.first_metadata.read_bytes(), b'{"status":"applied"}')
++        self.assertEqual((self.trial.directory / "unit.before").read_bytes(), UNIT)
++        self.assertEqual(self.trial.override.stat().st_mode & 0o777, 0o644)
++        self.assertFalse(any("reboot" in arg for args in self.calls for arg in args))
++
++    def test_apply_is_idempotent(self):
++        self.trial.apply()
++        self.assertEqual(self.trial.apply()["status"], "already-applied")
++        self.assertEqual(self.calls.count(["systemctl", "daemon-reload"]), 1)
++
++    def test_rollback_only_trial_override(self):
++        self.trial.apply()
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++        self.assertFalse(self.trial.override.exists())
++        self.assertEqual(self.trial.marker.read_bytes(), b"retained cloud marker")
++        self.assertEqual(self.trial.rollback()["status"], "already-rolled-back")
++        self.assertEqual(self.trial.apply()["status"], "applied")
++
++    def test_preexisting_override_refused(self):
++        self.trial.override.parent.mkdir(parents=True)
++        self.trial.override.write_bytes(b"external")
++        with self.assertRaisesRegex(RuntimeError, "Preexisting"):
++            self.trial.apply()
++        self.assertEqual(self.trial.override.read_bytes(), b"external")
++
++    def test_broken_symlink_override_refused(self):
++        self.trial.override.parent.mkdir(parents=True)
++        self.trial.override.symlink_to("/nonexistent-target")
++        with self.assertRaisesRegex(RuntimeError, "Preexisting"):
++            self.trial.apply()
++
++    def test_conflicting_dropin_refused(self):
++        dropin = self.trial.at("/etc/systemd/system/systemd-user-sessions.service.d/network.conf")
++        dropin.parent.mkdir(parents=True)
++        dropin.write_text("[Unit]\nAfter=network.target\n")
++        self.dropins = "/etc/systemd/system/systemd-user-sessions.service.d/network.conf"
++        with self.assertRaisesRegex(RuntimeError, "Conflicting"):
++            self.trial.apply()
++        self.assertFalse(self.trial.override.exists())
++
++    def test_external_edit_refuses_rollback_and_reapply(self):
++        self.trial.apply()
++        self.trial.override.write_bytes(b"external edit")
++        with self.assertRaisesRegex(RuntimeError, "externally"):
++            self.trial.rollback()
++        with self.assertRaisesRegex(RuntimeError, "externally"):
++            self.trial.apply()
++        self.assertEqual(self.trial.override.read_bytes(), b"external edit")
++
++    def test_effective_verification_failure_recoverable(self):
++        self.force_network = True
++        with self.assertRaisesRegex(RuntimeError, "still includes"):
++            self.trial.apply()
++        self.assertEqual(self.trial.metadata()["status"], "applying")
++        with self.assertRaisesRegex(RuntimeError, "Interrupted"):
++            self.trial.apply()
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++
++    def test_interrupted_before_override_write_recovers(self):
++        with patch.object(m, "atomic_bytes", side_effect=[None, OSError("interrupted")]):
++            with self.assertRaisesRegex(OSError, "interrupted"):
++                self.trial.apply()
++        self.assertEqual(self.trial.metadata()["status"], "applying")
++        self.assertFalse(self.trial.override.exists())
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++
++    def test_reload_failure_recovers(self):
++        self.fail_reload = True
++        with self.assertRaisesRegex(RuntimeError, "reload failure"):
++            self.trial.apply()
++        self.assertEqual(self.trial.metadata()["status"], "applying")
++        self.fail_reload = False
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++
++    def test_parser_only_unit_after_tokens_and_continuations(self):
++        source = b"[Unit]\n# After=network.target\nAfter=remote-fs.target \\\n network.target home.mount\nBefore=network.target\n[Service]\nEnvironment=network.target\nAfter=network.target\n"
++        expected = source.replace(b" network.target home.mount", b"  home.mount")
++        self.assertEqual(m.without_network_after(source), expected)
++        with self.assertRaises(RuntimeError):
++            m.without_network_after(b"[Unit]\nAfter=other-network.target network.target.extra\n")
++
++    def test_inspection_is_read_only(self):
++        result = self.trial.inspect()
++        self.assertFalse(result["network_wait_removed"])
++        self.assertFalse(self.trial.directory.exists())
++        self.assertNotIn(["systemctl", "daemon-reload"], self.calls)
++
++    def test_proc_start_times_handles_parentheses(self):
++        proc = self.trial.at("/proc/123")
++        proc.mkdir(parents=True)
++        (proc / "comm").write_text("livi-compositor\n")
++        (proc / "stat").write_text("123 (livi (compositor)) " + " ".join(["S"] + ["0"] * 18 + ["321"] + ["0"] * 10))
++        with patch.object(m.os, "sysconf", return_value=100):
++            result = self.trial.process_start_times()
++        self.assertEqual(result["processes"][0]["start_seconds_since_kernel"], 3.21)
++
++    def test_config_fingerprint_ignores_format_and_order_without_values(self):
++        config = self.trial.at("/home/livi/.config/LIVI/config.json")
++        config.parent.mkdir(parents=True)
++        secret = "private-test-password-never-in-snapshot"
++        initial = {"wifiPassword": secret, "autoConn": True, "displayMode": {"main": "1600x600@60", "aux": None}}
++        config.write_text(json.dumps(initial, indent=4))
++        first = self.trial.config_fingerprints()
++        config.write_text(json.dumps(dict(reversed(list(initial.items()))), separators=(",", ":")))
++        self.assertEqual(first, self.trial.config_fingerprints())
++        self.assertEqual(first[0]["fields"]["wifiPassword"], m.json_digest(secret))
++        self.assertNotIn(secret, json.dumps(first))
++        self.assertNotIn("wifiPassword", first[1]["fields"])
++        initial["wifiPassword"] = "different-secret"
++        config.write_text(json.dumps(initial))
++        changed = self.trial.config_fingerprints()
++        self.assertNotEqual(first[0]["sha256"], changed[0]["sha256"])
++        self.assertEqual(first[1], changed[1])
++        initial["autoConn"] = False
++        config.write_text(json.dumps(initial))
++        self.assertNotEqual(changed[1]["sha256"], self.trial.config_fingerprints()[1]["sha256"])
++
++    def test_invalid_config_errors_do_not_disclose_values(self):
++        config = self.trial.at("/home/livi/.config/LIVI/config.json")
++        config.parent.mkdir(parents=True)
++        config.write_text('{"private": "secret-value" broken}')
++        self.assertEqual(self.trial.config_fingerprints(), ({"available": False}, {"available": False}))
++
++    def test_snapshot_extension_audio_and_unit_state(self):
++        self.trial.prepare()
++        output = self.trial.directory / "fake.json"
++        with patch.object(m.base.Trial, "snapshot", return_value={"path": str(output)}), patch.object(self.trial, "process_start_times", return_value={"processes": []}):
++            result = self.trial.snapshot("baseline")
++        self.assertTrue(result["audio_health"]["both_active"])
++        self.assertFalse(result["network_wait_removed"])
++        self.assertEqual(json.loads(output.read_text()), result)
++        self.assertIn("After=", result["user_sessions_unit"]["effective_unit"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/scripts/install/pi5-fast/test_scrub_boot_trial.py b/scripts/install/pi5-fast/test_scrub_boot_trial.py
+new file mode 100644
+index 00000000..5703ca0f
+--- /dev/null
++++ b/scripts/install/pi5-fast/test_scrub_boot_trial.py
+@@ -0,0 +1,184 @@
++import importlib.util
++import json
++from pathlib import Path
++import tempfile
++import unittest
++from unittest.mock import patch
++
++spec = importlib.util.spec_from_file_location("scrub_trial", Path(__file__).with_name("scrub-boot-trial.py"))
++m = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(m)
++UNIT = b"[Unit]\nDescription=Remove Stale Online ext4 Metadata Check Snapshots\n[Service]\nType=oneshot\nExecStart=/sbin/e2scrub_all -A -r\n[Install]\nWantedBy=multi-user.target\n"
++
++
++class ScrubTests(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(self.tmp.cleanup)
++        self.trial = m.ScrubTrial(Path(self.tmp.name))
++        self.vendor = self.trial.at("/usr/lib/systemd/system/" + m.UNIT)
++        self.vendor.parent.mkdir(parents=True)
++        self.vendor.write_bytes(UNIT)
++        self.trial.marker.parent.mkdir(parents=True)
++        self.trial.marker.write_bytes(b"cloud-init remains disabled")
++        self.trial.override.parent.mkdir(parents=True)
++        self.trial.override.write_bytes(b"unrelated network override")
++        self.wants = self.trial.at("/etc/systemd/system/multi-user.target.wants/" + m.UNIT)
++        self.wants.parent.mkdir(parents=True)
++        self.wants.symlink_to("/usr/lib/systemd/system/" + m.UNIT)
++        self.blocks = {"blockdevices": [{"name": "mmcblk0", "type": "disk", "fstype": None, "children": [{"name": "mmcblk0p2", "type": "part", "fstype": "ext4"}]}]}
++        self.rootfs = {"filesystems": [{"source": "/dev/mmcblk0p2", "fstype": "ext4"}]}
++        self.calls = []
++        self.fail_reload = False
++        self.force_unmasked = False
++        self.patcher = patch.object(m, "run", side_effect=self.fake_run)
++        self.patcher.start()
++        self.addCleanup(self.patcher.stop)
++
++    def fake_run(self, args, **kwargs):
++        self.calls.append(args)
++        if args[0] == "lsblk":
++            return {"returncode": 0, "stdout": json.dumps(self.blocks)}
++        if args[0] == "findmnt":
++            return {"returncode": 0, "stdout": json.dumps(self.rootfs)}
++        if args[:2] == ["systemctl", "show"]:
++            masked = self.trial.mask_owned() and not self.force_unmasked
++            return {"returncode": 0, "stdout": "LoadState=" + ("masked" if masked else "loaded") + "\nUnitFileState=" + ("masked" if masked else "enabled") + "\nFragmentPath=" + (m.MASK if masked else "/usr/lib/systemd/system/" + m.UNIT) + "\n"}
++        if args[:2] == ["systemctl", "cat"]:
++            return {"returncode": 0, "stdout": UNIT.decode()}
++        if args[0] == "journalctl":
++            return {"returncode": 0, "stdout": "reaper finished\n"}
++        if args == ["systemctl", "daemon-reload"]:
++            return {"returncode": 1 if self.fail_reload else 0, "stdout": "", "stderr": "reload failure" if self.fail_reload else ""}
++        raise AssertionError(args)
++
++    def test_apply_only_masks_and_preserves_wants_other_changes(self):
++        before = self.trial.preserved_fingerprints()
++        result = self.trial.apply()
++        self.assertEqual(result["status"], "applied")
++        self.assertTrue(self.trial.mask_owned())
++        self.assertEqual(self.vendor.read_bytes(), UNIT)
++        self.assertEqual(self.trial.preserved_fingerprints(), before)
++        self.assertEqual(self.wants.readlink(), Path("/usr/lib/systemd/system/" + m.UNIT))
++        self.assertEqual(self.trial.metadata()["storage_evidence"]["root_is_plain_ext4_partition"], True)
++        self.assertEqual((self.trial.directory / "unit.before").read_bytes(), UNIT)
++        self.assertFalse(any(arg in {"reboot", "disable", "fsck", "tune2fs"} for args in self.calls for arg in args))
++
++    def test_lvm_anywhere_rejected(self):
++        self.blocks["blockdevices"].append({"name": "unrelated-lvm", "type": "lvm", "fstype": "ext4"})
++        with self.assertRaisesRegex(RuntimeError, "LVM"):
++            self.trial.apply()
++        self.assertFalse(self.trial.reaper_mask.is_symlink())
++
++    def test_stale_mapper_snapshot_rejected(self):
++        stale = self.trial.at("/dev/mapper/test.e2scrub-old")
++        stale.parent.mkdir(parents=True)
++        stale.touch()
++        with self.assertRaisesRegex(RuntimeError, "snapshots"):
++            self.trial.apply()
++
++    def test_root_not_plain_partition_rejected(self):
++        self.blocks["blockdevices"][0]["children"][0]["type"] = "crypt"
++        with self.assertRaisesRegex(RuntimeError, "plain ext4"):
++            self.trial.apply()
++
++    def test_root_not_ext4_rejected(self):
++        self.rootfs["filesystems"][0]["fstype"] = "btrfs"
++        with self.assertRaisesRegex(RuntimeError, "plain ext4"):
++            self.trial.apply()
++
++    def test_malformed_storage_evidence_rejected(self):
++        self.blocks = {"unexpected": []}
++        with self.assertRaisesRegex(RuntimeError, "Unrecognized"):
++            self.trial.apply()
++
++    def test_preexisting_mask_rejected(self):
++        self.trial.reaper_mask.symlink_to("/dev/null")
++        with self.assertRaisesRegex(RuntimeError, "Preexisting"):
++            self.trial.apply()
++
++    def test_preexisting_regular_override_rejected(self):
++        self.trial.reaper_mask.write_bytes(b"external")
++        with self.assertRaisesRegex(RuntimeError, "Preexisting"):
++            self.trial.apply()
++
++    def test_idempotent_apply(self):
++        self.trial.apply()
++        self.assertEqual(self.trial.apply()["status"], "already-applied")
++        self.assertEqual(self.calls.count(["systemctl", "daemon-reload"]), 1)
++
++    def test_rollback_restores_initial_enabled_unit_and_wants(self):
++        self.trial.apply()
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++        self.assertFalse(self.trial.reaper_mask.is_symlink())
++        self.assertEqual(self.trial.reaper_state()["properties"]["UnitFileState"], "enabled")
++        self.assertTrue(self.wants.is_symlink())
++        self.assertEqual(self.trial.rollback()["status"], "already-rolled-back")
++        self.assertEqual(self.trial.apply()["status"], "applied")
++
++    def test_external_regular_file_edit_refused(self):
++        self.trial.apply()
++        self.trial.reaper_mask.unlink()
++        self.trial.reaper_mask.write_bytes(b"external override")
++        with self.assertRaisesRegex(RuntimeError, "externally"):
++            self.trial.rollback()
++        with self.assertRaisesRegex(RuntimeError, "externally"):
++            self.trial.apply()
++        self.assertEqual(self.trial.reaper_mask.read_bytes(), b"external override")
++
++    def test_external_symlink_edit_refused(self):
++        self.trial.apply()
++        self.trial.reaper_mask.unlink()
++        self.trial.reaper_mask.symlink_to("/external")
++        with self.assertRaisesRegex(RuntimeError, "externally"):
++            self.trial.rollback()
++
++    def test_interrupted_before_mask_creation_recovers(self):
++        with patch.object(Path, "symlink_to", side_effect=OSError("interrupted")):
++            with self.assertRaisesRegex(OSError, "interrupted"):
++                self.trial.apply()
++        self.assertEqual(self.trial.metadata()["status"], "applying")
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++
++    def test_reload_failure_recovers(self):
++        self.fail_reload = True
++        with self.assertRaisesRegex(RuntimeError, "reload failure"):
++            self.trial.apply()
++        self.fail_reload = False
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++
++    def test_loadstate_verification_failure_recovers(self):
++        self.force_unmasked = True
++        with self.assertRaisesRegex(RuntimeError, "not masked"):
++            self.trial.apply()
++        self.assertEqual(self.trial.metadata()["status"], "applying")
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++
++    def test_preserved_fingerprints_change_detected(self):
++        self.trial.apply()
++        self.trial.marker.write_text("external marker edit")
++        with self.assertRaisesRegex(RuntimeError, "Unrelated"):
++            self.trial.apply()
++        self.trial.rollback()
++        self.assertEqual(self.trial.marker.read_text(), "external marker edit")
++
++    def test_inspect_does_not_change_system(self):
++        result = self.trial.inspect()
++        self.assertFalse(result["scrub_reaper_masked"])
++        self.assertFalse(self.trial.directory.exists())
++        self.assertNotIn(["systemctl", "daemon-reload"], self.calls)
++
++    def test_snapshot_extends_network_metrics(self):
++        self.trial.prepare()
++        path = self.trial.directory / "snapshot.json"
++        inherited = {"path": str(path), "audio_health": {"both_active": True}, "process_start_times": {"processes": []}}
++        with patch.object(m.network.NetworkTrial, "snapshot", return_value=inherited):
++            result = self.trial.snapshot("test")
++        self.assertFalse(result["scrub_reaper_masked"])
++        self.assertTrue(result["audio_health"]["both_active"])
++        self.assertEqual(json.loads(path.read_text()), result)
++        self.assertEqual(result["scrub_reaper_unit"]["journal"]["returncode"], 0)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/scripts/install/pi5-fast/test_ui_boot_trial.py b/scripts/install/pi5-fast/test_ui_boot_trial.py
+new file mode 100644
+index 00000000..015baf76
+--- /dev/null
++++ b/scripts/install/pi5-fast/test_ui_boot_trial.py
+@@ -0,0 +1,208 @@
++import hashlib
++import importlib.util
++import json
++import os
++from pathlib import Path
++import tempfile
++import unittest
++from unittest.mock import patch
++
++spec = importlib.util.spec_from_file_location("ui_trial", Path(__file__).with_name("ui-boot-trial.py"))
++m = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(m)
++
++
++def elf(payload):
++    header = bytearray(64)
++    header[:7] = b"\x7fELF\x02\x01\x01"
++    header[16:18] = (3).to_bytes(2, "little")
++    header[18:20] = (183).to_bytes(2, "little")
++    return bytes(header) + payload
++
++
++class UiTests(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(self.tmp.cleanup)
++        self.trial = m.UiBootTrial(Path(self.tmp.name))
++        self.trial.target.parent.mkdir(parents=True)
++        self.original = elf(b"original")
++        self.candidate = elf(b"candidate")
++        self.trial.target.write_bytes(self.original)
++        self.trial.target.chmod(0o751)
++        self.trial.candidate.parent.mkdir(parents=True)
++        self.trial.candidate.write_bytes(self.candidate)
++        self.sha = hashlib.sha256(self.candidate).hexdigest()
++        self.trial.marker.parent.mkdir(parents=True)
++        self.trial.marker.write_bytes(b"existing marker")
++        self.trial.override.parent.mkdir(parents=True)
++        self.trial.override.write_bytes(b"existing override")
++        self.trial.at(m.REAP_MASK).symlink_to("/dev/null")
++        self.config = self.trial.at("/home/livi/.config/LIVI/config.json")
++        self.config.parent.mkdir(parents=True)
++        self.config.write_text('{"wifiPassword":"secret-do-not-return"}')
++        self.auth = self.config.parent / "mfi" / "identity.pk8"
++        self.auth.parent.mkdir()
++        self.auth.write_bytes(b"private key untouched")
++
++    def test_apply_transaction_preserves_mode_owner_config_and_startup(self):
++        before = self.trial.target.stat()
++        fingerprints = self.trial.preserved_fingerprints()
++        result = self.trial.apply(self.sha)
++        self.assertEqual(result["status"], "applied")
++        self.assertEqual(self.trial.target.read_bytes(), self.candidate)
++        self.assertEqual(self.trial.backup.read_bytes(), self.original)
++        self.assertEqual(self.trial.backup.stat().st_mode & 0o777, 0o755)
++        after = self.trial.target.stat()
++        self.assertEqual((after.st_mode & 0o777, after.st_uid, after.st_gid), (0o751, before.st_uid, before.st_gid))
++        self.assertEqual(self.trial.preserved_fingerprints(), fingerprints)
++        self.assertEqual(self.auth.read_bytes(), b"private key untouched")
++        self.assertEqual(self.config.read_text(), '{"wifiPassword":"secret-do-not-return"}')
++        self.assertTrue(self.trial.inspect()["ui_binary_trial_applied"])
++
++    def test_invalid_sha_rejected_before_trial(self):
++        with self.assertRaisesRegex(ValueError, "hexadecimal"):
++            self.trial.apply("x" * 64)
++        self.assertFalse(self.trial.directory.exists())
++
++    def test_ldd_missing_dependency_rejected_without_system_mutation(self):
++        self.trial.root = Path("/")
++        with patch.object(self.trial, "prepare"), patch.object(m, "run", return_value={"returncode": 0, "stdout": "libmissing.so => not found"}):
++            with self.assertRaisesRegex(RuntimeError, "shared-library"):
++                self.trial.apply(self.sha)
++        self.assertEqual(self.trial.target.read_bytes(), self.original)
++
++    def test_preexisting_backup_without_metadata_refused(self):
++        self.trial.prepare()
++        self.trial.backup.write_bytes(b"external backup")
++        with self.assertRaisesRegex(RuntimeError, "Preexisting trial"):
++            self.trial.apply(self.sha)
++        self.assertEqual(self.trial.backup.read_bytes(), b"external backup")
++
++    def test_hash_mismatch_rejected(self):
++        with self.assertRaisesRegex(RuntimeError, "SHA256"):
++            self.trial.apply("0" * 64)
++        self.assertEqual(self.trial.target.read_bytes(), self.original)
++        self.assertIsNone(self.trial.metadata())
++
++    def test_invalid_candidate_elf_rejected(self):
++        self.trial.candidate.write_bytes(b"not an executable")
++        with self.assertRaisesRegex(RuntimeError, "ARM64"):
++            self.trial.apply(self.sha)
++
++    def test_wrong_architecture_rejected(self):
++        header = bytearray(self.candidate)
++        header[18:20] = (62).to_bytes(2, "little")
++        self.trial.candidate.write_bytes(header)
++        with self.assertRaisesRegex(RuntimeError, "ARM64"):
++            self.trial.apply(self.sha)
++
++    def test_invalid_existing_target_rejected(self):
++        self.trial.target.write_bytes(b"unexpected old binary")
++        with self.assertRaisesRegex(RuntimeError, "ARM64"):
++            self.trial.apply(self.sha)
++
++    def test_candidate_symlink_rejected(self):
++        self.trial.candidate.unlink()
++        self.trial.candidate.symlink_to(self.trial.target)
++        with self.assertRaisesRegex(RuntimeError, "non-symlink"):
++            self.trial.apply(self.sha)
++
++    def test_target_symlink_rejected(self):
++        self.trial.target.unlink()
++        self.trial.target.symlink_to(self.trial.candidate)
++        with self.assertRaisesRegex(RuntimeError, "non-symlink"):
++            self.trial.apply(self.sha)
++
++    def test_apply_idempotent_without_staged_file(self):
++        self.trial.apply(self.sha)
++        self.trial.candidate.unlink()
++        self.assertEqual(self.trial.apply(self.sha.upper())["status"], "already-applied")
++        with self.assertRaisesRegex(RuntimeError, "Different trial"):
++            self.trial.apply("a" * 64)
++
++    def test_rollback_restores_original_mode_and_binary(self):
++        self.trial.apply(self.sha)
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++        self.assertEqual(self.trial.target.read_bytes(), self.original)
++        self.assertEqual(self.trial.target.stat().st_mode & 0o777, 0o751)
++        self.assertFalse(self.trial.inspect()["ui_binary_trial_applied"])
++        self.assertEqual(self.trial.rollback()["status"], "already-rolled-back")
++        self.assertEqual(self.trial.apply(self.sha)["status"], "applied")
++
++    def test_interrupted_before_binary_replacement_recovers(self):
++        real = m.atomic_binary
++        def interrupted(path, *args, **kwargs):
++            if path == self.trial.target:
++                raise OSError("interrupted")
++            return real(path, *args, **kwargs)
++        with patch.object(m, "atomic_binary", side_effect=interrupted):
++            with self.assertRaisesRegex(OSError, "interrupted"):
++                self.trial.apply(self.sha)
++        self.assertEqual(self.trial.metadata()["status"], "applying")
++        with self.assertRaisesRegex(RuntimeError, "Interrupted"):
++            self.trial.apply(self.sha)
++        self.assertEqual(self.trial.rollback()["status"], "rolled-back")
++        self.assertEqual(self.trial.target.read_bytes(), self.original)
++
++    def test_interrupted_after_replacement_recovers(self):
++        with patch.object(self.trial, "verify_applied", side_effect=RuntimeError("interrupted")):
++            with self.assertRaisesRegex(RuntimeError, "interrupted"):
++                self.trial.apply(self.sha)
++        self.assertEqual(self.trial.metadata()["status"], "applying")
++        self.assertEqual(self.trial.target.read_bytes(), self.candidate)
++        self.trial.rollback()
++        self.assertEqual(self.trial.target.read_bytes(), self.original)
++
++    def test_external_binary_edit_refused(self):
++        self.trial.apply(self.sha)
++        self.trial.target.write_bytes(elf(b"external"))
++        with self.assertRaisesRegex(RuntimeError, "externally"):
++            self.trial.rollback()
++        with self.assertRaisesRegex(RuntimeError, "externally"):
++            self.trial.apply(self.sha)
++
++    def test_external_mode_edit_refused_on_reapply(self):
++        self.trial.apply(self.sha)
++        self.trial.target.chmod(0o700)
++        with self.assertRaisesRegex(RuntimeError, "mode"):
++            self.trial.apply(self.sha)
++        with self.assertRaisesRegex(RuntimeError, "mode"):
++            self.trial.rollback()
++
++    def test_corrupt_backup_refuses_rollback(self):
++        self.trial.apply(self.sha)
++        self.trial.backup.write_bytes(b"corrupt")
++        with self.assertRaisesRegex(RuntimeError, "backup changed"):
++            self.trial.rollback()
++
++    def test_startup_fingerprint_change_refused(self):
++        self.trial.apply(self.sha)
++        self.trial.marker.write_bytes(b"external marker")
++        with self.assertRaisesRegex(RuntimeError, "Unrelated"):
++            self.trial.apply(self.sha)
++        self.trial.rollback()
++        self.assertEqual(self.trial.marker.read_bytes(), b"external marker")
++
++    def test_filtered_milestones_do_not_include_unrelated_secrets(self):
++        log = self.config.parent / "log" / "LIVI.log"
++        log.parent.mkdir()
++        log.write_text("config password=secret-do-not-return\nlistening on /run/user/1000/core.sock\nUI started\nother noise\n")
++        result = self.trial.startup_milestones()
++        self.assertEqual(len(result["lines"]), 2)
++        self.assertNotIn("secret-do-not-return", json.dumps(result))
++
++    def test_snapshot_retains_inherited_metrics(self):
++        self.trial.prepare()
++        path = self.trial.directory / "snapshot.json"
++        inherited = {"path": str(path), "audio_health": {"both_active": True}, "network_wait_removed": False}
++        with patch.object(m.network.NetworkTrial, "snapshot", return_value=inherited):
++            result = self.trial.snapshot("baseline")
++        self.assertEqual(result["core_binary_sha256"], hashlib.sha256(self.original).hexdigest())
++        self.assertFalse(result["ui_binary_trial_applied"])
++        self.assertTrue(result["audio_health"]["both_active"])
++        self.assertEqual(json.loads(path.read_text()), result)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/scripts/install/pi5-fast/ui-boot-trial.py b/scripts/install/pi5-fast/ui-boot-trial.py
+new file mode 100644
+index 00000000..2a1e487e
+--- /dev/null
++++ b/scripts/install/pi5-fast/ui-boot-trial.py
+@@ -0,0 +1,228 @@
++#!/usr/bin/env python3
++"""Transactional ARM64 LIVI core startup trial. Never reboots or changes networking."""
++import argparse
++import hashlib
++import importlib.util
++import json
++import os
++from pathlib import Path
++import re
++import shlex
++import stat
++import tempfile
++import time
++
++_here = Path(__file__).resolve().parent
++_source = _here / "network-boot-trial.py"
++if not _source.exists():
++    _source = _here / "livi-network-boot-trial.py"
++_spec = importlib.util.spec_from_file_location("livi_network_boot_trial", _source)
++network = importlib.util.module_from_spec(_spec)
++_spec.loader.exec_module(network)
++base = network.base
++run = base.run
++TARGET = "/opt/LIVI/resources/core/livi-core"
++CANDIDATE = "/home/livi/.cache/livi-core-startup-candidate"
++REAP_MASK = "/etc/systemd/system/e2scrub_reap.service"
++TRIAL_DIR = "/var/lib/livi/ui-boot-trial-20261030"
++MILESTONES = ("listening on /run/", "compositor display", "UI started", "LIVI connected", "[ui] core")
++
++
++def regular(path):
++    if path.is_symlink() or not path.is_file():
++        raise RuntimeError("Expected a regular non-symlink file: " + str(path))
++
++
++def validate_elf(path):
++    regular(path)
++    with path.open("rb") as stream:
++        header = stream.read(64)
++    if (len(header) != 64 or header[:4] != b"\x7fELF" or header[4:7] != b"\x02\x01\x01"
++            or int.from_bytes(header[16:18], "little") not in (2, 3)
++            or int.from_bytes(header[18:20], "little") != 183):
++        raise RuntimeError("Expected a 64-bit little-endian ARM64 ELF executable")
++
++
++def atomic_binary(path, data, mode, uid, gid):
++    fd, name = tempfile.mkstemp(prefix=".livi-ui-trial-", dir=str(path.parent))
++    try:
++        with os.fdopen(fd, "wb") as stream:
++            stream.write(data)
++            os.fchown(stream.fileno(), uid, gid)
++            os.fchmod(stream.fileno(), mode)
++            stream.flush()
++            os.fsync(stream.fileno())
++        os.replace(name, path)
++    finally:
++        if os.path.exists(name):
++            os.unlink(name)
++
++
++class UiBootTrial(network.NetworkTrial):
++    def __init__(self, root=Path("/")):
++        super().__init__(root)
++        self.directory = self.at(TRIAL_DIR)
++        self.metadata_path = self.directory / "metadata.json"
++        self.target = self.at(TARGET)
++        self.candidate = self.at(CANDIDATE)
++        self.backup = self.directory / "livi-core.before"
++
++    def preserved_fingerprints(self):
++        mask = self.at(REAP_MASK)
++        if mask.is_symlink():
++            mask_state = {"kind": "symlink", "target": os.readlink(mask)}
++        elif mask.exists():
++            mask_state = {"kind": "file", "sha256": base.digest(mask)}
++        else:
++            mask_state = {"kind": "absent"}
++        return {"cloud_init_marker_sha256": base.digest(self.marker),
++                "user_sessions_override_sha256": base.digest(self.override),
++                "scrub_reaper_mask": mask_state}
++
++    def inspect(self):
++        metadata = self.metadata()
++        current = base.digest(self.target) if not self.target.is_symlink() else None
++        return {"core_binary_sha256": current,
++                "ui_binary_trial_applied": bool(metadata and metadata["status"] == "applied" and current == metadata["candidate_sha256"]),
++                "preserved_fingerprints": self.preserved_fingerprints(), "trial_metadata": metadata}
++
++    def verify_applied(self, metadata):
++        regular(self.target)
++        if base.digest(self.target) != metadata["candidate_sha256"]:
++            raise RuntimeError("Installed binary changed externally; refusing modification")
++        info = self.target.stat()
++        if stat.S_IMODE(info.st_mode) != metadata["original_stat"]["mode"] or info.st_uid != metadata["original_stat"]["uid"] or info.st_gid != metadata["original_stat"]["gid"]:
++            raise RuntimeError("Installed binary ownership or mode changed externally")
++        if self.preserved_fingerprints() != metadata["preserved_fingerprints"]:
++            raise RuntimeError("Unrelated startup configuration changed during trial")
++
++    def apply(self, expected_sha256):
++        if not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha256):
++            raise ValueError("apply requires a 64-character hexadecimal SHA256")
++        expected_sha256 = expected_sha256.lower()
++        self.prepare()
++        previous = self.metadata()
++        if previous and previous["status"] == "applied":
++            if previous["candidate_sha256"] != expected_sha256:
++                raise RuntimeError("Different trial already applied; rollback first")
++            self.verify_applied(previous)
++            return {"status": "already-applied", "reboot_required": True, "message": "Helper never reboots"}
++        if previous and previous["status"] != "rolled-back":
++            raise RuntimeError("Interrupted trial exists; run rollback first")
++        if not previous and (self.backup.exists() or self.backup.is_symlink()):
++            raise RuntimeError("Preexisting trial backup without metadata; inspect before continuing")
++        validate_elf(self.target)
++        validate_elf(self.candidate)
++        candidate_bytes = self.candidate.read_bytes()
++        if hashlib.sha256(candidate_bytes).hexdigest() != expected_sha256:
++            raise RuntimeError("Candidate SHA256 does not match expected value")
++        ldd = {"skipped": "fake-root test"}
++        if self.root == Path("/"):
++            ldd = run(["ldd", str(self.candidate)])
++            output = ldd.get("stdout", "") + ldd.get("stderr", "")
++            if ldd.get("returncode") != 0 or "not found" in output.lower():
++                raise RuntimeError("Candidate shared-library validation failed")
++        info = self.target.stat()
++        original = self.target.read_bytes()
++        original_sha = hashlib.sha256(original).hexdigest()
++        if original_sha == expected_sha256:
++            raise RuntimeError("Candidate is identical to current binary; no trial needed")
++        original_stat = {"mode": stat.S_IMODE(info.st_mode), "uid": info.st_uid, "gid": info.st_gid}
++        atomic_binary(self.backup, original, 0o755, os.geteuid(), os.getegid())
++        metadata = {"version": 1, "status": "applying",
++                    "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
++                    "original_sha256": original_sha, "candidate_sha256": expected_sha256,
++                    "original_stat": original_stat, "candidate_ldd": ldd,
++                    "preserved_fingerprints": self.preserved_fingerprints(),
++                    "only_system_change": TARGET,
++                    "rollback": "sudo python3 " + shlex.quote(str(Path(__file__).resolve())) + " rollback"}
++        base.atomic_json(self.metadata_path, metadata)
++        regular(self.target)
++        if base.digest(self.target) != original_sha:
++            raise RuntimeError("Installed binary changed during preparation")
++        atomic_binary(self.target, candidate_bytes, **original_stat)
++        self.verify_applied(metadata)
++        metadata["status"] = "applied"
++        base.atomic_json(self.metadata_path, metadata)
++        return {"status": "applied", "reboot_required": True, "core_binary_sha256": expected_sha256,
++                "message": "Helper never reboots"}
++
++    def rollback(self):
++        self.prepare()
++        metadata = self.metadata()
++        if not metadata:
++            return {"status": "no-trial", "reboot_required": False}
++        if metadata["status"] == "rolled-back":
++            return {"status": "already-rolled-back", "reboot_required": False}
++        regular(self.target)
++        current = base.digest(self.target)
++        if current not in (metadata["candidate_sha256"], metadata["original_sha256"]):
++            raise RuntimeError("Installed binary changed externally; refusing rollback")
++        if current == metadata["original_sha256"] and metadata["status"] != "applying":
++            raise RuntimeError("Applied binary was replaced externally; refusing rollback")
++        if current == metadata["candidate_sha256"]:
++            info = self.target.stat()
++            expected = metadata["original_stat"]
++            if (stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid) != (expected["mode"], expected["uid"], expected["gid"]):
++                raise RuntimeError("Installed binary ownership or mode changed externally; refusing rollback")
++            regular(self.backup)
++            if base.digest(self.backup) != metadata["original_sha256"]:
++                raise RuntimeError("Original binary backup changed; refusing rollback")
++            atomic_binary(self.target, self.backup.read_bytes(), **metadata["original_stat"])
++            if base.digest(self.target) != metadata["original_sha256"]:
++                raise RuntimeError("Restored binary verification failed")
++        metadata["status"] = "rolled-back"
++        metadata["rolled_back_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
++        base.atomic_json(self.metadata_path, metadata)
++        return {"status": "rolled-back", "reboot_required": True, "message": "Helper never reboots"}
++
++    def startup_milestones(self):
++        log_dir = self.at("/home/livi/.config/LIVI/log")
++        result = {"lines": []}
++        log = log_dir / "LIVI.log"
++        try:
++            # Only read a bounded tail; never return unrelated config/auth lines.
++            with log.open("rb") as stream:
++                stream.seek(0, os.SEEK_END)
++                stream.seek(max(0, stream.tell() - 262144))
++                text = stream.read().decode("utf-8", errors="replace")
++            result["lines"] = [line for line in text.splitlines() if any(token in line for token in MILESTONES)][-100:]
++            result["log_mtime_ns"] = log.stat().st_mtime_ns
++        except OSError:
++            result["log_available"] = False
++        compositor = log_dir / "compositor.log"
++        try:
++            result["compositor_log_mtime_ns"] = compositor.stat().st_mtime_ns
++        except OSError:
++            pass
++        return result
++
++    def snapshot(self, label):
++        result = super().snapshot(label)
++        inspection = self.inspect()
++        result["core_binary_sha256"] = inspection["core_binary_sha256"]
++        result["ui_binary_trial_applied"] = inspection["ui_binary_trial_applied"]
++        result["startup_milestones"] = self.startup_milestones()
++        base.atomic_json(Path(result["path"]), result)
++        return result
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("command", choices=("inspect", "snapshot", "apply", "rollback"))
++    parser.add_argument("argument", nargs="?")
++    args = parser.parse_args()
++    if args.command in ("snapshot", "apply") and not args.argument:
++        parser.error(args.command + " requires " + ("a label" if args.command == "snapshot" else "a SHA256"))
++    if args.command in ("inspect", "rollback") and args.argument:
++        parser.error(args.command + " takes no argument")
++    trial = UiBootTrial()
++    try:
++        result = getattr(trial, args.command)(args.argument) if args.command in ("snapshot", "apply") else getattr(trial, args.command)()
++    except (RuntimeError, ValueError, OSError) as exc:
++        parser.exit(1, "Error: " + str(exc) + "\n")
++    print(json.dumps(result, indent=2, sort_keys=True))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/scripts/install/pi5-fast/validate.py b/scripts/install/pi5-fast/validate.py
+new file mode 100644
+index 00000000..f9d1ef67
+--- /dev/null
++++ b/scripts/install/pi5-fast/validate.py
+@@ -0,0 +1,81 @@
++#!/usr/bin/env python3
++"""Offline checks that can be proved without Raspberry Pi hardware."""
++import json
++from pathlib import Path
++import stat
++import subprocess
++import sys
++
++root = Path(sys.argv[1])
++checks = {}
++
++def require(name, condition):
++    checks[name] = bool(condition)
++    assert condition, name
++
++def run(*args, **kwargs):
++    return subprocess.run(['chroot', str(root), *args], text=True, capture_output=True, **kwargs)
++
++config = json.loads((root / 'home/livi/.config/LIVI/config.json').read_text())
++require('wireless_carplay_enabled', config['wirelessCpEnabled'] and config['autoConn'])
++require('dedicated_onboard_radios', config['wifiDedicatedInterface'] and config['wifiInterface'] == 'wlan0' and config['btAdapter'] == 'hci0')
++require('non_dfs_5ghz_AU', config['country'] == 'AU' and config['wifiChannel'] == 36 and config['wifiChannelWidth'] == 20)
++require('waveshare_native_resolution', (config['projectionWidth'], config['projectionHeight']) == (1600, 600))
++auth = root / 'home/livi/.config/LIVI/mfi'
++require('identity_directory_private', stat.S_IMODE(auth.stat().st_mode) == 0o700)
++for name in ['certificate.p7b', 'identity.pk8']:
++    path = auth / name
++    require(name + '_matches_approved_input', path.read_bytes() == (Path('/auth') / name).read_bytes())
++    require(name + '_owner_only', stat.S_IMODE(path.stat().st_mode) == 0o600 and path.stat().st_uid == 1000)
++helper = root / 'opt/LIVI/resources/driver/livi-helperd'
++require('helpers_identical', helper.read_bytes() == (root / 'usr/local/sbin/livi-helperd').read_bytes() == (root / 'home/livi/.config/LIVI/driver/livi-helperd').read_bytes())
++for binary in ['livi-ui', 'resources/core/livi-core', 'resources/driver/livi-helperd', 'resources/gst-host/livi-gst-host', 'resources/compositor/livi-compositor']:
++    path = '/opt/LIVI/' + binary
++    report = run('/usr/bin/env', 'LD_LIBRARY_PATH=/opt/LIVI/resources/gstreamer/linux-arm64/lib', '/usr/bin/ldd', path)
++    if report.returncode or 'not found' in report.stdout:
++        print(report.stdout + report.stderr, file=sys.stderr)
++    require(binary + '_linked', report.returncode == 0 and 'not found' not in report.stdout)
++
++gst = '/opt/LIVI/resources/gstreamer/linux-arm64'
++gst_env = ['/usr/bin/env', 'LD_LIBRARY_PATH=' + gst + '/lib',
++           'GST_PLUGIN_SYSTEM_PATH=', 'GST_PLUGIN_PATH=' + gst + '/lib/gstreamer-1.0',
++           'GST_PLUGIN_SCANNER=' + gst + '/libexec/gstreamer-1.0/gst-plugin-scanner',
++           'GST_REGISTRY=/tmp/livi-build-gst-registry.bin']
++for element in ['h264parse', 'h265parse', 'avdec_h264', 'avdec_h265', 'waylandsink']:
++    report = run(*gst_env, gst + '/bin/gst-inspect-1.0', element)
++    (Path('/output') / ('gst-' + element + '.txt')).write_text(report.stdout + report.stderr)
++    require(element + '_plugin_loads', report.returncode == 0)
++(root / 'tmp/livi-build-gst-registry.bin').unlink(missing_ok=True)
++
++units = ['livi-kiosk.service', 'livi-wifi-ap.service', 'seatd.service', 'bluetooth.service', 'avahi-daemon.service', 'ssh.service']
++for unit in units:
++    report = run('/usr/bin/systemctl', 'is-enabled', unit)
++    require(unit + '_enabled', report.returncode == 0)
++report = run('/usr/bin/systemd-analyze', 'verify', '/etc/systemd/system/livi-kiosk.service', '/etc/systemd/system/livi-wifi-ap.service')
++(Path('/output') / 'systemd-validation.txt').write_text(report.stdout + report.stderr)
++require('systemd_units_valid', report.returncode == 0)
++require('sudoers_valid', run('/usr/sbin/visudo', '-c').returncode == 0)
++for name in ['99-LIVI-helper', '99-LIVI-wifi-ap']:
++    require(name + '_loaded_filename', (root / 'etc/sudoers.d' / name).is_file())
++helper_permission = run('/usr/sbin/runuser', '-u', 'livi', '--', '/usr/bin/sudo', '-n', '-E',
++                        '/home/livi/.config/LIVI/driver/livi-helperd', '--wifi-ap-status')
++require('helper_executes_without_password', helper_permission.returncode == 0)
++ap_permission = run('/usr/sbin/runuser', '-u', 'livi', '--', '/usr/bin/sudo', '-n',
++                    '/usr/bin/systemctl', 'enable', 'livi-wifi-ap.service')
++require('ap_management_without_password', ap_permission.returncode == 0)
++cmdline = (root / 'boot/firmware/cmdline.txt').read_text().split()
++require('no_firstboot_resize', 'resize' not in cmdline and not any(s.startswith('init=') for s in cmdline))
++require('hdmi0_1600x600', 'video=HDMI-A-1:1600x600@60D' in cmdline)
++require('pi5_kernel_present', (root / 'boot/firmware/kernel_2712.img').is_file())
++require('kms_driver_retained', 'dtoverlay=vc4-kms-v3d' in (root / 'boot/firmware/config.txt').read_text())
++require('ipv6_retained', not any('ipv6.disable=1' == s for s in cmdline))
++require('native_apprun_installed', (root / 'opt/LIVI/AppRun').is_file())
++for binary, installed in [('livi-core', 'core'), ('livi-compositor', 'compositor')]:
++    require(binary + '_matches_verified_override',
++            (root / ('opt/LIVI/resources/' + installed + '/' + binary)).read_bytes()
++            == (Path('/inputs') / (binary + '-patched')).read_bytes())
++require('no_host_phone_pairings', not (root / 'home/livi/.config/LIVI/cp/pairings.json').exists())
++require('no_display_manager', not (root / 'etc/systemd/system/display-manager.service').exists())
++require('cloud_init_disabled_after_image_provisioning', (root / 'etc/cloud/cloud-init.disabled').is_file())
++require('bluetooth_no_five_second_reconfigure', 'Class = 0x200418' in (root / 'etc/bluetooth/main.conf').read_text() and '--noplugin=midi\n' in (root / 'etc/systemd/system/bluetooth.service.d/livi-no-sap.conf').read_text())
++print(json.dumps({'passed': len(checks), 'checks': checks, 'physical_boot_test': 'requires Raspberry Pi 5'}, indent=2))
+diff --git a/scripts/local-carplay-test.command b/scripts/local-carplay-test.command
+new file mode 100755
+index 00000000..b99afb65
+--- /dev/null
++++ b/scripts/local-carplay-test.command
+@@ -0,0 +1,9 @@
++#!/bin/zsh
++set -eu
++LIVI_TEST_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
++LIVI_TEST_APP="$LIVI_TEST_ROOT/dist/local-test/LIVI.app"
++if [[ ! -d "$LIVI_TEST_APP" ]]; then
++  print -u2 "Local LIVI test app is missing: $LIVI_TEST_APP"
++  exit 1
++fi
++exec env LIVI_CP_DEBUG=1 LIVI_UI_SIZE=1280x720 "$LIVI_TEST_APP/Contents/MacOS/LIVI"

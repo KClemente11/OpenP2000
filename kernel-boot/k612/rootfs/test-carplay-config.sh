@@ -265,13 +265,15 @@ env -i "PATH=$T/bin" "$T/bin/sh" "$T/caller.sh" > "$T/caller.out" 2>&1
 
 echo "== the UI writes the same list"
 # (the fork's settings/kept.rs, as proposed in research/patches-proposed)
-P=$(ls "$K"/research/patches-proposed/ui-0036-*.patch 2> /dev/null | head -n 1)
+P=$(grep -l '^+++ b/native/crates/livi-ui-model/src/settings/kept.rs$' "$K"/research/patches-proposed/*.patch 2> /dev/null | tail -n 1)
 if [ -n "$P" ]; then
-	sed -n 's/^+    ("\([A-Za-z]*\)", Form::\([A-Za-z]*\)),$/\1 \2/p' "$P" | tr '\n' ' ' > "$T/ui-keys"
+	# Only kept.rs's part of the patch (it may carry other files).
+	awk '/^\+\+\+ b\//{on=($2=="b/native/crates/livi-ui-model/src/settings/kept.rs")} on' "$P" |
+		sed -n 's/^+    ("\([A-Za-z]*\)", Form::\([A-Za-z]*\)),$/\1 \2/p' | tr '\n' ' ' > "$T/ui-keys"
 	[ "$(cat "$T/ui-keys")" = "autoConn Switch appearanceMode Appearance audioVolume Level navVolume Level voiceAssistantVolume Level callVolume Level autoSwitchOnReverse Switch " ] &&
 		ok "the keys and forms of settings/kept.rs (${P##*/}) are the script's seven, in the same order" || bad "kept.rs has: $(cat "$T/ui-keys")"
 else
-	ok "(no ui-0036 patch here: the comparison with the UI's list is skipped)"
+	ok "(no patch with settings/kept.rs here: the comparison with the UI's list is skipped)"
 fi
 
 echo

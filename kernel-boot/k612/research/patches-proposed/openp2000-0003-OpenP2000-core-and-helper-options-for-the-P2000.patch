@@ -1,0 +1,2144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 09:47:12 +1100
+Subject: [PATCH 3/8] OpenP2000: core and helper options for the P2000
+
+The P2000 config profile (livi-core --features p2000), start-time options
+(helper first, external access point, log uptime, no update checker, no
+dongle watcher), LIVI_GST_HOST_BIN as an alias of LIVI_OUTPUT_BIN, the
+LIVI_CP_WIRED and LIVI_AA_USB switches upstream dropped, and the Bluetooth
+reconnect pacing (LIVI_BT_PAGE_AT_ONCE, LIVI_BT_POWER_FIRST) ported onto
+livi-helper-stack (upstream's new name for livi-runtime).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ native/crates/livi-core-proto/src/config.rs   | 176 ++++++++++++++++-
+ native/crates/livi-core-proto/src/message.rs  |   1 +
+ native/crates/livi-core/Cargo.toml            |   1 +
+ native/crates/livi-core/src/app.rs            |   2 +
+ native/crates/livi-core/src/dongle.rs         |  13 ++
+ .../crates/livi-core/src/files/config_file.rs | 175 ++++++++++++++++-
+ native/crates/livi-core/src/files/log_file.rs |  58 +++++-
+ native/crates/livi-core/src/helper.rs         | 136 ++++++++++---
+ native/crates/livi-core/src/lib.rs            |  31 ++-
+ native/crates/livi-core/src/projection.rs     |   2 +
+ .../livi-core/src/projection/carplay.rs       | 126 +++++++++++-
+ .../livi-core/src/projection/screens.rs       |  14 +-
+ .../livi-core/src/projection/sessions.rs      |   1 +
+ .../crates/livi-core/src/projection/tests.rs  |  79 ++++++++
+ native/crates/livi-core/src/resources.rs      |   3 +
+ native/crates/livi-core/src/server.rs         |  12 ++
+ native/crates/livi-core/src/services.rs       | 140 ++++++++++++--
+ .../crates/livi-core/src/system/host_setup.rs |  17 ++
+ native/crates/livi-core/src/system/wifi_ap.rs |  28 ++-
+ native/crates/livi-core/src/update.rs         |  68 ++++++-
+ native/crates/livi-helper-stack/src/bt.rs     |  77 ++++++--
+ .../crates/livi-helper-stack/src/reconnect.rs | 183 +++++++++++++++++-
+ native/crates/livi-helper-stack/src/state.rs  |   8 +
+ native/crates/livi-helper/src/in_process.rs   |  15 +-
+ 24 files changed, 1271 insertions(+), 95 deletions(-)
+
+diff --git a/native/crates/livi-core-proto/src/config.rs b/native/crates/livi-core-proto/src/config.rs
+index 0d2521cc..01b9565c 100644
+--- a/native/crates/livi-core-proto/src/config.rs
++++ b/native/crates/livi-core-proto/src/config.rs
+@@ -33,8 +33,18 @@ pub struct Config {
+     pub car_play_source_version: String,
+     pub car_play_mfi_power_gpio: i32,
+     pub car_play_mfi_files: String,
++    /// OpenP2000: upstream always offers HLS video playback; the P2000 profile
++    /// turns it off so the phone never starts the software URL player.
++    #[serde(default = "hls_video_default")]
++    pub car_play_hls_video: bool,
++    #[serde(default)]
++    pub car_play_primary_input: PrimaryInput,
+     pub car_play_vehicle_climate: bool,
+     pub car_play_dock_position: DockPosition,
++    /// Showing CarPlay from another screen sends the phone to its home screen first (LIVI's
++    /// desktop tab). Off: the session is shown as it is.
++    #[serde(default = "home_on_show_default")]
++    pub car_play_home_on_show: bool,
+     pub car_play_cluster_content: ClusterContent,
+     pub car_play_cluster_compass: bool,
+     pub car_play_cluster_eta: bool,
+@@ -53,6 +63,8 @@ pub struct Config {
+     pub projection_width: u32,
+     pub projection_height: u32,
+     pub projection_fps: u32,
++    #[serde(default)]
++    pub projection_video_codec: VideoCodecPolicy,
+     pub projection_dpi: u32,
+     pub projection_view_area_top: u32,
+     pub projection_view_area_bottom: u32,
+@@ -254,6 +266,22 @@ impl AppearanceMode {
+     }
+ }
+ 
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase")]
++pub enum VideoCodecPolicy {
++    #[default]
++    Auto,
++    H264,
++}
++
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase")]
++pub enum PrimaryInput {
++    #[default]
++    Touch,
++    Knob,
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(rename_all = "camelCase")]
+ pub enum AppearanceSetting {
+@@ -685,6 +713,14 @@ impl Default for Config {
+     }
+ }
+ 
++fn hls_video_default() -> bool {
++    true
++}
++
++fn home_on_show_default() -> bool {
++    true
++}
++
+ pub fn defaults() -> Config {
+     let off = PerScreen {
+         main: false,
+@@ -721,8 +757,11 @@ pub fn defaults() -> Config {
+         car_play_source_version: "950.7.1".into(),
+         car_play_mfi_power_gpio: -1,
+         car_play_mfi_files: String::new(),
++        car_play_hls_video: true,
++        car_play_primary_input: PrimaryInput::Touch,
+         car_play_vehicle_climate: false,
+         car_play_dock_position: DockPosition::Bottom,
++        car_play_home_on_show: true,
+         car_play_cluster_content: ClusterContent::Map,
+         car_play_cluster_compass: true,
+         car_play_cluster_eta: true,
+@@ -739,6 +778,7 @@ pub fn defaults() -> Config {
+         projection_width: 1280,
+         projection_height: 720,
+         projection_fps: 60,
++        projection_video_codec: VideoCodecPolicy::Auto,
+         projection_dpi: 0,
+         projection_view_area_top: 0,
+         projection_view_area_bottom: 0,
+@@ -767,7 +807,7 @@ pub fn defaults() -> Config {
+         display_brightness: 1.0,
+         display_brightness_auto: true,
+         car_name: "LIVI".into(),
+-        oem_name: "LIVI".into(),
++        oem_name: "OpenP2000".into(),
+         hand: HandDriveType::Lhd,
+         car_type: Some(CarType::Gasoline),
+         ev_connector_types: Some(Vec::new()),
+@@ -871,6 +911,61 @@ pub fn defaults() -> Config {
+     }
+ }
+ 
++pub fn p2000_defaults() -> Config {
++    let mut c = defaults();
++    c.dashboard = PerScreen {
++        main: false,
++        cluster: false,
++        aux: false,
++    };
++    c.projection_width = 1280;
++    c.projection_height = 480;
++    c.car_play_hls_video = false;
++    c.projection_video_codec = VideoCodecPolicy::H264;
++    c.car_play_primary_input = PrimaryInput::Knob;
++    c.car_play_home_on_show = false;
++    c.bind_knob_wheel();
++    c
++}
++
++/// Codes the knob profile gives the CarPlay wheel (knobLeft, knobRight): the same codes
++/// `openp2000-keys --bind-rotation` sets. No default binding uses them.
++pub const KNOB_WHEEL_CODES: [&str; 2] = ["BracketLeft", "BracketRight"];
++
++impl Config {
++    /// With the knob as the car's main input, a controller's rotation belongs on the CarPlay
++    /// wheel (one HID wheel step per detent, which moves the phone's focus through every
++    /// element in turn). Without knobLeft/knobRight bound, key sources fall back to the
++    /// left/right binding, a sideways nudge that only reaches what lies in that direction.
++    /// Binds both to [`KNOB_WHEEL_CODES`] when both are empty and the codes are free.
++    /// Touch setups and any binding already set are left alone; to keep rotation as a
++    /// sideways nudge, bind knobLeft/knobRight to the left/right codes. Returns whether it
++    /// changed anything.
++    pub fn bind_knob_wheel(&mut self) -> bool {
++        let b = &self.bindings;
++        if self.car_play_primary_input != PrimaryInput::Knob
++            || !b.knob_left.is_empty()
++            || !b.knob_right.is_empty()
++        {
++            return false;
++        }
++        let taken = match serde_json::to_value(b) {
++            Ok(serde_json::Value::Object(map)) => map
++                .values()
++                .filter_map(serde_json::Value::as_str)
++                .any(|code| KNOB_WHEEL_CODES.contains(&code)),
++            _ => true,
++        };
++        if taken {
++            return false;
++        }
++        let [left, right] = KNOB_WHEEL_CODES;
++        self.bindings.knob_left = left.into();
++        self.bindings.knob_right = right.into();
++        true
++    }
++}
++
+ fn default_bindings() -> KeyBindings {
+     let key = |code: &str| code.to_string();
+     KeyBindings {
+@@ -1011,6 +1106,85 @@ mod tests {
+         assert_eq!(cfg.night_modes(), [true; 4]);
+     }
+ 
++    #[test]
++    fn the_new_keys_default_for_older_configs_and_read_their_names() {
++        let mut wire = serde_json::to_value(defaults()).unwrap();
++        let map = wire.as_object_mut().unwrap();
++        map.remove("carPlayPrimaryInput");
++        map.remove("projectionVideoCodec");
++        let old: Config = serde_json::from_value(wire.clone()).unwrap();
++        assert_eq!(old.car_play_primary_input, PrimaryInput::Touch);
++        assert_eq!(old.projection_video_codec, VideoCodecPolicy::Auto);
++        wire["carPlayPrimaryInput"] = "knob".into();
++        wire["projectionVideoCodec"] = "h264".into();
++        let set: Config = serde_json::from_value(wire).unwrap();
++        assert_eq!(set.car_play_primary_input, PrimaryInput::Knob);
++        assert_eq!(set.projection_video_codec, VideoCodecPolicy::H264);
++    }
++
++    #[test]
++    fn the_p2000_profile_changes_only_its_own_keys() {
++        let (stock, p) = (defaults(), p2000_defaults());
++        assert_eq!(p.dashboard, PerScreen::default());
++        assert_eq!((p.projection_width, p.projection_height), (1280, 480));
++        assert_eq!(p.projection_fps, stock.projection_fps);
++        assert!(!p.car_play_hls_video);
++        assert_eq!(p.projection_video_codec, VideoCodecPolicy::H264);
++        assert_eq!(p.car_play_primary_input, PrimaryInput::Knob);
++        assert!(!p.car_play_home_on_show && stock.car_play_home_on_show);
++        let mut same = p.clone();
++        same.dashboard = stock.dashboard;
++        same.projection_height = 720;
++        same.car_play_hls_video = true;
++        same.projection_video_codec = VideoCodecPolicy::Auto;
++        same.car_play_primary_input = PrimaryInput::Touch;
++        same.car_play_home_on_show = true;
++        same.bindings.knob_left = String::new();
++        same.bindings.knob_right = String::new();
++        assert_eq!(same, stock);
++    }
++
++    #[test]
++    fn the_knob_profile_puts_rotation_on_the_carplay_wheel() {
++        let p = p2000_defaults();
++        assert_eq!(
++            [
++                p.bindings.knob_left.as_str(),
++                p.bindings.knob_right.as_str()
++            ],
++            KNOB_WHEEL_CODES
++        );
++        let stock = defaults();
++        assert!(stock.bindings.knob_left.is_empty() && stock.bindings.knob_right.is_empty());
++
++        // Touch: the wheel stays unbound.
++        let mut touch = defaults();
++        assert!(!touch.bind_knob_wheel());
++        assert_eq!(touch, stock);
++
++        // Knob with an empty wheel: bound once, then left alone.
++        let mut knob = defaults();
++        knob.car_play_primary_input = PrimaryInput::Knob;
++        assert!(knob.bind_knob_wheel());
++        assert_eq!(knob.bindings.knob_right, "BracketRight");
++        assert!(!knob.bind_knob_wheel());
++
++        // A wheel bound by the user (here: back to sideways nudges) is kept.
++        let mut nudge = defaults();
++        nudge.car_play_primary_input = PrimaryInput::Knob;
++        nudge.bindings.knob_left = "ArrowLeft".into();
++        nudge.bindings.knob_right = "ArrowRight".into();
++        assert!(!nudge.bind_knob_wheel());
++        assert_eq!(nudge.bindings.knob_left, "ArrowLeft");
++
++        // The codes already used for something else: nothing is shadowed.
++        let mut busy = defaults();
++        busy.car_play_primary_input = PrimaryInput::Knob;
++        busy.bindings.home = "BracketLeft".into();
++        assert!(!busy.bind_knob_wheel());
++        assert!(busy.bindings.knob_left.is_empty());
++    }
++
+     #[test]
+     fn names_from_telemetry_match_in_any_case() {
+         assert_eq!(
+diff --git a/native/crates/livi-core-proto/src/message.rs b/native/crates/livi-core-proto/src/message.rs
+index 50128abd..67b51011 100644
+--- a/native/crates/livi-core-proto/src/message.rs
++++ b/native/crates/livi-core-proto/src/message.rs
+@@ -102,6 +102,7 @@ pub enum Action {
+         accept: bool,
+     },
+     NextDevice,
++    OpenNavigation,
+     SelectClusterLayout {
+         layout: String,
+     },
+diff --git a/native/crates/livi-core/Cargo.toml b/native/crates/livi-core/Cargo.toml
+index f80c79f6..a5f913e3 100644
+--- a/native/crates/livi-core/Cargo.toml
++++ b/native/crates/livi-core/Cargo.toml
+@@ -17,6 +17,7 @@ mutter = ["dep:zbus"]
+ net = ["dep:reqwest", "dep:skrifa"]
+ uart-module = []
+ ab5301 = ["uart-module"]
++p2000 = []
+ 
+ [dependencies]
+ livi-base.workspace = true
+diff --git a/native/crates/livi-core/src/app.rs b/native/crates/livi-core/src/app.rs
+index bedf1e56..049eec73 100644
+--- a/native/crates/livi-core/src/app.rs
++++ b/native/crates/livi-core/src/app.rs
+@@ -22,6 +22,8 @@ pub fn main() -> ExitCode {
+             return ExitCode::FAILURE;
+         }
+     }
++    // One worker per CPU, or TOKIO_WORKER_THREADS (read by tokio itself, as no count is set
++    // here): a one-core machine gets a single worker unless that asks for more.
+     let runtime = match tokio::runtime::Builder::new_multi_thread()
+         .enable_all()
+         .build()
+diff --git a/native/crates/livi-core/src/dongle.rs b/native/crates/livi-core/src/dongle.rs
+index c8329dc3..b34de60f 100644
+--- a/native/crates/livi-core/src/dongle.rs
++++ b/native/crates/livi-core/src/dongle.rs
+@@ -346,6 +346,12 @@ fn adapter_switches(before: &Config, next: &Config) -> Vec<(Radio, bool)> {
+     out
+ }
+ 
++/// `LIVI_DONGLE=0`: core does not watch for a LIVI dongle (no 1.5 s status poll); the helper
++/// reads the same switch for its own dongle watcher. Anything else, or unset, keeps it.
++pub fn wanted(var: Option<String>) -> bool {
++    var.is_none_or(|v| v.trim() != "0")
++}
++
+ pub async fn run(hub: Arc<Hub>, mut asks: DongleAsks) {
+     let mut applied = hub.applied();
+     let mut cfg = applied.borrow_and_update().clone();
+@@ -393,6 +399,13 @@ mod tests {
+     use super::*;
+     use crate::files::config_file::defaults;
+ 
++    #[test]
++    fn only_zero_turns_the_dongle_watcher_off() {
++        assert!(wanted(None));
++        assert!(wanted(Some("1".into())));
++        assert!(!wanted(Some("0".into())));
++    }
++
+     fn status(pairs: &[(&str, &str)]) -> Status {
+         pairs
+             .iter()
+diff --git a/native/crates/livi-core/src/files/config_file.rs b/native/crates/livi-core/src/files/config_file.rs
+index 4e8c6c82..2fb9515c 100644
+--- a/native/crates/livi-core/src/files/config_file.rs
++++ b/native/crates/livi-core/src/files/config_file.rs
+@@ -11,12 +11,19 @@ use livi_core_proto::config::Config;
+ pub use livi_core_proto::config::defaults;
+ use livi_media::compositor::Panel;
+ use livi_ui_model::settings::{mask, schema};
++use livi_core_proto::config::p2000_defaults;
+ use serde_json::{Map, Value};
+ 
+ pub const CAR_NAME_MAX: usize = 20;
+ const WIFI_PASSWORD_LEN: std::ops::RangeInclusive<usize> = 8..=63;
+ const OMIT_WHEN_EMPTY: [&str; 3] = ["carplayIcon120", "carplayIcon180", "carplayIcon256"];
+ 
++const P2000_PROFILE: bool = cfg!(feature = "p2000");
++
++fn profile_defaults(p2000: bool) -> Config {
++    if p2000 { p2000_defaults() } else { defaults() }
++}
++
+ #[derive(Default)]
+ pub struct HostFacts {
+     pub car_name: Option<String>,
+@@ -125,6 +132,10 @@ impl ConfigFile {
+     }
+ 
+     pub fn load(&self, host: &HostFacts) -> Config {
++        self.load_with(host, P2000_PROFILE)
++    }
++
++    fn load_with(&self, host: &HostFacts, p2000: bool) -> Config {
+         let source = [&self.path, &self.backup].into_iter().find(|p| p.exists());
+         let file = source
+             .and_then(|p| read_json(p))
+@@ -133,13 +144,14 @@ impl ConfigFile {
+             println!("[core] config restored from the backup mirror");
+         }
+ 
+-        let mut defaults = defaults();
++        let mut defaults = profile_defaults(p2000);
+         if file.get("carName").is_none()
+             && let Some(name) = &host.car_name
+         {
+             defaults.car_name = name.clone();
+         }
+-        if file.get("projectionWidth").is_none()
++        if !p2000
++            && file.get("projectionWidth").is_none()
+             && file.get("projectionHeight").is_none()
+             && let Some(panel) = host.panel
+         {
+@@ -171,6 +183,12 @@ impl ConfigFile {
+         let mut config = self.board.apply(merge(&named, &defaults));
+         keep_known_hidden(&mut config);
+         config.settle_night_modes(|_| false);
++        // A file written before the knob profile bound the wheel (or by a tool that leaves
++        // bindings out) keeps rotation as a sideways nudge; give the knob its wheel. Saved
++        // below with the rest of the corrections.
++        if p2000 && config.bind_knob_wheel() {
++            println!("[core] knob input: rotation bound to the CarPlay wheel (knobLeft/knobRight)");
++        }
+         if !WIFI_PASSWORD_LEN.contains(&config.wifi_password.chars().count()) {
+             match random_wifi_password() {
+                 Some(password) => {
+@@ -440,6 +458,7 @@ pub mod tests {
+     use std::sync::atomic::{AtomicU32, Ordering};
+ 
+     use livi_core_proto::config::AppearanceMode;
++    use livi_core_proto::config::{PrimaryInput, VideoCodecPolicy};
+     use livi_core_proto::state::PerScreen;
+     use serde_json::json;
+ 
+@@ -498,7 +517,7 @@ pub mod tests {
+                 wifi_password: defaults().wifi_password,
+                 ..config.clone()
+             },
+-            defaults()
++            profile_defaults(P2000_PROFILE)
+         );
+         let live = written(&dir, "LIVI/config.json");
+         assert_eq!(live, written(&dir, "backup/config.json"));
+@@ -557,6 +576,115 @@ pub mod tests {
+         }
+     }
+ 
++    #[test]
++    fn the_p2000_profile_fills_what_the_file_leaves_out_and_keeps_what_it_sets() {
++        let dir = TempDir::new();
++        let host = HostFacts {
++            car_name: None,
++            panel: Some(Panel {
++                width_mm: 0,
++                height_mm: 0,
++                width_px: 1920,
++                height_px: 1200,
++            }),
++        };
++        let fresh = file_in(&dir).load_with(&host, true);
++        let fresh = Config {
++            wifi_password: String::new(),
++            ..fresh
++        };
++        assert_eq!(fresh, p2000_defaults(), "the panel does not override it");
++        assert_ne!(fresh, defaults());
++
++        let touch = TempDir::new();
++        fs::create_dir_all(touch.0.join("LIVI")).unwrap();
++        let file = json!({ "carPlayPrimaryInput": "touch", "projectionHeight": 720 });
++        fs::write(touch.0.join("LIVI/config.json"), file.to_string()).unwrap();
++        let config = file_in(&touch).load_with(&HostFacts::default(), true);
++        assert_eq!(config.car_play_primary_input, PrimaryInput::Touch);
++        assert_eq!(config.projection_height, 720);
++        assert_eq!(config.projection_width, 1280);
++        assert_eq!(config.projection_video_codec, VideoCodecPolicy::H264);
++
++        let plain = TempDir::new();
++        let plain = file_in(&plain).load_with(&HostFacts::default(), false);
++        assert_eq!(
++            Config {
++                wifi_password: String::new(),
++                ..plain
++            },
++            defaults()
++        );
++    }
++
++    #[test]
++    fn a_knob_file_with_an_unbound_wheel_gets_the_wheel_and_keeps_it() {
++        let wheel = |c: &Config| (c.bindings.knob_left.clone(), c.bindings.knob_right.clone());
++        let bound = ("BracketLeft".to_string(), "BracketRight".to_string());
++        let unbound = (String::new(), String::new());
++        let write = |dir: &TempDir, file: Value| {
++            fs::create_dir_all(dir.0.join("LIVI")).unwrap();
++            fs::write(dir.0.join("LIVI/config.json"), file.to_string()).unwrap();
++        };
++
++        // Written by the unit's config script: no bindings at all.
++        let script = TempDir::new();
++        write(&script, json!({ "carPlayPrimaryInput": "knob" }));
++        assert_eq!(
++            wheel(&file_in(&script).load_with(&HostFacts::default(), true)),
++            bound
++        );
++        assert_eq!(
++            written(&script, "LIVI/config.json")["bindings"]["knobLeft"],
++            "BracketLeft"
++        );
++
++        // Saved by an older core: the wheel present but empty.
++        let older = TempDir::new();
++        write(
++            &older,
++            json!({ "carPlayPrimaryInput": "knob",
++                    "bindings": { "knobLeft": "", "knobRight": "" } }),
++        );
++        assert_eq!(
++            wheel(&file_in(&older).load_with(&HostFacts::default(), true)),
++            bound
++        );
++
++        // Sideways nudges chosen on purpose stay.
++        let chosen = TempDir::new();
++        write(
++            &chosen,
++            json!({ "carPlayPrimaryInput": "knob",
++                    "bindings": { "knobLeft": "ArrowLeft", "knobRight": "ArrowRight" } }),
++        );
++        assert_eq!(
++            wheel(&file_in(&chosen).load_with(&HostFacts::default(), true)),
++            ("ArrowLeft".to_string(), "ArrowRight".to_string())
++        );
++
++        // Touch: an empty wheel stays empty (a touch file without bindings takes the
++        // profile's defaults, which only matter if such a car has a rotary control).
++        let touch = TempDir::new();
++        write(
++            &touch,
++            json!({ "carPlayPrimaryInput": "touch",
++                    "bindings": { "knobLeft": "", "knobRight": "" } }),
++        );
++        assert_eq!(
++            wheel(&file_in(&touch).load_with(&HostFacts::default(), true)),
++            unbound
++        );
++        // Builds without the profile are untouched.
++        let plain = TempDir::new();
++        write(&plain, json!({ "carPlayPrimaryInput": "knob" }));
++        assert_eq!(
++            wheel(&file_in(&plain).load_with(&HostFacts::default(), false)),
++            unbound
++        );
++    }
++
++    #[cfg(not(feature = "p2000"))]
+     #[test]
+     fn a_fresh_install_takes_the_host_name_and_the_panel() {
+         let dir = TempDir::new();
+@@ -617,7 +745,8 @@ pub mod tests {
+             car_name: None,
+             panel: Some(px_only(1080, 2400)),
+         };
+-        let config = file_in(&dir).load(&host);
++        // The desktop profile: the P2000 profile fixes the projection size.
++        let config = file_in(&dir).load_with(&host, false);
+         assert_eq!(
+             (config.projection_width, config.projection_height),
+             (1920, 864)
+@@ -704,6 +833,42 @@ pub mod tests {
+         assert!(merge(&broken, &defaults()).cluster_palettes.is_empty());
+     }
+ 
++    #[test]
++    fn per_screen_display_modes_and_wireless_carplay_survive_save_and_reload() {
++        let dir = TempDir::new();
++        let file = file_in(&dir);
++        let fresh = file.load(&HostFacts::default());
++        let expected = apply_patch(
++            &fresh,
++            &json!({
++                "displayMode": {
++                    "main": "1600x600",
++                    "cluster": "1024x600",
++                    "aux": "1920x1080"
++                },
++                "wirelessCpEnabled": true
++            }),
++        )
++        .unwrap();
++        file.save(&expected).unwrap();
++
++        let loaded = file.load(&HostFacts::default());
++        assert_eq!(loaded, expected);
++        file.save(&loaded).unwrap();
++        let reloaded = file.load(&HostFacts::default());
++        assert_eq!(reloaded.display_mode, expected.display_mode);
++        assert!(reloaded.wireless_cp_enabled);
++        assert_eq!(reloaded, expected);
++
++        let live = written(&dir, "LIVI/config.json");
++        assert_eq!(live["displayMode"], for_file(&expected, &file.board)["displayMode"]);
++        assert_eq!(live["wirelessCpEnabled"], true);
++        assert_eq!(live, written(&dir, "backup/config.json"));
++    }
++
++    // Checks the stock defaults and the panel-size override, which the P2000
++    // profile replaces; that profile has its own test above.
++    #[cfg(not(feature = "p2000"))]
+     #[test]
+     fn values_of_the_wrong_type_fall_back_one_by_one() {
+         let dir = TempDir::new();
+@@ -761,7 +926,7 @@ pub mod tests {
+                 wifi_password: String::new(),
+                 ..config
+             },
+-            defaults()
++            profile_defaults(P2000_PROFILE)
+         );
+ 
+         fs::write(
+diff --git a/native/crates/livi-core/src/files/log_file.rs b/native/crates/livi-core/src/files/log_file.rs
+index 8a161731..f2f4b5be 100644
+--- a/native/crates/livi-core/src/files/log_file.rs
++++ b/native/crates/livi-core/src/files/log_file.rs
+@@ -73,6 +73,45 @@ fn stamp(now: &jiff::ZonedDateTime) -> String {
+     )
+ }
+ 
++/// `LIVI_LOG_UPTIME=1`: every stamped line also carries the time since boot
++/// (`[uptime 12.345]`), which keeps counting across a wall clock step (a phone or NTP
++/// setting the time) and lines up with the kernel log.
++fn with_uptime() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var("LIVI_LOG_UPTIME").is_ok_and(|v| v.trim() == "1"))
++}
++
++fn uptime() -> Option<Duration> {
++    #[cfg(target_os = "linux")]
++    let clock = libc::CLOCK_BOOTTIME;
++    #[cfg(not(target_os = "linux"))]
++    let clock = libc::CLOCK_MONOTONIC;
++    let mut ts = libc::timespec {
++        tv_sec: 0,
++        tv_nsec: 0,
++    };
++    // SAFETY: clock_gettime only writes the timespec it is given.
++    if unsafe { libc::clock_gettime(clock, &mut ts) } != 0 {
++        return None;
++    }
++    Some(Duration::new(
++        u64::try_from(ts.tv_sec).ok()?,
++        u32::try_from(ts.tv_nsec).ok()?,
++    ))
++}
++
++fn stamped(now: &jiff::ZonedDateTime, up: Option<Duration>, text: &str) -> String {
++    match up {
++        Some(up) => format!(
++            "[{}] [uptime {}.{:03}] {text}",
++            stamp(now),
++            up.as_secs(),
++            up.subsec_millis()
++        ),
++        None => format!("[{}] {text}", stamp(now)),
++    }
++}
++
+ pub fn start(dir: &Path) {
+     if TERMINAL.get().is_some() {
+         return;
+@@ -184,7 +223,8 @@ fn copy_lines(
+         let text = String::from_utf8_lossy(&buf);
+         let text = text.trim_end_matches('\n');
+         let line = if stamp_it {
+-            format!("[{}] {text}", stamp(&jiff::ZonedDateTime::now()))
++            let up = if with_uptime() { uptime() } else { None };
++            stamped(&jiff::ZonedDateTime::now(), up, text)
+         } else {
+             text.to_string()
+         };
+@@ -268,6 +308,22 @@ mod tests {
+         assert_eq!(read(&dir.0, 0), "[07:08:09.012] [window] up\n");
+     }
+ 
++    #[test]
++    fn the_uptime_column_follows_the_time() {
++        let at: jiff::ZonedDateTime = "2026-10-05T07:08:09.012+02:00[+02:00]".parse().unwrap();
++        assert_eq!(
++            stamped(&at, Some(Duration::from_millis(12_345)), "[core] up"),
++            "[07:08:09.012] [uptime 12.345] [core] up"
++        );
++        assert_eq!(
++            stamped(&at, Some(Duration::from_millis(7)), "x"),
++            "[07:08:09.012] [uptime 0.007] x"
++        );
++        assert_eq!(stamped(&at, None, "x"), "[07:08:09.012] x");
++        let (a, b) = (uptime().unwrap(), uptime().unwrap());
++        assert!(b >= a);
++    }
++
+     #[test]
+     fn the_time_has_milliseconds() {
+         let at: jiff::ZonedDateTime = "2026-10-05T07:08:09.012+02:00[+02:00]".parse().unwrap();
+diff --git a/native/crates/livi-core/src/helper.rs b/native/crates/livi-core/src/helper.rs
+index 83ef327e..6b64341a 100644
+--- a/native/crates/livi-core/src/helper.rs
++++ b/native/crates/livi-core/src/helper.rs
+@@ -11,7 +11,6 @@ use std::{fs, io};
+ use livi_core_proto::config::{CarType, Config};
+ use livi_core_proto::helper::{HelperSettings, HelperStart, USER_DATA};
+ use livi_cp::identity::Identity;
+-use tokio::io::{AsyncBufReadExt, BufReader};
+ use tokio::process::{Child, Command};
+ use tokio::sync::{Notify, watch};
+ 
+@@ -153,6 +152,18 @@ pub fn resolve_bin(bin: &Path, user_data: &Path) -> PathBuf {
+     }
+ }
+ 
++/// Whether the helper starts through `sudo -n -E`: only when it should run privileged and
++/// core is not root already (as on an image that runs core as root), so that such an image
++/// needs no sudo and saves its start.
++fn via_sudo(use_sudo: bool, euid: u32) -> bool {
++    use_sudo && euid != 0
++}
++
++fn euid() -> u32 {
++    // SAFETY: geteuid has no preconditions.
++    unsafe { libc::geteuid() }
++}
++
+ async fn stale_running() -> bool {
+     let run = tokio::process::Command::new("pgrep")
+         .args(["-f", STALE_PATTERN])
+@@ -165,13 +176,23 @@ async fn stale_running() -> bool {
+     )
+ }
+ 
+-async fn kill_stale() {
++async fn kill_stale(sudo: bool) {
+     if !stale_running().await {
+         return;
+     }
+     println!("[core] stopping a stale helper");
+     for signal in ["-TERM", "-KILL"] {
+-        crate::system::privileged::sudo(&["pkill", signal, "-f", STALE_PATTERN]).await;
++        if sudo {
++            crate::system::privileged::sudo(&["pkill", signal, "-f", STALE_PATTERN]).await;
++        } else {
++            let _ = tokio::process::Command::new("pkill")
++                .args([signal, "-f", STALE_PATTERN])
++                .stdin(Stdio::null())
++                .stdout(Stdio::null())
++                .stderr(Stdio::null())
++                .status()
++                .await;
++        }
+         for _ in 0..20 {
+             tokio::time::sleep(Duration::from_millis(100)).await;
+             if !stale_running().await {
+@@ -220,8 +241,10 @@ impl HelperSupervisor {
+     }
+ }
+ 
++/// Starts the helper with its stdout and stderr on pipes that two threads copy into core's
++/// log (see [`forward`]).
+ fn spawn(bin: &Path, spec: &Spec) -> io::Result<Child> {
+-    let mut cmd = if spec.use_sudo {
++    let mut cmd = if via_sudo(spec.use_sudo, euid()) {
+         let mut c = Command::new("sudo");
+         c.arg("-n").arg("-E").arg(bin);
+         c
+@@ -231,35 +254,47 @@ fn spawn(bin: &Path, spec: &Spec) -> io::Result<Child> {
+     if let Some(dir) = bin.parent() {
+         cmd.current_dir(dir);
+     }
+-    crate::system::child::with_lifeline(&mut cmd)
++    let (out, out_w) = io::pipe()?;
++    let (err, err_w) = io::pipe()?;
++    let child = crate::system::child::with_lifeline(&mut cmd)
+         .envs((spec.start)().to_env())
+         .env(USER_DATA, &spec.user_data)
+-        .stdout(Stdio::piped())
+-        .stderr(Stdio::piped())
++        .stdout(out_w)
++        .stderr(err_w)
+         .kill_on_drop(true)
+-        .spawn()
++        .spawn()?;
++    // The write ends go with `cmd`, so the copies end when the helper (and anything it
++    // started with them) is gone.
++    drop(cmd);
++    forward(out, "helper-out", |line| println!("[helper] {line}"));
++    forward(err, "helper-err", |line| eprintln!("[helper!] {line}"));
++    Ok(child)
+ }
+ 
+-fn forward_lines(child: &mut Child) {
+-    if let Some(out) = child.stdout.take() {
+-        tokio::spawn(async move {
+-            let mut lines = BufReader::new(out).lines();
+-            while let Ok(Some(line)) = lines.next_line().await {
+-                if !line.is_empty() {
+-                    println!("[helper] {line}");
+-                }
+-            }
+-        });
++/// Copies the helper's lines on a thread of its own rather than a tokio task: with one tokio
++/// worker (a one-core machine) a task waits behind whatever core is busy with, and the
++/// helper's lines, the start of a CarPlay session among them, would show up late in the log.
++fn forward(from: io::PipeReader, name: &str, put: fn(&str)) {
++    let started = std::thread::Builder::new()
++        .name(name.to_string())
++        .stack_size(64 * 1024)
++        .spawn(move || copy_lines(from, put));
++    if let Err(e) = started {
++        eprintln!("[core] the helper's {name} copy did not start: {e}");
+     }
+-    if let Some(err) = child.stderr.take() {
+-        tokio::spawn(async move {
+-            let mut lines = BufReader::new(err).lines();
+-            while let Ok(Some(line)) = lines.next_line().await {
+-                if !line.is_empty() {
+-                    eprintln!("[helper!] {line}");
+-                }
+-            }
+-        });
++}
++
++/// Hands each non-empty line to `put`, without its line end; bytes that are not UTF-8 are
++/// replaced rather than ending the copy.
++fn copy_lines(from: impl io::Read, mut put: impl FnMut(&str)) {
++    use std::io::BufRead;
++    for line in io::BufReader::new(from).split(b'\n') {
++        let Ok(line) = line else { return };
++        let line = String::from_utf8_lossy(&line);
++        let line = line.strip_suffix('\r').unwrap_or(&line);
++        if !line.is_empty() {
++            put(line);
++        }
+     }
+ }
+ 
+@@ -297,7 +332,7 @@ async fn run_process(bin: &Path, spec: Spec, mut stop: watch::Receiver<bool>) {
+     let mut restarts = 0;
+     loop {
+         if cfg!(target_os = "linux") && spec.use_sudo {
+-            kill_stale().await;
++            kill_stale(via_sudo(true, euid())).await;
+         }
+         if !bin.exists() {
+             eprintln!("[core] {HELPER_BIN} not found at {}", bin.display());
+@@ -311,7 +346,6 @@ async fn run_process(bin: &Path, spec: Spec, mut stop: watch::Receiver<bool>) {
+             }
+         };
+         let _lifeline = crate::system::child::hold_lifeline(&mut child);
+-        forward_lines(&mut child);
+         tokio::select! {
+             status = child.wait() => println!("[core] helper exited: {status:?}"),
+             _ = spec.restart.notified() => {
+@@ -418,6 +452,50 @@ mod tests {
+         assert!(starts_differently(&before, &after));
+     }
+ 
++    #[test]
++    fn root_starts_the_helper_without_sudo() {
++        assert!(via_sudo(true, 1000));
++        assert!(!via_sudo(true, 0));
++        assert!(!via_sudo(false, 1000));
++        assert!(!via_sudo(false, 0));
++    }
++
++    #[tokio::test]
++    async fn no_stale_helper_is_found_without_one() {
++        if std::process::Command::new("pgrep")
++            .arg("-V")
++            .output()
++            .is_err()
++        {
++            return;
++        }
++        assert!(!stale_running().await);
++    }
++
++    #[test]
++    fn helper_lines_are_copied_without_line_ends_or_blanks() {
++        let mut got = Vec::new();
++        copy_lines(&b"one\r\n\ntwo \xff\nlast"[..], |line| {
++            got.push(line.to_string())
++        });
++        assert_eq!(got, ["one", "two \u{fffd}", "last"]);
++    }
++
++    #[tokio::test]
++    async fn the_copies_end_with_the_helper() {
++        let (out, out_w) = io::pipe().unwrap();
++        let mut child = Command::new("sh")
++            .args(["-c", "echo hello"])
++            .stdout(out_w)
++            .spawn()
++            .unwrap();
++        let (tx, rx) = std::sync::mpsc::channel();
++        let copy = std::thread::spawn(move || copy_lines(out, |l| tx.send(l.to_string()).unwrap()));
++        child.wait().await.unwrap();
++        copy.join().unwrap();
++        assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["hello"]);
++    }
++
+     #[test]
+     fn fuels_follow_the_car_type() {
+         assert_eq!(cp_fuels(Some(CarType::E85)), "Gasoline");
+diff --git a/native/crates/livi-core/src/lib.rs b/native/crates/livi-core/src/lib.rs
+index 65133e33..eb210d09 100644
+--- a/native/crates/livi-core/src/lib.rs
++++ b/native/crates/livi-core/src/lib.rs
+@@ -176,8 +176,16 @@ pub async fn run(
+     let listener = UnixListener::bind(&socket)
+         .map_err(|e| format!("cannot listen on {}: {e}", socket.display()))?;
+     println!("[core] listening on {}", socket.display());
++    let mut early = services::helper_first(std::env::var("LIVI_HELPER_FIRST").ok()).then(|| {
++        println!("[core] starting the helper first");
++        services::Early::start(res.helper.clone(), &user_data, &core.hub)
++    });
+ 
+-    tokio::spawn(dongle::run(core.hub.clone(), dongle_asks));
++    if dongle::wanted(std::env::var("LIVI_DONGLE").ok()) {
++        tokio::spawn(dongle::run(core.hub.clone(), dongle_asks));
++    } else {
++        drop(dongle_asks);
++    }
+     tokio::spawn(core.clone().save_on_apply());
+     tokio::spawn(system::wifi_options::follow(core.clone()));
+     let (inside, inside_rx) = tokio::sync::mpsc::unbounded_channel();
+@@ -201,11 +209,15 @@ pub async fn run(
+     #[cfg(feature = "uart-module")]
+     uart_module::start();
+     #[cfg(feature = "net")]
+-    tokio::spawn(update::run(
+-        core.clone(),
+-        update_asks,
+-        res.installer.clone(),
+-    ));
++    if update::wanted(std::env::var("LIVI_UPDATE").ok()) {
++        tokio::spawn(update::run(
++            core.clone(),
++            update_asks,
++            res.installer.clone(),
++        ));
++    } else {
++        drop(update_asks);
++    }
+     #[cfg(not(feature = "net"))]
+     drop(update_asks);
+     #[cfg(feature = "net")]
+@@ -228,9 +240,15 @@ pub async fn run(
+         });
+     if let Some(privileged) = privileged {
+         if system::udev_rule::ensure(&privileged).await {
++            if let Some(early) = early.take() {
++                early.stop().await;
++            }
+             return Ok(Exit::Restart(None));
+         }
+         if system::kiosk_unit::ensure(&privileged).await {
++            if let Some(early) = early.take() {
++                early.stop().await;
++            }
+             return Ok(Exit::Quit);
+         }
+         tokio::spawn(system::gvfs_guard::start(privileged.clone()));
+@@ -260,6 +278,7 @@ pub async fn run(
+         settings,
+         resume_radio,
+         resume_media,
++        early,
+     );
+ 
+     tokio::select! {
+diff --git a/native/crates/livi-core/src/projection.rs b/native/crates/livi-core/src/projection.rs
+index 6e226b83..bf67694b 100644
+--- a/native/crates/livi-core/src/projection.rs
++++ b/native/crates/livi-core/src/projection.rs
+@@ -481,6 +481,7 @@ pub enum UiCommand {
+     CameraFound(bool),
+     OpenApp(String),
+     PressKey(String),
++    OpenNavigation,
+ }
+ 
+ fn kept_cluster(cfg: &Config, theme: Theme) -> Cluster {
+@@ -799,6 +800,7 @@ impl Projection {
+                     UiCommand::CameraFound(found) => self.camera_found(found),
+                     UiCommand::OpenApp(target) => self.open_app(&target),
+                     UiCommand::PressKey(binding) => self.press_named(&binding),
++                    UiCommand::OpenNavigation => self.open_navigation(),
+                 },
+                 Some(input) = asks.input.recv() => self.input(input),
+                 Some(done) = asks.goodbye.recv() => self.goodbye(done),
+diff --git a/native/crates/livi-core/src/projection/carplay.rs b/native/crates/livi-core/src/projection/carplay.rs
+index 3ed8246c..38e06669 100644
+--- a/native/crates/livi-core/src/projection/carplay.rs
++++ b/native/crates/livi-core/src/projection/carplay.rs
+@@ -11,14 +11,18 @@ use base64::Engine;
+ use base64::engine::general_purpose::STANDARD;
+ use livi_aa_stack::config::{AaConfig, Addresses as AaAddresses, Codecs, ScreenWidths};
+ use livi_core_proto::config::{
+-    CarType, ClusterContent, ClusterOverlays, Config, DockPosition, HandDriveType,
++    CarType, ClusterContent, ClusterOverlays, Config, DockPosition, HandDriveType, PrimaryInput,
++    VideoCodecPolicy,
+ };
+ use livi_core_proto::icon::{
+     DEFAULT_120 as ICON_120, DEFAULT_180 as ICON_180, DEFAULT_256 as ICON_256,
+ };
+ use livi_core_proto::state::{Screen, State};
+ use livi_core_proto::theme::{DisplayKind, Theme};
+-use livi_cp::info::{DisplayConfig, Icon, InfoConfig, Insets, ThemeDisplays, mm_at_dpi};
++use livi_cp::info::{
++    DisplayConfig, Icon, InfoConfig, Insets, PRIMARY_INPUT_KNOBS, PRIMARY_INPUT_TOUCH,
++    ThemeDisplays, mm_at_dpi,
++};
+ use livi_cp::media::{AudioCodec, AudioRequest, AudioStream, Media, MicRequest, VideoStatus};
+ use livi_cp::stack::StackConfig;
+ use livi_cp::vehicle_state::{Engines, Rpm};
+@@ -443,14 +447,17 @@ pub fn stack_config(
+                 source.to_string()
+             },
+             hevc,
+-            video_playback: true,
++            video_playback: cfg.car_play_hls_video,
+             main: DisplayConfig {
+                 width_pixels: main_w.into(),
+                 height_pixels: main_h.into(),
+                 width_physical_mm: main_mm.map(|m| m.0),
+                 height_physical_mm: main_mm.map(|m| m.1),
+                 fps: Some(main_fps(cfg).into()),
+-                primary_input_device: Some(1),
++                primary_input_device: Some(match cfg.car_play_primary_input {
++                    PrimaryInput::Touch => PRIMARY_INPUT_TOUCH as i64,
++                    PrimaryInput::Knob => PRIMARY_INPUT_KNOBS as i64,
++                }),
+                 view_area: insets(
+                     cfg.projection_view_area_top,
+                     cfg.projection_view_area_bottom,
+@@ -561,6 +568,13 @@ fn cluster_url(cfg: &Config) -> String {
+     )
+ }
+ 
++pub fn allowed_codecs(codecs: Codecs, policy: VideoCodecPolicy) -> Codecs {
++    match policy {
++        VideoCodecPolicy::Auto => codecs,
++        VideoCodecPolicy::H264 => Codecs::default(),
++    }
++}
++
+ pub fn offers_hevc(probe: &Probe) -> bool {
+     let (h264, h265) = (probe.get(VideoCodec::H264), probe.get(VideoCodec::H265));
+     h265.hw || (h265.sw && !h264.hw)
+@@ -786,7 +800,10 @@ impl ConfigSource {
+             }
+             known.clone()
+         };
+-        let codecs = *self.codecs.lock().unwrap_or_else(|e| e.into_inner());
++        let codecs = allowed_codecs(
++            *self.codecs.lock().unwrap_or_else(|e| e.into_inner()),
++            cfg.projection_video_codec,
++        );
+         let mut next = stack_config(
+             &cfg,
+             &self.panels.borrow(),
+@@ -795,7 +812,7 @@ impl ConfigSource {
+             &addresses,
+             &cluster,
+         );
+-        next.info.video_playback = self.url_video.load(Ordering::Relaxed);
++        next.info.video_playback = cfg.car_play_hls_video && self.url_video.load(Ordering::Relaxed);
+         next.images = self.images.read();
+         self.tx.send_if_modified(|cur| {
+             let changed = *cur != next;
+@@ -1164,6 +1181,103 @@ mod tests {
+         assert!(!offers_hevc(&Probe::default()));
+     }
+ 
++    #[test]
++    fn the_h264_policy_overrides_what_the_probe_found() {
++        let found = Codecs {
++            hevc: true,
++            vp9: true,
++            av1: true,
++        };
++        assert_eq!(allowed_codecs(found, VideoCodecPolicy::Auto), found);
++        assert_eq!(
++            allowed_codecs(found, VideoCodecPolicy::H264),
++            Codecs::default()
++        );
++        let probe = "h264=sw h265=sw vp9=hw".parse::<Probe>().unwrap();
++        assert!(offers_hevc(&probe), "the probe alone would offer it");
++        let probed = crate::projection::android_auto::codecs(&probe);
++        let hevc = |policy| {
++            let mut cfg = defaults();
++            cfg.projection_video_codec = policy;
++            let codecs = allowed_codecs(probed, cfg.projection_video_codec);
++            let sc = stack_config(
++                &cfg,
++                &HashMap::new(),
++                None,
++                codecs.hevc,
++                &addresses(),
++                &livi_theme(),
++            );
++            let info = livi_cp::info::build(&sc.info);
++            (sc.info.hevc, info.get("hevcInfo").is_some(), codecs.vp9)
++        };
++        assert_eq!(hevc(VideoCodecPolicy::Auto), (true, true, true));
++        assert_eq!(hevc(VideoCodecPolicy::H264), (false, false, false));
++    }
++
++    #[test]
++    fn the_primary_input_picks_what_the_phone_is_told() {
++        let told = |input| {
++            let mut cfg = defaults();
++            cfg.car_play_primary_input = input;
++            let sc = stack_config(
++                &cfg,
++                &HashMap::new(),
++                None,
++                false,
++                &addresses(),
++                &livi_theme(),
++            );
++            let info = livi_cp::info::build(&sc.info);
++            let names: Vec<String> = info
++                .get("hidDevices")
++                .and_then(|v| v.as_array())
++                .unwrap()
++                .iter()
++                .filter_map(|d| d.get("name").and_then(|n| n.as_str()).map(str::to_string))
++                .collect();
++            (sc.info.main.primary_input_device, names)
++        };
++        let (primary, names) = told(PrimaryInput::Touch);
++        assert_eq!(primary, Some(1));
++        assert_eq!(names[0], "LIVI Touchscreen");
++        assert_eq!(names.len(), 4);
++        let (primary, names) = told(PrimaryInput::Knob);
++        assert_eq!(primary, Some(3));
++        assert!(!names.iter().any(|n| n == "LIVI Touchscreen"));
++        assert_eq!(names.len(), 3);
++    }
++
++    #[test]
++    fn the_p2000_profile_advertises_one_knob_driven_h264_display() {
++        let cfg = livi_core_proto::config::p2000_defaults();
++        assert!(!cluster_displayed(&cfg));
++        let sc = stack_config(
++            &cfg,
++            &HashMap::new(),
++            None,
++            false,
++            &addresses(),
++            &livi_theme(),
++        );
++        assert!(sc.info.cluster.is_none());
++        assert_eq!(sc.info.main.primary_input_device, Some(3));
++        assert_eq!(sc.info.main.fps, Some(i64::from(cfg.projection_fps)));
++        assert_eq!(cfg.projection_fps, 60);
++        assert_eq!(
++            (sc.info.main.width_pixels, sc.info.main.height_pixels),
++            (1280, 480)
++        );
++        assert!(!sc.info.video_playback);
++        let mut info = livi_cp::info::build(&sc.info);
++        livi_cp::info::add_display_panels(&mut info, sc.info.theme_displays.as_ref());
++        let panels = info
++            .get("displayPanels")
++            .and_then(|v| v.as_array())
++            .unwrap();
++        assert_eq!(panels.len(), 1);
++    }
++
+     #[test]
+     fn the_panel_size_goes_out_as_measured() {
+         assert_eq!(
+diff --git a/native/crates/livi-core/src/projection/screens.rs b/native/crates/livi-core/src/projection/screens.rs
+index dd3e7489..ca2db7d6 100644
+--- a/native/crates/livi-core/src/projection/screens.rs
++++ b/native/crates/livi-core/src/projection/screens.rs
+@@ -40,7 +40,7 @@ impl Projection {
+             self.aa.send(AaCmd::ClusterActive(cluster_on));
+         }
+         if self.wants.main == Front::Projection && before != Front::Projection {
+-            if self.attention.is_none() {
++            if self.attention.is_none() && self.config_seen.car_play_home_on_show {
+                 self.to_active(Do::Home);
+             }
+             self.keyframe();
+@@ -103,6 +103,18 @@ impl Projection {
+         self.publish();
+     }
+ 
++    pub(super) fn open_navigation(&mut self) {
++        // UI commands and the wants watch are independent channels. Record the
++        // same intent in both places so a delayed watch update cannot send Home
++        // after the maps request and replace the requested navigation screen.
++        self.attention = None;
++        self.wants.main = Front::Projection;
++        self.asked.main = Front::Projection;
++        self.publish();
++        self.keyframe();
++        self.open_app("maps:");
++    }
++
+     pub(super) fn keyframe(&self) {
+         self.to_active(Do::Keyframe);
+     }
+diff --git a/native/crates/livi-core/src/projection/sessions.rs b/native/crates/livi-core/src/projection/sessions.rs
+index dff26202..daa7cea1 100644
+--- a/native/crates/livi-core/src/projection/sessions.rs
++++ b/native/crates/livi-core/src/projection/sessions.rs
+@@ -191,6 +191,7 @@ impl Projection {
+     pub(super) fn changed(&mut self) {
+         let owner = self.active().map(|s| s.link);
+         if owner != self.video_owner {
++            self.clusters.dispose();
+             if let Some(old) = self.video_owner {
+                 let heard = matches!(owner, Some(Link::Ap(_)));
+                 self.tell(
+diff --git a/native/crates/livi-core/src/projection/tests.rs b/native/crates/livi-core/src/projection/tests.rs
+index 43f7469a..0de47024 100644
+--- a/native/crates/livi-core/src/projection/tests.rs
++++ b/native/crates/livi-core/src/projection/tests.rs
+@@ -37,6 +37,85 @@ fn livi() -> PerScreen<Front> {
+     }
+ }
+ 
++#[tokio::test]
++async fn a_navigation_tile_tap_opens_maps_without_a_late_home_request() {
++    let mut rig = Rig::new();
++    rig.connect(1, true);
++    rig.drain();
++    rig.p.open_navigation();
++    assert_eq!(rig.front(), Front::Projection);
++    assert_eq!(
++        rig.drain(),
++        [
++            stack(1, StackCmd::Keyframe),
++            stack(1, StackCmd::RequestUi("maps:".into())),
++        ]
++    );
++    rig.want(Front::Projection);
++    assert!(
++        rig.drain().is_empty(),
++        "a delayed wants update cannot override maps with Home"
++    );
++
++    // HostUiRequested can return to the native UI without changing the watch's
++    // last requested value. A second tap still brings navigation to the front.
++    rig.p.host_ui();
++    rig.drain();
++    rig.p.open_navigation();
++    assert_eq!(rig.front(), Front::Projection);
++    assert!(
++        rig.drain()
++            .contains(&stack(1, StackCmd::RequestUi("maps:".into())))
++    );
++}
++
++#[tokio::test]
++async fn showing_carplay_goes_home_only_when_asked_to() {
++    let mut rig = Rig::new();
++    rig.connect(1, true);
++    rig.drain();
++    rig.want(Front::Projection);
++    assert_eq!(
++        rig.drain(),
++        [stack(1, home()), stack(1, StackCmd::Keyframe)]
++    );
++
++    rig.want(Front::Livi);
++    rig.settings(|c| c.car_play_home_on_show = false);
++    rig.drain();
++    rig.want(Front::Projection);
++    assert_eq!(rig.front(), Front::Projection);
++    assert_eq!(rig.drain(), [stack(1, StackCmd::Keyframe)]);
++
++    rig.p.open_navigation();
++    assert!(
++        rig.drain()
++            .contains(&stack(1, StackCmd::RequestUi("maps:".into())))
++    );
++}
++
++#[tokio::test]
++async fn navigation_still_opens_when_the_wants_watch_arrives_before_the_command() {
++    let mut rig = Rig::new();
++    rig.connect(1, true);
++    rig.drain();
++    rig.want(Front::Projection);
++    assert_eq!(
++        rig.drain(),
++        [stack(1, home()), stack(1, StackCmd::Keyframe)]
++    );
++    rig.p.open_navigation();
++    assert_eq!(
++        rig.drain(),
++        [
++            stack(1, StackCmd::Keyframe),
++            stack(1, StackCmd::RequestUi("maps:".into()))
++        ]
++    );
++    rig.want(Front::Projection);
++    assert!(rig.drain().is_empty());
++}
++
+ #[test]
+ fn the_projection_start_page_shows_a_phone_before_the_ui_reports() {
+     let mut cfg = defaults();
+diff --git a/native/crates/livi-core/src/resources.rs b/native/crates/livi-core/src/resources.rs
+index 23bf161d..c82f5f1e 100644
+--- a/native/crates/livi-core/src/resources.rs
++++ b/native/crates/livi-core/src/resources.rs
+@@ -75,7 +75,10 @@ impl Resources {
+             helper: env_path("LIVI_HELPER_BIN")
+                 .map(Helper::Process)
+                 .or(layout.helper),
++            // OpenP2000: installed systems name the output process with its old
++            // variable, `LIVI_GST_HOST_BIN`.
+             output: env_path("LIVI_OUTPUT_BIN")
++                .or_else(|| env_path("LIVI_GST_HOST_BIN"))
+                 .map(OutputBackend::Process)
+                 .or(layout.output),
+             compositor: env_path("LIVI_COMPOSITOR_BIN").or(layout.compositor),
+diff --git a/native/crates/livi-core/src/server.rs b/native/crates/livi-core/src/server.rs
+index 074505b6..7e561661 100644
+--- a/native/crates/livi-core/src/server.rs
++++ b/native/crates/livi-core/src/server.rs
+@@ -404,6 +404,10 @@ impl Core {
+                 let _ = self.asks.commands.send(UiCommand::NextDevice);
+                 Ok(())
+             }
++            Action::OpenNavigation => {
++                let _ = self.asks.commands.send(UiCommand::OpenNavigation);
++                Ok(())
++            }
+             Action::SelectClusterLayout { layout } => {
+                 let _ = self
+                     .asks
+@@ -766,6 +770,14 @@ mod tests {
+         );
+     }
+ 
++    #[tokio::test]
++    async fn navigation_action_opens_maps_through_projection() {
++        let dir = TempDir::new();
++        let (core, _path, mut asks, _, _) = start_with_asks(&dir);
++        core.act(Action::OpenNavigation).await.unwrap();
++        assert_eq!(asks.commands.recv().await, Some(UiCommand::OpenNavigation));
++    }
++
+     #[test]
+     fn the_phone_app_opens_by_the_name_the_phone_reports() {
+         let app = |name: &str, bundle: &str| NowPlaying {
+diff --git a/native/crates/livi-core/src/services.rs b/native/crates/livi-core/src/services.rs
+index 94da18df..faf26629 100644
+--- a/native/crates/livi-core/src/services.rs
++++ b/native/crates/livi-core/src/services.rs
+@@ -127,22 +127,29 @@ fn host_launch(res: &Resources, user_data: &Path, ui: Option<&Ui>) -> Option<Lau
+     }))
+ }
+ 
+-impl Services {
+-    #[allow(clippy::too_many_arguments)]
+-    pub fn start(
+-        res: Resources,
+-        paths: &Paths,
+-        user_data: &Path,
+-        hub: Arc<Hub>,
+-        quit: Arc<Notify>,
+-        mut asks: UiAsks,
+-        telemetry: mpsc::UnboundedSender<serde_json::Value>,
+-        settings: mpsc::UnboundedSender<serde_json::Value>,
+-        resume_radio: Option<crate::radio::Band>,
+-        resume_media: Option<livi_core_proto::state::NowPlaying>,
+-    ) -> Self {
+-        let state = hub.watch();
+-        let cfg = state.borrow().config.clone();
++/// OpenP2000: the CarPlay identity, the AirPlay listener and the helper process that needs
++/// both. Started by [`Services::start`], or earlier with [`Early::start`] when the helper
++/// should not wait for the rest of core's start (see [`helper_first`]).
++pub struct Early {
++    helper: Option<HelperSupervisor>,
++    identity: livi_cp::identity::Identity,
++    accessory: String,
++    airplay: Option<TcpListener>,
++    receiver: Option<crate::projection::airplay::Receiver>,
++    mirror_features: Option<Arc<AtomicU64>>,
++    helper_restart: Arc<Notify>,
++}
++
++/// `LIVI_HELPER_FIRST=1`: start the helper (Bluetooth, Wi-Fi, CarPlay link) right after
++/// core listens, before the other start work, so that a phone can connect sooner. Off by
++/// default: then the helper starts with the other services, as before.
++pub fn helper_first(var: Option<String>) -> bool {
++    var.is_some_and(|v| v.trim() == "1")
++}
++
++impl Early {
++    pub fn start(helper: Option<Helper>, user_data: &Path, hub: &Hub) -> Self {
++        let cfg = hub.config();
+         let identity = livi_cp::identity::load_or_create(&user_data.join("cp/identity.json"));
+         let accessory = livi_cp::identity::accessory_id(
+             &user_data.join("cp/accessory-id"),
+@@ -180,7 +187,7 @@ impl Services {
+         let applied = hub.applied();
+         let env_identity = identity.clone();
+         let env_accessory = accessory.clone();
+-        let helper = res.helper.clone().map(|helper| {
++        let helper = helper.map(|helper| {
+             let helper = match helper {
+                 Helper::Process(bin) => Helper::Process(helper::resolve_bin(&bin, user_data)),
+                 other => other,
+@@ -217,6 +224,51 @@ impl Services {
+         if helper.is_none() {
+             println!("[core] running without the helper");
+         }
++        Self {
++            helper,
++            identity,
++            accessory,
++            airplay,
++            receiver,
++            mirror_features,
++            helper_restart,
++        }
++    }
++
++    /// Stops the helper of an early start that core gives up before its services start.
++    pub async fn stop(self) {
++        if let Some(helper) = self.helper {
++            helper.stop().await;
++        }
++    }
++}
++
++impl Services {
++    #[allow(clippy::too_many_arguments)]
++    pub fn start(
++        res: Resources,
++        paths: &Paths,
++        user_data: &Path,
++        hub: Arc<Hub>,
++        quit: Arc<Notify>,
++        mut asks: UiAsks,
++        telemetry: mpsc::UnboundedSender<serde_json::Value>,
++        settings: mpsc::UnboundedSender<serde_json::Value>,
++        resume_radio: Option<crate::radio::Band>,
++        resume_media: Option<livi_core_proto::state::NowPlaying>,
++        early: Option<Early>,
++    ) -> Self {
++        let state = hub.watch();
++        let cfg = state.borrow().config.clone();
++        let Early {
++            helper,
++            identity,
++            accessory,
++            airplay,
++            receiver,
++            mirror_features,
++            helper_restart,
++        } = early.unwrap_or_else(|| Early::start(res.helper.clone(), user_data, &hub));
+ 
+         let ctrl_path = paths.runtime.join("compositor.ctrl");
+         let compositor = match &res.compositor {
+@@ -991,6 +1043,60 @@ mod tests {
+     use super::*;
+     use crate::files::config_file::defaults;
+ 
++    #[test]
++    fn the_helper_goes_first_only_when_asked() {
++        assert!(!helper_first(None));
++        assert!(!helper_first(Some(String::new())));
++        assert!(!helper_first(Some("0".into())));
++        assert!(helper_first(Some("1".into())));
++        assert!(helper_first(Some(" 1\n".into())));
++    }
++
++    #[tokio::test]
++    async fn an_early_start_keeps_the_identity_and_stops_cleanly() {
++        let dir = crate::files::config_file::tests::TempDir::new();
++        let livi = PerScreen {
++            main: Front::Livi,
++            cluster: Front::Livi,
++            aux: Front::Livi,
++        };
++        let hub = Hub::new(State {
++            front: livi,
++            sessions: Default::default(),
++            now_playing: Default::default(),
++            audio: None,
++            video_playback: None,
++            telemetry: Default::default(),
++            navigation: Default::default(),
++            system: Default::default(),
++            devices: Default::default(),
++            update: Default::default(),
++            cluster: Default::default(),
++            dab: Default::default(),
++            fm: Default::default(),
++            line: Default::default(),
++            cd: Default::default(),
++            files: Default::default(),
++            library: Default::default(),
++            interaction: None,
++            cameras: Vec::new(),
++            mfi: Default::default(),
++            config: defaults(),
++        });
++        let early = Early::start(
++            Some(Helper::Process(dir.0.join("no-such-helper"))),
++            &dir.0,
++            &hub,
++        );
++        assert!(dir.0.join("cp/identity.json").exists());
++        assert!(!early.accessory.is_empty());
++        let again = livi_cp::identity::load_or_create(&dir.0.join("cp/identity.json"));
++        assert_eq!(again.pairing_id, early.identity.pairing_id);
++        tokio::time::timeout(Duration::from_secs(5), early.stop())
++            .await
++            .unwrap();
++    }
++
+     #[tokio::test]
+     async fn a_bluetooth_remote_reaches_the_phone_in_front() {
+         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+diff --git a/native/crates/livi-core/src/system/host_setup.rs b/native/crates/livi-core/src/system/host_setup.rs
+index 6c8d9b08..d6321a0d 100644
+--- a/native/crates/livi-core/src/system/host_setup.rs
++++ b/native/crates/livi-core/src/system/host_setup.rs
+@@ -26,10 +26,20 @@ fn write_bt_roles(file: &Path) -> std::io::Result<bool> {
+     Ok(true)
+ }
+ 
++/// `LIVI_WIREPLUMBER_ROLES_SHIPPED=1`: the image already gives WirePlumber these Bluetooth
++/// roles (a system wireplumber.conf.d file read at its start), so core neither writes the
++/// per-user file nor restarts WirePlumber through systemd.
++fn roles_shipped(var: Option<String>) -> bool {
++    var.is_some_and(|v| v.trim() == "1")
++}
++
+ pub fn prepare() {
+     if !cfg!(target_os = "linux") {
+         return;
+     }
++    if roles_shipped(std::env::var("LIVI_WIREPLUMBER_ROLES_SHIPPED").ok()) {
++        return;
++    }
+     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+         return;
+     };
+@@ -58,6 +68,13 @@ mod tests {
+     use super::*;
+     use crate::files::config_file::tests::TempDir;
+ 
++    #[test]
++    fn shipped_roles_are_named_by_one() {
++        assert!(!roles_shipped(None));
++        assert!(!roles_shipped(Some("0".into())));
++        assert!(roles_shipped(Some("1".into())));
++    }
++
+     #[test]
+     fn the_roles_are_written_once() {
+         let dir = TempDir::new();
+diff --git a/native/crates/livi-core/src/system/wifi_ap.rs b/native/crates/livi-core/src/system/wifi_ap.rs
+index 8d1a9d54..0e03cb95 100644
+--- a/native/crates/livi-core/src/system/wifi_ap.rs
++++ b/native/crates/livi-core/src/system/wifi_ap.rs
+@@ -259,10 +259,28 @@ async fn settle(helper: &Path, core: &Core, started: &Config) -> Config {
+     ran
+ }
+ 
++/// `LIVI_WIFI_AP_EXTERNAL=1`: the access point is run outside LIVI (for example an image's own
++/// hostapd), so core neither installs, starts, restarts nor stops `livi-wifi-ap.service` and
++/// does not poll the helper for the running channel. The Wi-Fi settings then have to match
++/// what the external access point runs.
++fn external(var: Option<String>) -> bool {
++    var.is_some_and(|v| v.trim() == "1")
++}
++
++fn runs_external() -> bool {
++    external(std::env::var("LIVI_WIFI_AP_EXTERNAL").ok())
++}
++
+ pub async fn follow(core: Arc<Core>, p: Privileged) {
+     if !cfg!(target_os = "linux") {
+         return;
+     }
++    if runs_external() {
++        println!("[wifi-ap] the access point runs outside LIVI, not managed");
++        // Nothing here brings it up: paging and wireless CarPlay need not wait for it.
++        core.ap_ready().send_replace(true);
++        return;
++    }
+     if !Path::new(&systemctl()).exists() {
+         return own_child(core, p.helper).await;
+     }
+@@ -377,7 +395,7 @@ async fn ended(ap: &mut Option<tokio::process::Child>) -> String {
+ }
+ 
+ pub async fn release_for_quit() {
+-    if !cfg!(target_os = "linux") {
++    if !cfg!(target_os = "linux") || runs_external() {
+         return;
+     }
+     sudo(&[&systemctl(), "stop", SERVICE]).await;
+@@ -427,6 +445,14 @@ mod tests {
+         assert_eq!(parse_status(""), None);
+     }
+ 
++    #[test]
++    fn an_external_access_point_is_named_by_one() {
++        assert!(!external(None));
++        assert!(!external(Some(String::new())));
++        assert!(!external(Some("0".into())));
++        assert!(external(Some("1".into())));
++    }
++
+     #[test]
+     fn the_interface_is_wanted_for_wireless_projection_off_the_link() {
+         let mut cfg = defaults();
+diff --git a/native/crates/livi-core/src/update.rs b/native/crates/livi-core/src/update.rs
+index fbfeb86b..c585033f 100644
+--- a/native/crates/livi-core/src/update.rs
++++ b/native/crates/livi-core/src/update.rs
+@@ -16,7 +16,7 @@ use crate::server::Core;
+ 
+ const NIGHTLY_TAG: &str = "nightly";
+ const MANIFEST: &str = "nightly.json";
+-const USER_AGENT: &str = "LIVI-updater";
++const USER_AGENT: &str = "OpenP2000-updater";
+ const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+ const PACKAGE: &str = if cfg!(target_os = "macos") {
+     ".dmg"
+@@ -43,15 +43,18 @@ pub enum UpdateAsk {
+ }
+ 
+ fn feed_url(nightly: bool) -> String {
+-    if let Ok(feed) = std::env::var("UPDATE_FEED")
+-        && !feed.is_empty()
+-    {
+-        return feed;
++    let feed = std::env::var("UPDATE_FEED").ok();
++    let repo = std::env::var("UPDATE_REPO").ok();
++    feed_url_for(nightly, feed.as_deref(), repo.as_deref())
++}
++
++fn feed_url_for(nightly: bool, feed: Option<&str>, repo: Option<&str>) -> String {
++    if let Some(feed) = feed.filter(|f| !f.is_empty()) {
++        return feed.to_string();
+     }
+-    let repo = std::env::var("UPDATE_REPO").ok().filter(|r| !r.is_empty());
+     let base = format!(
+         "https://api.github.com/repos/{}/releases",
+-        repo.as_deref().unwrap_or("f-io/LIVI")
++        repo.filter(|r| !r.is_empty()).unwrap_or("gozmanyoni/LIVI")
+     );
+     if nightly {
+         format!("{base}/tags/{NIGHTLY_TAG}")
+@@ -326,6 +329,12 @@ async fn download(
+     Ok(())
+ }
+ 
++/// `LIVI_UPDATE=0`: no update checker at all; the UI's update actions then answer that
++/// updates are not available. Anything else, or unset, keeps it (the default).
++pub fn wanted(var: Option<String>) -> bool {
++    var.is_none_or(|v| v.trim() != "0")
++}
++
+ #[cfg(feature = "net")]
+ pub async fn run(
+     core: Arc<Core>,
+@@ -571,9 +580,50 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn only_zero_turns_the_checker_off() {
++        assert!(wanted(None));
++        assert!(wanted(Some("1".into())));
++        assert!(wanted(Some(String::new())));
++        assert!(!wanted(Some("0".into())));
++        assert!(!wanted(Some(" 0\n".into())));
++    }
++
+     #[test]
+     fn the_channel_picks_the_feed() {
+-        assert!(feed_url(false).ends_with("/releases/latest"));
+-        assert!(feed_url(true).ends_with("/releases/tags/nightly"));
++        assert_eq!(
++            feed_url_for(false, None, None),
++            "https://api.github.com/repos/gozmanyoni/LIVI/releases/latest"
++        );
++        assert_eq!(
++            feed_url_for(true, None, None),
++            "https://api.github.com/repos/gozmanyoni/LIVI/releases/tags/nightly"
++        );
++    }
++
++    #[test]
++    fn explicit_update_overrides_are_preserved() {
++        for nightly in [false, true] {
++            assert_eq!(
++                feed_url_for(
++                    nightly,
++                    Some("https://updates.example/feed"),
++                    Some("other/fork")
++                ),
++                "https://updates.example/feed"
++            );
++            assert_eq!(
++                feed_url_for(nightly, Some(""), Some("")),
++                feed_url_for(nightly, None, None)
++            );
++        }
++        assert_eq!(
++            feed_url_for(false, None, Some("other/fork")),
++            "https://api.github.com/repos/other/fork/releases/latest"
++        );
++        assert_eq!(
++            feed_url_for(true, Some(""), Some("other/fork")),
++            "https://api.github.com/repos/other/fork/releases/tags/nightly"
++        );
+     }
+ }
+diff --git a/native/crates/livi-helper-stack/src/bt.rs b/native/crates/livi-helper-stack/src/bt.rs
+index d89aa363..3fe04da5 100644
+--- a/native/crates/livi-helper-stack/src/bt.rs
++++ b/native/crates/livi-helper-stack/src/bt.rs
+@@ -346,15 +346,38 @@ async fn register_profile(
+     Ok(())
+ }
+ 
+-pub async fn start(
++/// `LIVI_BT_POWER_FIRST=1`: wait for the adapter and power it first, alongside the agent
++/// and profile registration, instead of after them. Bluetooth is then up sooner, but for the
++/// moment until the profiles are registered a phone that reconnects on its own finds none
++/// of them. Off by default.
++fn powers_first(var: Option<String>) -> bool {
++    var.is_some_and(|v| v.trim() == "1")
++}
++
++/// Lifts a soft block of the radio. Runs as a child process the async worker waits on
++/// without blocking.
++async fn unblock_radio() {
++    let _ = tokio::process::Command::new(livi_base::sys::tool("rfkill"))
++        .args(["unblock", "bluetooth"])
++        .stdin(std::process::Stdio::null())
++        .stdout(std::process::Stdio::null())
++        .stderr(std::process::Stdio::null())
++        .status()
++        .await;
++}
++
++async fn power_up(conn: &Connection, adapter_path: &str) -> Result<(), BtError> {
++    unblock_radio().await;
++    set_prop(conn, adapter_path, "Powered", Variant::from(true)).await
++}
++
++async fn register(
++    conn: &Connection,
+     adapter: &str,
+-    alias: &str,
+     wireless: Wireless,
+     pairing: Pairing,
+-) -> Result<(Connection, mpsc::UnboundedReceiver<IncomingConn>, Held), BtError> {
+-    let conn = Connection::system().await?;
+-    let (tx, rx) = mpsc::unbounded_channel();
+-
++    tx: mpsc::UnboundedSender<IncomingConn>,
++) -> Result<(), BtError> {
+     let ours = || adapter.to_string();
+     conn.object_server()
+         .at(
+@@ -366,7 +389,7 @@ pub async fn start(
+         )
+         .await?;
+     if wireless.carplay {
+-        start_carplay(&conn, adapter, tx).await?;
++        start_carplay(conn, adapter, tx).await?;
+     }
+ 
+     conn.call_method(
+@@ -385,9 +408,31 @@ pub async fn start(
+         &(ObjectPath::try_from(AGENT_PATH)?,),
+     )
+     .await?;
++    Ok(())
++}
+ 
++pub async fn start(
++    adapter: &str,
++    alias: &str,
++    wireless: Wireless,
++    pairing: Pairing,
++) -> Result<(Connection, mpsc::UnboundedReceiver<IncomingConn>, Held), BtError> {
++    let conn = Connection::system().await?;
++    let (tx, rx) = mpsc::unbounded_channel();
+     let adapter_path = format!("/org/bluez/{adapter}");
+-    wait_for_adapter(&conn, &adapter_path).await?;
++    let first = powers_first(std::env::var("LIVI_BT_POWER_FIRST").ok());
++
++    if first {
++        wait_for_adapter(&conn, &adapter_path).await?;
++        println!("[bt] powering {adapter} alongside the profile registration");
++        tokio::try_join!(
++            power_up(&conn, &adapter_path),
++            register(&conn, adapter, wireless, pairing, tx)
++        )?;
++    } else {
++        register(&conn, adapter, wireless, pairing, tx).await?;
++        wait_for_adapter(&conn, &adapter_path).await?;
++    }
+     let held = hold(&conn, adapter, alias).await;
+     set_prop(&conn, &adapter_path, "Alias", Variant::from(alias)).await?;
+     if wireless.any() {
+@@ -399,12 +444,9 @@ pub async fn start(
+         )
+         .await?;
+     }
+-    let _ = std::process::Command::new(livi_base::sys::tool("rfkill"))
+-        .args(["unblock", "bluetooth"])
+-        .stdout(std::process::Stdio::null())
+-        .stderr(std::process::Stdio::null())
+-        .status();
+-    set_prop(&conn, &adapter_path, "Powered", Variant::from(true)).await?;
++    if !first {
++        power_up(&conn, &adapter_path).await?;
++    }
+     set_prop(
+         &conn,
+         &adapter_path,
+@@ -988,6 +1030,13 @@ pub fn on_cable(
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn powering_first_is_asked_for_with_one() {
++        assert!(!powers_first(None));
++        assert!(!powers_first(Some("0".into())));
++        assert!(powers_first(Some("1".into())));
++    }
++
+     #[test]
+     fn only_the_chosen_controller_is_answered() {
+         let phone = "/org/bluez/hci2/dev_0C_6A_C4_4E_F3_2A";
+diff --git a/native/crates/livi-helper-stack/src/reconnect.rs b/native/crates/livi-helper-stack/src/reconnect.rs
+index 5dd89cbe..8537ed6a 100644
+--- a/native/crates/livi-helper-stack/src/reconnect.rs
++++ b/native/crates/livi-helper-stack/src/reconnect.rs
+@@ -17,6 +17,78 @@ const FAST_ATTEMPTS: u32 = 15;
+ const SLOW_INTERVAL: Duration = Duration::from_secs(30);
+ const STALE: Duration = Duration::from_secs(10);
+ 
++/// `LIVI_BT_PAGE_AT_ONCE=1`: page the first reconnect target as soon as the adapter is up
++/// instead of one interval later, and while there is none, look again as soon as core names
++/// one. A look that could not page yet because BlueZ does not know the phone yet or the
++/// access point has no link-local address yet is repeated after a short wait (a bounded number
++/// of times) instead of a whole interval. The interval and the backoff between paging attempts
++/// stay as they are. Off by default. (OpenP2000.)
++fn pages_at_once(var: Option<String>) -> bool {
++    var.is_some_and(|v| v.trim() == "1")
++}
++
++/// The wait after a look that found the phone or the access point not ready yet.
++const QUICK_INTERVAL: Duration = Duration::from_millis(200);
++/// Quick looks in a row before the loop falls back to the interval (5 s of them).
++const QUICK_LOOKS: u32 = 25;
++
++/// Why a look did not page.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum NotReady {
++    UnknownDevice,
++    NoLinkLocal,
++}
++
++/// How long the loop waits before its next look: one interval, except for the very first
++/// look with `at_once` and, with `at_once`, after a look that found something not ready yet.
++struct Pace {
++    at_once: bool,
++    first: bool,
++    soon: bool,
++    quick_left: u32,
++    told: Option<NotReady>,
++}
++
++impl Pace {
++    fn new(at_once: bool) -> Self {
++        Self {
++            at_once,
++            first: true,
++            soon: false,
++            quick_left: QUICK_LOOKS,
++            told: None,
++        }
++    }
++
++    fn wait(&mut self) -> Option<Duration> {
++        let first = std::mem::replace(&mut self.first, false);
++        let soon = std::mem::replace(&mut self.soon, false);
++        if !self.at_once {
++            return Some(FAST_INTERVAL);
++        }
++        if first {
++            return None;
++        }
++        if soon && self.quick_left > 0 {
++            self.quick_left -= 1;
++            return Some(QUICK_INTERVAL);
++        }
++        Some(FAST_INTERVAL)
++    }
++
++    /// A look stopped short of paging; returns true when that reason is new (worth a line).
++    fn not_ready(&mut self, why: NotReady) -> bool {
++        self.soon = true;
++        self.at_once && self.told.replace(why) != Some(why)
++    }
++
++    /// A look got past the checks: the quick looks are available again.
++    fn ready(&mut self) {
++        self.quick_left = QUICK_LOOKS;
++        self.told = None;
++    }
++}
++
+ pub enum Link {
+     Up,
+     Down,
+@@ -58,9 +130,21 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+     let mut attempts: HashMap<String, u32> = HashMap::new();
+     let mut next_try: HashMap<String, Instant> = HashMap::new();
+     let mut stale_since: HashMap<String, Instant> = HashMap::new();
++    let at_once = pages_at_once(std::env::var("LIVI_BT_PAGE_AT_ONCE").ok());
++    let mut pace = Pace::new(at_once);
++    let mut idle = false;
+ 
+     while radio.alive() {
+-        tokio::time::sleep(FAST_INTERVAL).await;
++        match pace.wait() {
++            Some(wait) if at_once && idle => {
++                tokio::select! {
++                    _ = tokio::time::sleep(wait) => {}
++                    _ = state.targets_changed() => {}
++                }
++            }
++            Some(wait) => tokio::time::sleep(wait).await,
++            None => {}
++        }
+         let targets: Vec<_> = state
+             .reconnect_targets()
+             .into_iter()
+@@ -70,6 +154,7 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+         attempts.retain(|mac, _| listed(mac));
+         next_try.retain(|mac, _| listed(mac));
+         stale_since.retain(|mac, _| listed(mac));
++        idle = targets.is_empty();
+         if targets.is_empty() {
+             continue;
+         }
+@@ -84,8 +169,14 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+             continue;
+         }
+         match radio.link(mac).await {
+-            Link::Unknown => continue,
++            Link::Unknown => {
++                if pace.not_ready(NotReady::UnknownDevice) {
++                    println!("[bt] reconnect: {mac} not known to BlueZ yet");
++                }
++                continue;
++            }
+             Link::Up => {
++                pace.ready();
+                 attempts.remove(mac);
+                 next_try.remove(mac);
+                 let since = *stale_since.entry(mac.clone()).or_insert_with(Instant::now);
+@@ -103,9 +194,16 @@ pub async fn run(radio: impl Paging, state: Arc<HelperState>) {
+             }
+         }
+ 
+-        if next_try.get(mac).is_some_and(|t| Instant::now() < *t) || !radio.ready() {
++        if next_try.get(mac).is_some_and(|t| Instant::now() < *t) {
+             continue;
+         }
++        if !radio.ready() {
++            if pace.not_ready(NotReady::NoLinkLocal) {
++                println!("[bt] reconnect: no link-local address on the access point yet");
++            }
++            continue;
++        }
++        pace.ready();
+         match radio.page(mac, wake).await {
+             None => continue,
+             Some(true) => {
+@@ -236,3 +334,82 @@ async fn disconnect(conn: &Connection, path: &str) -> Result<(), zbus::Error> {
+     .await?;
+     Ok(())
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn paging_at_once_is_asked_for_with_one() {
++        assert!(!pages_at_once(None));
++        assert!(!pages_at_once(Some("0".into())));
++        assert!(pages_at_once(Some("1".into())));
++    }
++
++    #[test]
++    fn only_the_first_look_skips_the_interval() {
++        let mut pace = Pace::new(true);
++        assert_eq!(pace.wait(), None);
++        assert_eq!(pace.wait(), Some(FAST_INTERVAL));
++        assert_eq!(pace.wait(), Some(FAST_INTERVAL));
++        let mut stock = Pace::new(false);
++        assert_eq!(stock.wait(), Some(FAST_INTERVAL));
++        assert_eq!(stock.wait(), Some(FAST_INTERVAL));
++    }
++
++    #[test]
++    fn a_look_that_was_not_ready_is_repeated_soon_a_bounded_number_of_times() {
++        let mut pace = Pace::new(true);
++        assert_eq!(pace.wait(), None);
++        assert!(
++            pace.not_ready(NotReady::NoLinkLocal),
++            "the first reason is told"
++        );
++        assert_eq!(pace.wait(), Some(QUICK_INTERVAL));
++        assert!(!pace.not_ready(NotReady::NoLinkLocal), "told once");
++        assert!(
++            pace.not_ready(NotReady::UnknownDevice),
++            "a new reason is told"
++        );
++        for _ in 1..QUICK_LOOKS {
++            assert_eq!(pace.wait(), Some(QUICK_INTERVAL));
++            pace.not_ready(NotReady::UnknownDevice);
++        }
++        assert_eq!(pace.wait(), Some(FAST_INTERVAL), "the quick looks run out");
++        pace.ready();
++        assert_eq!(
++            pace.wait(),
++            Some(FAST_INTERVAL),
++            "a ready look keeps the interval"
++        );
++        pace.not_ready(NotReady::NoLinkLocal);
++        assert_eq!(
++            pace.wait(),
++            Some(QUICK_INTERVAL),
++            "and gives the quick looks back"
++        );
++    }
++
++    #[test]
++    fn without_at_once_nothing_changes() {
++        let mut stock = Pace::new(false);
++        assert!(!stock.not_ready(NotReady::NoLinkLocal), "no extra lines");
++        assert_eq!(stock.wait(), Some(FAST_INTERVAL));
++        stock.not_ready(NotReady::UnknownDevice);
++        assert_eq!(stock.wait(), Some(FAST_INTERVAL));
++    }
++
++    #[tokio::test]
++    async fn new_targets_wake_a_waiting_loop() {
++        let state = HelperState::default();
++        state.set_reconnect_targets(vec![("aa:bb:cc:dd:ee:ff".into(), None)]);
++        tokio::time::timeout(Duration::from_secs(1), state.targets_changed())
++            .await
++            .expect("a setting made before the wait counts");
++        assert!(
++            tokio::time::timeout(Duration::from_millis(50), state.targets_changed())
++                .await
++                .is_err()
++        );
++    }
++}
+diff --git a/native/crates/livi-helper-stack/src/state.rs b/native/crates/livi-helper-stack/src/state.rs
+index 3d52f471..e0bca1b8 100644
+--- a/native/crates/livi-helper-stack/src/state.rs
++++ b/native/crates/livi-helper-stack/src/state.rs
+@@ -12,6 +12,7 @@ use tokio::sync::Notify;
+ #[derive(Default)]
+ pub struct HelperState {
+     reconnect_targets: Mutex<Vec<(String, Option<String>)>>,
++    targets_changed: Notify,
+     carkit: Mutex<Vec<SharedTag>>,
+     links: Mutex<HashMap<String, usize>>,
+     vehicle: Vehicle,
+@@ -116,6 +117,13 @@ impl HelperState {
+             .map(|(m, u)| (m.to_uppercase(), u))
+             .collect();
+         *self.reconnect_targets.lock().unwrap() = normalized;
++        self.targets_changed.notify_one();
++    }
++
++    /// Resolves once the reconnect targets were set since the last call (a setting made
++    /// before the call counts).
++    pub async fn targets_changed(&self) {
++        self.targets_changed.notified().await;
+     }
+ 
+     pub fn reconnect_targets(&self) -> Vec<(String, Option<String>)> {
+diff --git a/native/crates/livi-helper/src/in_process.rs b/native/crates/livi-helper/src/in_process.rs
+index 53d40239..acf39cd9 100644
+--- a/native/crates/livi-helper/src/in_process.rs
++++ b/native/crates/livi-helper/src/in_process.rs
+@@ -180,7 +180,9 @@ fn serve(start: HelperStart, host: Host) -> Held {
+     let (bluez, bluez_later) = watch::channel(None);
+     let bluez = Arc::new(bluez);
+     let sco_sink = livi_helper_stack::sco::ScoSink::default();
+-    let (aa_events, wired_phones) = crate::aa::serve(&host.sockets, sco_sink.clone(), true);
++    // OpenP2000: `LIVI_AA_USB=0` serves no Android Auto phone over USB (as LIVI did
++    // before the helper moved in process).
++    let (aa_events, wired_phones) = crate::aa::serve(&host.sockets, sco_sink.clone(), on_unless_zero("LIVI_AA_USB"));
+     #[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+     let (carplay, android_auto) = (
+         start.settings.wireless_carplay,
+@@ -444,8 +446,12 @@ fn serve(start: HelperStart, host: Host) -> Held {
+         #[cfg(target_os = "android")]
+         airplay,
+     };
++    // OpenP2000: `LIVI_CP_WIRED=0` runs no wired CarPlay watcher (a USB scan every
++    // 2 s), as LIVI did before the helper moved in process.
+     #[cfg(any(target_os = "linux", target_os = "android"))]
+-    tokio::spawn(crate::wired::watch(wired));
++    if on_unless_zero("LIVI_CP_WIRED") {
++        tokio::spawn(crate::wired::watch(wired));
++    }
+     #[cfg(target_os = "macos")]
+     tokio::spawn(crate::wired::watch_usbmuxd(wired));
+     #[cfg(target_os = "ios")]
+@@ -620,3 +626,8 @@ fn serve_shared(
+         }
+     });
+ }
++
++/// Whether the switch `var` is on: anything but `0`, unset included.
++fn on_unless_zero(var: &str) -> bool {
++    std::env::var(var).map_or(true, |v| v.trim() != "0")
++}

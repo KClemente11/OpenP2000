@@ -38,7 +38,8 @@
 # holds the audio device monitor back past the CarPlay start; LIVI_GST_CODECS gives the
 # decoders (H.264 only, in hardware) instead of a probe process; LIVI_WIREPLUMBER_ROLES_SHIPPED=1:
 # the image ships /etc/wireplumber/wireplumber.conf.d/99-livi-hfp.conf (no per-user copy,
-# no systemctl restart).
+# no systemctl restart); LIVI_AUDIO_PROMOTE_THREADS=0 keeps the audio streaming threads at
+# normal priority (LIVI from 6f08c8c8 raises them all to SCHED_FIFO 10; older cores ignore it).
 # The web page (research/webui): when /var/lib/openp2000/webui.conf says enabled=1 a background
 # waiter, after the autostart's "done" (CarPlay's start is over) plus OPENP2000_WEB_DELAY (20 s),
 # runs `openp2000-services start web --if-enabled`. Nothing else here waits for it.
@@ -143,7 +144,7 @@ start() {
 				LIVI_CALL_MIC_HELPER=/usr/local/sbin/openp2000-call-aec LIVI_CALL_MIC_DEVICE=p2000_mic LIVI_CALL_MIC_WAIT_MS=4000 \
 				LIVI_HELPER_FIRST=1 LIVI_WIFI_AP_EXTERNAL=1 LIVI_BT_PAGE_AT_ONCE=1 LIVI_LOG_UPTIME=1 \
 				LIVI_AUDIO_DEVICE_MONITOR_DELAY_S=60 LIVI_WIREPLUMBER_ROLES_SHIPPED=1 LIVI_GST_CODECS="$GST_CODECS" \
-				TOKIO_WORKER_THREADS=2 LIVI_UPDATE=0 "$@" \
+				TOKIO_WORKER_THREADS=2 LIVI_UPDATE=0 LIVI_AUDIO_PROMOTE_THREADS=0 "$@" \
 				setsid "$APP/livi-core" > "$CLOG" 2>&1 < /dev/null &
 		)
 		# up to 2 s (the former fixed wait): over as soon as core's socket is there

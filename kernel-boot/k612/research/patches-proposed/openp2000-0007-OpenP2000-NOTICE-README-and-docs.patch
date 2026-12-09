@@ -1,139 +1,2068 @@
-From 9ebc62c4efdbc519d1baa7a7e640c384f4b07eda Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
-Date: Tue, 8 Dec 2026 22:29:16 +1100
-Subject: [PATCH 1/2] openp2000-ui: own ring emblem instead of the car maker's
- logo
+Date: Thu, 10 Dec 2026 09:47:12 +1100
+Subject: [PATCH 7/8] OpenP2000: NOTICE, README and docs
 
-The status strip showed the real BMW roundel, and the artwork list still
-carried a generated picture of a recognisable E90 M3 with its badge. Neither
-belongs in an independent project. This commit stops using both; the next
-one deletes the files.
+The fork's NOTICE addition (LIVI's attribution kept), README, DEBUGGING env
+rows, and the OpenP2000 docs. The map preview of the Home Navigation tile
+was dropped in this rebase; its doc says so.
 
-- New ui/assets/emblem.svg: OpenP2000's own ring mark (the boot logo's open
-  ring and dot) on a dark disc, original artwork. Art.roundel / roundel-size
-  become Art.emblem / emblem-size; baked p2000-art/svg-emblem.omart (36x36),
-  source pin updated.
-- Art.vehicle, its baked copy and the prescale.py job are dropped: no screen
-  has drawn the picture since the home page went to three tiles.
-- docs/media/openp2000-sim-{home,settings,media}.png: simulator frames with
-  the new emblem replace the old previews in README and the design note.
-- Wording: roundel -> emblem in comments, check messages and docs; the
-  reverse view's car is described as what it is, a generic mid-size sedan.
-
-No behaviour change: the emblem keeps its place, size and touch area.
-
-Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- README.md                                     |   6 ++--
- docs/OPENP2000_DESIGN.md                      |  16 ++++-----
- docs/SESSION_HANDOFF.md                       |   2 +-
- docs/media/openp2000-sim-home.png             | Bin 0 -> 232118 bytes
- docs/media/openp2000-sim-media.png            | Bin 0 -> 41216 bytes
- docs/media/openp2000-sim-settings.png         | Bin 0 -> 73557 bytes
- .../livi-ui/examples/openp2000/reverse.rs     |   4 +--
- .../livi-ui/examples/openp2000_preview.rs     |   8 ++---
- .../livi-ui/examples/openp2000_simulator.md   |  11 +++---
- .../livi-ui/examples/openp2000_simulator.rs   |  33 ++++++++----------
- .../livi-ui/examples/p2000-art/prescale.py    |   2 --
- .../examples/p2000-art/svg-emblem.omart       | Bin 0 -> 5248 bytes
- .../examples/p2000-art/svg-sources.sha256     |   2 +-
- native/crates/livi-ui/ui/app.slint            |   6 ++--
- native/crates/livi-ui/ui/assets/README.md     |  29 ++++-----------
- native/crates/livi-ui/ui/assets/emblem.svg    |  11 ++++++
- native/crates/livi-ui/ui/theme.slint          |   5 ++-
- 17 files changed, 59 insertions(+), 76 deletions(-)
+ .gitignore                              |  16 +
+ AGENTS.md                               |  79 ++++
+ DEBUGGING.md                            |  13 +
+ NOTICE                                  |  11 +
+ README.md                               | 121 ++++-
+ assets/linux/dev.f-io.livi.metainfo.xml |  11 +-
+ docs/BMW_CIC_PROJECT.md                 | 102 +++++
+ docs/OPENP2000.md                       |  54 +++
+ docs/OPENP2000_DESIGN.md                | 136 ++++++
+ docs/OPENP2000_MAP_PREVIEW.md           | 111 +++++
+ docs/P2000_SIMULATOR.md                 |  95 ++++
+ docs/SESSION_HANDOFF.md                 | 570 ++++++++++++++++++++++++
+ docs/VIDEO.md                           | 122 +++++
+ docs/evidence/openp2000.json            | 228 ++++++++++
+ docs/evidence/video-pipeline.json       | 159 +++++++
+ docs/media/openp2000-sim-home.png       | Bin 0 -> 232118 bytes
+ docs/media/openp2000-sim-media.png      | Bin 0 -> 41216 bytes
+ docs/media/openp2000-sim-settings.png   | Bin 0 -> 73557 bytes
+ native/xtask/src/package_linux.rs       |   4 +-
+ native/xtask/src/package_mac.rs         |  10 +-
+ 20 files changed, 1810 insertions(+), 32 deletions(-)
+ create mode 100644 AGENTS.md
+ create mode 100644 docs/BMW_CIC_PROJECT.md
+ create mode 100644 docs/OPENP2000.md
+ create mode 100644 docs/OPENP2000_DESIGN.md
+ create mode 100644 docs/OPENP2000_MAP_PREVIEW.md
+ create mode 100644 docs/P2000_SIMULATOR.md
+ create mode 100644 docs/SESSION_HANDOFF.md
+ create mode 100644 docs/VIDEO.md
+ create mode 100644 docs/evidence/openp2000.json
+ create mode 100644 docs/evidence/video-pipeline.json
  create mode 100644 docs/media/openp2000-sim-home.png
  create mode 100644 docs/media/openp2000-sim-media.png
  create mode 100644 docs/media/openp2000-sim-settings.png
- create mode 100644 native/crates/livi-ui/examples/p2000-art/svg-emblem.omart
- create mode 100644 native/crates/livi-ui/ui/assets/emblem.svg
 
+diff --git a/.gitignore b/.gitignore
+index 861d67c8..ab5510aa 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -69,3 +69,19 @@ assets/livi-link/*/*.lfwb
+ assets/livi-os/**/*.lfwb
+ assets/livi-link/*/MANIFEST.md5
+ native/crates/livi-link-provision/assets/bindshell/*
++# Local session state and language caches
++.omx/
++__pycache__/
++*.py[cod]
++.build/
++.swiftpm/
++xcuserdata/
++
++# Private local test identities and generated access files
++certificate.p7b
++identity.pk8
++access.json
++START-HERE.txt
++
++# Dependencies retained from the archived Electron checkout
++node_modules/
+diff --git a/AGENTS.md b/AGENTS.md
+new file mode 100644
+index 00000000..2edc61ab
+--- /dev/null
++++ b/AGENTS.md
+@@ -0,0 +1,79 @@
++# OpenP2000 exploratory isolation
++
++This checkout's OpenP2000 work belongs only on `codex/mrlivi-p2000` or another
++explicit exploratory branch. Do not merge it into this fork's `main`, the
++P2000 Research `main`, or a production firmware build unless the user explicitly
++requests that integration. This restriction supersedes the inherited generic
++instruction below to integrate completed lanes into main.
++
++Keep OpenP2000 tooling/tests under `platform/p2000/` and its reports under `docs/`.
++Use the separate P2000 checkout only as a read-only firmware/simulator reference.
++Preserve unrelated firmware and working Pi changes.
++
++# BMW LIVI project instructions
++
++Read `docs/SESSION_HANDOFF.md` and `docs/BMW_CIC_PROJECT.md` first. They record the
++working hardware baseline, evidence and boundaries for new sessions.
++
++## Project and implementation
++
++- This is LIVI 10.2's **native Rust/Slint** codebase under `native/`, not the old
++  Electron implementation. Preserve upstream notices, licensing and provenance. Retain the attribution
++  required by `NOTICE` in README and About/legal notices.
++- Retain the headless OEM CIC as MOST master/audio backend. The Pi replaces its
++  visible interface and adds CarPlay. Do not start implementing a replacement
++  MOST network master or import unrelated drivetrain/chassis modifications.
++- Prefer the current native CarPodGo mostd implementation over old Electron
++  integration assumptions. Its README is stale: current code accepts explicit
++  control intents. The first LIVI adapter must emit no intents; existing writer
++  code remains capability-gated until its physical effects are verified.
++- Reuse `livi-core-proto` telemetry and native UI patterns. Model unknown/stale
++  values and confirmed command state explicitly. Do not invent BMW frame IDs or
++  payload mappings without source/capture evidence.
++- No new dependencies without explicit request. Keep changes small and
++  reversible. Do not revert other sessions' edits.
++
++## Multiple sessions
++
++Claim a bounded lane and file ownership at the start. Suggested lanes are MOST
++telemetry/service, BMW Slint UI, CAN input/gateway, and OEM audio research.
++Coordinate shared `livi-core-proto` types, core wiring, root build files and image
++configuration before editing them. Use separate branches/worktrees for
++independent implementation; integrate tested slices into the fork's `main`.
++The lane list is a work split, not evidence that those features already exist.
++
++## Credentials and hardware
++
++- Never commit certificates, private keys, pairing databases, passwords, access
++  files, raw identifying captures, or private flash images. Approved test auth
++  files remain private outside source. No public CI/release artifact may embed
++  them. Redact logs and inspect staged files before committing/pushing.
++- `dist/` and `.cache/` contain private generated runtime/image artifacts. They
++  are local inputs, not source. Do not broadly copy them into tracked folders.
++- The current Pi works. Do not reflash, change EEPROM, or disrupt its network
++  just to inspect source. A hardware experiment needs a narrowly defined change,
++  rollback and reconnect plan. Do not guess credentials or print access files.
++- CAN filtering and writes are not validated. Start from capture/replay and
++  explicit capability tests. Keep CarPlay and vehicle services independent.
++
++## Verification and handoff
++
++Use the pinned Rust toolchain in `rust-toolchain.toml`. Run relevant crate tests,
++formatting and Clippy for touched Rust crates, plus the Pi helper suite for image
++or diagnostic changes. Tests should verify behaviour, including failure/rollback
++paths. Do not report host tests as physical Pi verification.
++
++```sh
++python3 -m unittest discover -s scripts/install/pi5-fast -p 'test_*.py'
++cargo fmt --manifest-path native/Cargo.toml --check
++# Select packages appropriate to the change; Linux multimedia dependencies apply.
++cargo test --manifest-path native/Cargo.toml -p livi-compositor
++cargo test --manifest-path native/Cargo.toml -p livi-media
++```
++
++The existing ARM64 build caches may be outside this checkout; inspect the handoff
++before rebuilding. Keep experimental binaries separate from the retained image.
++Update `docs/SESSION_HANDOFF.md` with tested results, limitations and rollback
++paths when a lane lands. Do not re-run rejected boot experiments without new
++evidence. Commit messages should explain intent and use applicable Lore trailers
++(`Tested:`, `Not-tested:`, `Constraint:`, `Directive:`) for durable decisions.
+diff --git a/DEBUGGING.md b/DEBUGGING.md
+index fa82e439..152f111d 100644
+--- a/DEBUGGING.md
++++ b/DEBUGGING.md
+@@ -39,6 +39,9 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
+ | --------- | ---------------------------------------------------------- |
+ | `DEBUG=1` | General debug logging. Also enables the helper debug flag. |
+ | `TRACE=1` | Trace level logging.                                       |
++| `LIVI_LOG_UPTIME=1` | Add the time since boot to every line of the core log (`[uptime 12.345]`, helper lines included), next to the wall clock. |
++| `TOKIO_WORKER_THREADS=<n>` | Tokio worker threads for core (and the helper, which inherits the environment); read by tokio, default one per CPU. On a one-core machine `2` keeps one blocking task from holding every other one. |
++| `LIVI_UPDATE=0` | No update checker: the update actions answer that updates are not available. Without it the checker runs but builds its HTTP client (and loads the system certificates) only on the first check. |
+ 
+ ### Video and GStreamer
+ 
+@@ -48,6 +51,9 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
+ | `LIVI_GST_SWDEC=1`          | Force software decoding (avdec_*), bypassing the hardware decoder. Use it to tell a broken hardware decoder apart from a broken stream.                                                                                                                           |
+ | `LIVI_GST_SINK=<element>`   | Override the video sink (default `waylandsink` on Linux, `glimagesink` on macOS, which gets GL memory).                                                                                                                                                           |
+ | `LIVI_GST_PRELOAD=<lib.so>` | LD_PRELOAD a library into the livi-output child only.                                                                                                                                                                                                             |
++| `LIVI_GST_CODECS=<json>` | Use this decoder list instead of running `livi-gst-host --probe` at start, in the probe's format, e.g. `{"h264":{"hw":true,"sw":true}}`; codecs left out count as absent. |
++| `LIVI_AUDIO_DEVICE_MONITOR=0` | Do not run `gst-device-monitor-1.0` (the audio device lists stay empty). |
++| `LIVI_AUDIO_DEVICE_MONITOR_DELAY_S=<s>` | Start `gst-device-monitor-1.0` that many seconds after core starts. |
+ 
+ ### Compositor and Wayland
+ 
+@@ -56,6 +62,7 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
+ | `LIVI_WLR_DEBUG=1`     | Raise the compositor log level to debug.                                                |
+ | `LIVI_DEBUG_BG=1`      | Paint a magenta debug background in the compositor, to see the layout and video planes. |
+ | `LIVI_NO_COMPOSITOR=1` | Start without the nested compositor.                                                    |
++| `LIVI_HOST_DISPLAYS=0` | Do not ask the desktop (GNOME Mutter) for its monitors at start; `=1` always asks. By default the question is skipped only with `LIVI_NO_COMPOSITOR=1` and neither `WAYLAND_DISPLAY` nor `DISPLAY` set. |
+ 
+ ### UI
+ 
+@@ -74,6 +81,12 @@ LIVI_GST_DEBUG=1 ./LIVI*.AppImage
+ | Flag              | Effect                                                          |
+ | ----------------- | --------------------------------------------------------------- |
+ | `LIVI_CP_DEBUG=1` | Verbose CarPlay and helper logging (also enabled by `DEBUG=1`). |
++| `LIVI_DONGLE=0` | No LIVI dongle: neither core (status poll every 1.5 s, radio switches, link speed) nor the helper watches for one. |
++| `LIVI_HELPER_FIRST=1` | Start the helper as soon as core listens, before core's other start work (device and Wi-Fi watchers, setup checks, the display query, the UI). |
++| `LIVI_WIFI_AP_EXTERNAL=1` | The access point is managed outside LIVI (an image's own hostapd): core leaves `livi-wifi-ap.service` alone and does not poll `livi-helperd --wifi-ap-status`. Keep the Wi-Fi settings equal to what it runs. |
++| `LIVI_BT_PAGE_AT_ONCE=1` | Page the first reconnect target as soon as the adapter is up (no first 1 s wait), and as soon as core names one while there is none. A look that could not page because BlueZ does not know the phone yet or the access point has no link-local address yet is repeated after 200 ms (up to 25 times in a row) and logged once per reason. The 1 s interval and the backoff between paging attempts stay. |
++| `LIVI_BT_POWER_FIRST=1` | Power the adapter alongside the agent and profile registration instead of after it. A phone reconnecting on its own may find no profile for that moment. |
++| `LIVI_WIREPLUMBER_ROLES_SHIPPED=1` | The image ships the WirePlumber Bluetooth roles (`bluez5.roles = [ a2dp_sink a2dp_source ]`): core does not write `~/.config/wireplumber/wireplumber.conf.d/99-livi-hfp.conf` nor run `systemctl --user restart wireplumber`. |
+ 
+ ## Common workflows
+ 
+diff --git a/NOTICE b/NOTICE
+index e1c41624..be67a9d5 100644
+--- a/NOTICE
++++ b/NOTICE
+@@ -16,3 +16,14 @@ retain the following attribution:
+ The attribution must appear in the work's Appropriate Legal Notices, such as an
+ About screen, and in its documentation, for example its README. Where LIVI's own
+ About screen is kept, its copyright notice satisfies this term.
++
++OpenP2000
++
++OpenP2000 is a derivative of LIVI (https://github.com/f-io/LIVI): LIVI, including
++its CarPlay and Android Auto stacks, is the work of Lasse Heitgres and the LIVI
++authors. OpenP2000 adds its own design and platform support for the P2000 MMI.
++OpenP2000 additions Copyright (C) 2026 Yoni Gozman.
++OpenP2000 source: https://github.com/gozmanyoni/OpenP2000 (planned; placeholder
++address, the repository does not exist yet).
++OpenP2000's additions are licensed under the same GNU General Public License v3.0
++or later as LIVI.
 diff --git a/README.md b/README.md
-index b2ecdcac..48ca6430 100644
+index 80913b86..213d2870 100644
 --- a/README.md
 +++ b/README.md
-@@ -26,14 +26,14 @@ NBT implementation. It retains LIVI 10.2's native Rust/Slint architecture,
- hardware-accelerated GStreamer video, low-latency audio, touch and D-Pad input,
- and Apple CarPlay and Android Auto connectivity.
- 
--![OpenP2000 home screen with synthetic preview data](docs/media/openp2000-home.png)
+@@ -1,17 +1,71 @@
++# OpenP2000
++
++**Exploratory branch only. No merge into main or production firmware is authorized.**
++
++OpenP2000 is [LIVI](https://github.com/f-io/LIVI) (the native Rust/Slint software
++with the CarPlay and Android Auto stacks, by Lasse Heitgres and the LIVI authors),
++combined with OpenP2000's own design and platform support for the P2000 MMI. For the
++Mr12Volt P2000 the port retains Linux 3.4 and uses an ARK Hantro backend. Start
++with [the P2000 port notes](docs/OPENP2000.md). OpenP2000's own source address is planned as
++https://github.com/gozmanyoni/OpenP2000 (placeholder, the repository does not exist yet).
++The About page shows it from one constant, `OPENP2000_SOURCE_URL`. This first branch provides a tested
++CIC-sized simulator UI and H.264 ingress; connected phone and actual accelerator
++qualification remain pending.
++
++The inherited LIVI baseline and its attribution follow below.
++
++# OpenP2000 interface for the BMW CIC (Pi 5 baseline)
++
++An open-source **BMW CIC infotainment interface**, starting with an E90 M3,
++with an NBT Evo ID6-inspired native interface and wireless Apple CarPlay.
++
++Based on LIVI by Lasse Heitgres (https://github.com/f-io/LIVI).
++
++OpenP2000 is an independent BMW-inspired fork, not a BMW product or an official
++NBT implementation. It retains LIVI 10.2's native Rust/Slint architecture,
++hardware-accelerated GStreamer video, low-latency audio, touch and D-Pad input,
++and Apple CarPlay and Android Auto connectivity.
++
 +![OpenP2000 home screen, simulator frame](docs/media/openp2000-sim-home.png)
- 
- The native interface uses an ID6-style carousel with three live tiles per page,
--glossy red focus headers, graphite panels, a BMW roundel and rendered E90 M3
++
++The native interface uses an ID6-style carousel with three live tiles per page,
 +glossy red focus headers, graphite panels, OpenP2000's own ring emblem and rendered
- artwork. Settings use a split list-and-illustration layout. Menus lead to working native
- features; navigation uses phone projection. See the
- [menu mapping, previews and verification guide](docs/OPENP2000_DESIGN.md).
--The screenshot uses synthetic media data and is not a live vehicle capture.
++artwork. Settings use a split list-and-illustration layout. Menus lead to working native
++features; navigation uses phone projection. See the
++[menu mapping, previews and verification guide](docs/OPENP2000_DESIGN.md).
 +The screenshot is a simulator frame, not a live vehicle capture.
++
++The original CIC remains headless as MOST master and OEM audio backend. The
++interface is being adapted for the 1600×600 BMW display; live BMW telemetry, CAN
++input and OEM vehicle controls require separate integration and validation.
++See [the project architecture](docs/BMW_CIC_PROJECT.md) and
++[the session handoff](docs/SESSION_HANDOFF.md) before starting work.
++
++The Pi 5 with the Waveshare 1600×600 touch panel has been tested with wireless
++CarPlay using a privately approved experimental software authentication identity.
++The identity and private flash image are excluded from Git. This local test path
++supplements the upstream hardware authentication documentation below; acceptance
++on other devices or future iOS versions has not been established.
++[Pi image and measured startup work](scripts/install/pi5-fast/README.md).
++
++The product name is OpenP2000. Existing `livi-*` binaries, `LIVI` config/runtime
++directories, service names and pairing identities remain compatible with the
++working Pi installation. Repository and package filenames also retain LIVI.
++Software Update checks this fork's releases and nightly channel by default;
++it does not fall back to upstream LIVI. A check may report an error until this
++fork publishes the selected release channel. Existing explicit `UPDATE_FEED`
++and `UPDATE_REPO` overrides still take precedence.
++
++## Upstream foundation
++
++The documentation and screenshots below describe inherited LIVI capabilities;
++they do not establish that equivalent OEM BMW functions have been connected.
++The badges report the upstream project, not OpenP2000's release or test status.
++
+ <p align="center">
+-  <img alt='LIVI' src='docs/media/banner.png' width="1200" />
++  <img alt='LIVI upstream foundation' src='docs/media/banner.png' width="1200" />
+ </p>
  
- The original CIC remains headless as MOST master and OEM audio backend. The
- interface is being adapted for the 1600×600 BMW display; live BMW telemetry, CAN
+-# LIVI – Linux In-Vehicle Infotainment
+-
+-LIVI is an open-source Apple CarPlay and Android Auto head unit built in Rust with a Slint UI.
+-
+-It runs on Linux desktops and embedded boards as well as on macOS, Android and iOS. A native zero-copy GStreamer pipeline handles hardware-decoded video and low-latency audio. Multitouch and D-Pad navigation are built in, and it works even on very small embedded and OEM displays.
+-
+-LIVI also comes as a fully embedded system on mainline Linux: [LIVI OS](LIVI-OS.md)
+-
+-## Project Status
+-
+ ![Release](https://img.shields.io/github/v/release/f-io/LIVI?label=release)
+ ![Main Version](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/f-io/LIVI/version/.github/badges/main-version.json)
+ ![Checks Main](https://img.shields.io/github/actions/workflow/status/f-io/LIVI/checks.yml?branch=main&label=checks%20main)
+@@ -58,14 +112,22 @@ LIVI implements the CarPlay accessory side natively, wired and wireless, on Linu
+ 
+ Wireless CarPlay requires a Bluetooth and a Wi-Fi interface. Both can come from a [LIVI Link](LIVI-LINK.md), which brings its own radios. Wired CarPlay works on any USB port.
+ 
+-## MFi Authentication
++## CarPlay authentication
+ 
+-CarPlay requires the accessory to authenticate against the phone. The usual way is an Apple **MFi authentication coprocessor**, a hardware chip that cannot be emulated and that LIVI neither ships nor bypasses. Two routes:
++CarPlay requires the accessory to authenticate against the phone. The tested
++OpenP2000 Pi installation uses LIVI's file-backed authentication with a private
++certificate **and its matching private key**, without an MFi chip or dongle.
++Those identity files are not included in this repository or public packages.
++The local test result does not establish acceptance on other phones or future
++iOS versions.
++
++The upstream hardware authentication routes remain available:
+ 
+ - **On the board**: a coprocessor wired to the I²C bus
+ - **Over the network**: a [LIVI Link](LIVI-LINK.md)
+ 
+-Both routes work on Linux. A Mac has no I²C bus to put a coprocessor on, so there the LIVI Link is the only one.
++Both hardware routes work on Linux. A Mac has no I²C bus for an onboard
++coprocessor; LIVI Link is the upstream hardware option there.
+ 
+ LIVI does not support Apple's Basic Accessory Authentication on MacOS, but may in the future.
+ 
+@@ -75,7 +137,8 @@ For a chip on the board, LIVI looks on every I²C bus. Configuration (`config.js
+ | --------------------- | ------- | -------------------------------- |
+ | `carPlayMfiPowerGpio` | `21`    | GPIO that powers the coprocessor |
+ 
+-Without one of these, native CarPlay is unavailable. All Android Auto paths work regardless.
++Native CarPlay needs a usable authentication backend. Android Auto does not
++use this authentication backend.
+ 
+ ## AirPlay 2 Audio
+ 
+@@ -280,6 +343,15 @@ Settings → General → Tab Settings.
+   <img src="docs/media/multi-display/main.png" alt="Main Screen" width="34%" align="top" />
+ </p>
+ 
++## Codec and Input Policy
++
++Two keys (`config.json`) limit what the phone is told, for head units with a H.264-only decoder or an iDrive-style controller instead of a touchscreen. Both need a restart.
++
++| Key                    | Default   | Description                                                                                                    |
++| ---------------------- | --------- | -------------------------------------------------------------------------------------------------------------- |
++| `projectionVideoCodec` | `"auto"`  | `"auto"` offers what the decoder probe finds. `"h264"` offers H.264 only, for CarPlay and Android Auto         |
++| `carPlayPrimaryInput`  | `"touch"` | `"touch"` declares the touchscreen. `"knob"` makes the knob the main display's input and drops the touchscreen |
++
+ ## Images
+ 
+ <p align="center">
+@@ -296,7 +368,14 @@ Settings → General → Tab Settings.
+ 
+ ## Installation
+ 
+-One script installs LIVI on both desktop and headless hosts, auto-detecting which (override with `--desktop` / `--headless`). It uses apt, dnf or pacman, it runs on Debian/Ubuntu, Fedora, Arch and likely other distros, on arm64 and x86_64.
++The existing Pi installation is retained; this rename does not migrate its
++configuration, pairing or private authentication files. For the private Pi image
++workflow, see [the Pi build instructions](scripts/install/pi5-fast/README.md).
++
++The following **upstream LIVI installer** installs upstream releases, without
++OpenP2000's BMW interface or private authentication identity. It supports desktop
++and headless hosts, auto-detecting which (override with `--desktop` /
++`--headless`), using apt, dnf or pacman on arm64 and x86_64.
+ 
+ ```bash
+ curl -fL -o install.sh https://raw.githubusercontent.com/f-io/LIVI/main/scripts/install/install.sh
+@@ -411,7 +490,7 @@ On macOS, building needs Rust and the GStreamer framework (runtime and devel pkg
+ 
+ ```bash
+ # Git clone
+-git clone --branch main --single-branch https://github.com/f-io/LIVI.git \
++git clone --branch main --single-branch https://github.com/gozmanyoni/LIVI.git \
+   && cd LIVI
+ 
+ cd native
+@@ -440,14 +519,16 @@ See [CREDITS](CREDITS.md) for acknowledgements and prior art.
+ 
+ ## Disclaimer
+ 
+-_Apple, AirPlay and CarPlay are trademarks of Apple Inc. Android and Android Auto are trademarks of Google LLC. This project is not affiliated with or endorsed by Apple or Google. All product names, logos, and brands are the property of their respective owners._
++_BMW, M3, iDrive and NBT are trademarks of BMW AG. Apple, AirPlay and CarPlay are trademarks of Apple Inc. Android and Android Auto are trademarks of Google LLC. OpenP2000 is not affiliated with or endorsed by BMW, Apple or Google. All product names, logos, and brands are the property of their respective owners._
+ 
+ ## License
+ 
+-LIVI is free software, licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text.
++OpenP2000 is free software, based on LIVI and licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text.
+ 
+ Under section 7(b) of the GPL, [NOTICE](NOTICE) adds one term: works based on LIVI, including ports to other languages, keep the attribution "Based on LIVI by Lasse Heitgres".
+ 
+-Copyright (C) 2025-2026 Lasse Heitgres
++Copyright (C) 2025-2026 Lasse Heitgres (LIVI)
++
++OpenP2000 additions Copyright (C) 2026 Yoni Gozman
+ 
+ You are free to use, study, share, and modify LIVI. If you distribute it or a modified version, you must pass on the same freedoms and make the corresponding source available under the GPL. It comes with NO WARRANTY, to the extent permitted by law.
+diff --git a/assets/linux/dev.f-io.livi.metainfo.xml b/assets/linux/dev.f-io.livi.metainfo.xml
+index 181cb250..658ef4cc 100644
+--- a/assets/linux/dev.f-io.livi.metainfo.xml
++++ b/assets/linux/dev.f-io.livi.metainfo.xml
+@@ -1,11 +1,12 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <component type="desktop-application">
+   <id>dev.f-io.livi</id>
+-  <name>LIVI</name>
+-  <summary>LIVI - Linux In-Vehicle Infotainment</summary>
++  <name>OpenP2000</name>
++  <summary>BMW CIC infotainment with native phone projection</summary>
+   <description>
+     <p>
+-      LIVI is an open-source native Apple CarPlay and Android Auto head unit for Linux.
++      OpenP2000 is an independent BMW CIC-focused infotainment interface based on LIVI.
++      It provides native Apple CarPlay and Android Auto connectivity on Linux.
+       It supports hardware-accelerated video decoding, low-latency audio, multitouch
+       and D-Pad navigation.
+     </p>
+@@ -15,8 +16,8 @@
+   <developer id="dev.f-io">
+     <name>Lasse Heitgres</name>
+   </developer>
+-  <url type="homepage">https://f-io.github.io/LIVI/</url>
+-  <url type="bugtracker">https://github.com/f-io/LIVI/issues</url>
++  <url type="homepage">https://github.com/gozmanyoni/LIVI</url>
++  <url type="bugtracker">https://github.com/gozmanyoni/LIVI/issues</url>
+   <launchable type="desktop-id">dev.f-io.livi.desktop</launchable>
+   <categories>
+     <category>Utility</category>
+diff --git a/docs/BMW_CIC_PROJECT.md b/docs/BMW_CIC_PROJECT.md
+new file mode 100644
+index 00000000..a91bda5d
+--- /dev/null
++++ b/docs/BMW_CIC_PROJECT.md
+@@ -0,0 +1,102 @@
++# OpenP2000 — BMW E90 / CIC interface project
++
++Build a modern BMW E9x interface on native LIVI, with wireless CarPlay on a
++Raspberry Pi 5. **Retain the original CIC without its screen.** CIC remains the
++OEM MOST network master and provides existing audio and vehicle services. This
++project replaces the visible interface; it does not replace the MOST master.
++
++The fork's product name is **OpenP2000**. The source interface now follows NBT Evo
++ID6's two-page tile layout and list styling, with an E90 M3 identity and existing
++native feature destinations. See [the UI design and menu mapping](OPENP2000_DESIGN.md).
++This visual shell does not establish live BMW telemetry or OEM control support.
++
++Repository: [gozmanyoni/LIVI](https://github.com/gozmanyoni/LIVI).
++Development baseline: `main` in `<workspace>/PiMost/LIVI`.
++Read [SESSION_HANDOFF.md](SESSION_HANDOFF.md) before starting implementation.
++
++## Architecture
++
++```text
++PiMOST USB -> native mostd -> BMW vehicle adapter -> LIVI telemetry / BMW UI
++Vehicle K-CAN <-> future dual-channel Pi CAN gateway <-> CIC CAN branch
++                                  |-> LIVI / CarPlay controller input
++CIC <-> existing MOST ring / OEM modules
++```
++
++- Keep native vehicle services independent of LIVI's UI process. An app restart
++  must not restart vehicle interfaces. Start services in parallel where their
++  real dependencies permit it; preserve the working fast-boot configuration.
++- Use the existing LIVI telemetry model before inventing another transport.
++  The local HTTP input is `POST http://127.0.0.1:4000/telemetry`; payloads can be
++  partial. See `native/crates/livi-core-proto/src/telemetry.rs` for units, merge
++  rules and downstream consumers. Widget support is a subset of the schema.
++- Normalize unknown and stale input deliberately. The MOST daemon uses sentinel
++  values in some fields; never display an unknown sensor as a valid zero or
++  claim freshness after transport loss. LIVI partial updates retain old values,
++  so define and test expiry/disconnect semantics before connecting live feeds.
++- UI intent is not confirmed vehicle state. Add command support only with an
++  observed protocol, a specific capability and a way to confirm the result.
++
++## Reuse boundaries
++
++The current native MOST implementation lives in the sibling CarPodGo repository:
++`<workspace>/carpodgo/tools/pimost-native-mostd/`.
++**`mostd.cpp` and `protocol_test.cpp` are the implementation authority; its README
++has stale passive-only claims that conflict with current code.**
++It exposes `MOSTD/1` on loopback TCP port 4040 and covers vehicle/radio/amplifier/
++source state, plus read-only discovery of climate/CD targets. Existing packaging
++cross-compiles for the older CarPodGo target; Pi 5 needs ARM64 packaging.
++
++**Current mostd accepts explicit radio/amplifier/source intents and contains a
++source-allocation state machine.** This is newer than its passive-only README.
++Existing writer code is experimental/capability-gated: its presence and host
++protocol tests do not prove successful audio routing on the vehicle. An earlier
++acknowledged source allocation was silent in the car. Keep the first LIVI bridge
++read-only: subscribe to state and emit **no `INTENT` commands**. Audit automatic
++startup traffic separately before deploying the daemon on Pi. Do not expose
++working-looking OEM controls until their physical effects and recovery are tested.
++
++The CAN reference is
++[superwofy/E9X-M-CAN-Integration-Module](https://github.com/superwofy/E9X-M-CAN-Integration-Module),
++with a local checkout at
++`<workspace>/E9X-M-CAN-Integration-Module`.
++Use it as protocol research. Its author targets a different vehicle configuration
++and includes drivetrain/chassis writes; importing the firmware wholesale is not
++part of this project. Validate relevant frames against this vehicle's captures.
++
++## Independent implementation lanes
++
++| Lane | Initial deliverable | Suggested ownership |
++| --- | --- | --- |
++| MOST telemetry | ARM64 daemon packaging/audit and tested read-only MOSTD-to-LIVI adapter, with recorded fixtures and explicit stale-state behaviour | New vehicle-service module and its tests; coordinate schema changes |
++| BMW native interface | 1600x600 Slint pages for vehicle/PDC/status, initially using fixtures through existing telemetry | `livi-ui`, `livi-ui-model`; avoid changing protocol types without agreement |
++| iDrive and CAN gateway | Wiring/hardware validation, capture/replay decoder, input ownership and forwarding policy | New CAN service, fixtures and deployment docs |
++| OEM audio/source control | Capability inventory grounded in current mostd/firmware/captures; read-only status first | Separate investigation and confirmed command adapter |
++
++The Pi-only CAN gateway is the agreed prototype direction; no extra Teensy is
++required. A true filter needs two separated CAN segments around CIC's branch.
++An OBD connection or passive tap cannot suppress frames already received by CIC.
++Correct low-speed K-CAN electrical interfaces are still a hardware prerequisite;
++a generic high-speed CAN HAT set to 100 kbit/s is not a validated substitute.
++No CAN hardware or live filtering has been installed or tested yet.
++
++The future gateway should prevent hidden CIC menu movement from iDrive/steering
++inputs while LIVI owns those controls. Required status, handshake, wake/sleep and
++non-infotainment traffic must continue. Determine exact frames, counters and
++neutral-event handling from captures; do not invent a broad drop list. Define
++volume/mute ownership to avoid double actions. Test CIC recovery after the Pi's
++initial boot gap before relying on inline operation.
++
++## Completion gates
++
++1. Feed recorded and then live MOST telemetry into LIVI without audio changes.
++2. Demonstrate BMW UI operation and unavailable/stale states on the target panel.
++3. Validate CAN wiring, passive capture and replay before enabling inline filters.
++4. Confirm each OEM control and its resulting state individually.
++5. Retest ignition wake/sleep, audio/chimes, display/touch and wireless CarPlay
++   after integration changes. Keeping CIC preserves the backend, but each
++   screenless OEM function still needs a verified UI/control path.
++
++No BMW bridge, CAN gateway, BMW-specific UI or OEM source-control integration is
++implemented by this handoff. Wireless CarPlay and the Pi boot/image foundation
++are already working; see the handoff for evidence and exact limitations.
+diff --git a/docs/OPENP2000.md b/docs/OPENP2000.md
+new file mode 100644
+index 00000000..deb311c4
+--- /dev/null
++++ b/docs/OPENP2000.md
+@@ -0,0 +1,54 @@
++# OpenP2000 P2000 port
++
++This branch starts a native Rust/Slint LIVI 10.2 port for the Mr12Volt
++P2000/Box-P260. It retains the existing physical Linux 3.4 kernel and targets
++1280×480 for the wide BMW CIC display.
++
++## Implemented source
++
++- `native/crates/livi-ui/examples/openp2000_simulator.rs`: actual inherited Slint
++  screens, software framebuffer platform, real D-pad key press/release events,
++  deterministic navigation checks and labelled simulator replay frames.
++- `native/crates/openp2000-ark-video`: common CarPlay AVCC / Android Auto Annex-B
++  ingress, bounded ownership, reference/display holds, legacy GNU ARM32 decoder
++  adapter and encoded replay CLI.
++- Desktop windowing features remain the default for the inherited LIVI binary;
++  the new software target builds with `--no-default-features`.
++
++Use the pinned `beta-2026-10-18` Rust toolchain. Existing upstream crates are
++reused; optional image loading and system-font discovery are enabled without
++adding a target desktop stack. Retain `NOTICE` and all upstream attribution.
++
++```sh
++cargo test --manifest-path native/Cargo.toml -p openp2000-ark-video
++cargo test --manifest-path native/Cargo.toml -p livi-ui \
++  --example openp2000_simulator --no-default-features
++cargo build --manifest-path native/Cargo.toml -p livi-ui \
++  --example openp2000_simulator --no-default-features
++```
++
++This exploratory fork supplies `platform/p2000/` for isolated cross
++compilation, vendor-runtime compatibility and disposable UBIFS/QEMU simulation.
++Firmware inputs and generated binaries remain local. The software-only UI is
++static ARM32 musl; the separate legacy adapter is GNU ARM32 for loading the
++original glibc vendor libraries.
++
++## Qualification
++
++The UI runs as an actual ARM32 executable inside the existing firmware VM.
++D-pad/model/framebuffer tests, inherited native UI checks and synthetic CP/AA
++H.264 software replay pass. The GNU adapter runs through the original loader.
++The simulator does not emulate ARK hardware and correctly rejects ASIC use.
++
++The full native phone/core lifecycle is not yet connected to this standalone
++UI executable. Actual phone sessions, MCU/vehicle/audio handoffs, Hantro output,
++cache/scanout lifetime and physical CPU/RAM limits require integration and
++on-unit qualification. This branch has not changed or flashed the working Pi,
++the P2000 unit or a distributed firmware image.
++
++See [the complete simulator report](P2000_SIMULATOR.md). No exploratory change
++is to be merged into the P2000 main branch or enabled in its firmware builds
++unless the user explicitly requests that integration.
++
++The separate P2000 repository is a read-only firmware/simulator input. Its
++main branch is not an integration destination for this experiment.
 diff --git a/docs/OPENP2000_DESIGN.md b/docs/OPENP2000_DESIGN.md
-index 1c16fc36..42b99e81 100644
---- a/docs/OPENP2000_DESIGN.md
+new file mode 100644
+index 00000000..80b8f555
+--- /dev/null
 +++ b/docs/OPENP2000_DESIGN.md
-@@ -11,7 +11,7 @@ recessed artwork and a calendar/phone composition.
- BMW describes ID6's six live tiles and two-page layout in its
- [2017 4 Series introduction](https://www.press.bmwgroup.com/canada/article/attachment/T0267723EN/377702).
- OpenP2000 uses existing bundled fonts/small icons, original rendered illustrations
--and the requested period-correct BMW roundel. [Asset sources and generation
+@@ -0,0 +1,136 @@
++# OpenP2000 — E90 M3 interface
++
++OpenP2000 is an independent BMW E90-focused fork of native LIVI 10.2, starting
++with the M3 and a 1600×600 Pi 5 touch display. Its visual reference is NBT Evo
++iDrive 6: dark surfaces, three large horizontal tiles on each of two pages,
++glossy burgundy/red focus headers, restrained white typography and split list menus.
++The visual pass follows photographed ID6 front-panel references, including
++separate header strips, graphite glass materials, a partial next-tile preview,
++recessed artwork and a calendar/phone composition.
++
++BMW describes ID6's six live tiles and two-page layout in its
++[2017 4 Series introduction](https://www.press.bmwgroup.com/canada/article/attachment/T0267723EN/377702).
++OpenP2000 uses existing bundled fonts/small icons, original rendered illustrations
 +and OpenP2000's own ring emblem (no car maker's logo). [Asset sources and generation
- prompts](../native/crates/livi-ui/ui/assets/README.md) document their provenance.
- It is not a BMW product and does not include BMW software, maps or ConnectedDrive
- services. The fonts and illustrations are close adaptations, not extracted OEM assets.
-@@ -27,15 +27,13 @@ services. The fonts and illustrations are close adaptations, not extracted OEM a
- | Connected Apps | Phone projection | CarPlay/Android Auto provided by the existing projection backend |
- | Settings | Native settings | Existing display, sound, connections and system pages |
- 
--The first page displays live phone/media state where available. The second page
--uses a rendered E90 M3 sedan illustration. Communication shows the local calendar
++prompts](../native/crates/livi-ui/ui/assets/README.md) document their provenance.
++It is not a BMW product and does not include BMW software, maps or ConnectedDrive
++services. The fonts and illustrations are close adaptations, not extracted OEM assets.
++
++## Menu mapping
++
++| Tile | Existing destination | Boundary |
++| --- | --- | --- |
++| Media/Radio | Native media player | Follows configured media availability; radio needs a supported receiver |
++| Communication | Mobile devices | Phone management; calls and messaging remain phone features |
++| Navigation | Tap opens phone navigation | The live map preview was dropped in the rebase onto LIVI 6f08c8c8 (2026-12-10); the globe is shown |
++| My Vehicle | Vehicle settings/readings | Vehicle configuration is not confirmation of physical OEM control |
++| Connected Apps | Phone projection | CarPlay/Android Auto provided by the existing projection backend |
++| Settings | Native settings | Existing display, sound, connections and system pages |
++
 +The first page displays live phone/media state where available. Communication shows the local calendar
- date; the navigation globe is the fallback for the live map preview. No sample speeds, fuel levels,
- service status or vehicle alerts are presented as live data.
- 
--![Home, page one — synthetic preview data](media/openp2000-home.png)
--![Home, page two — synthetic preview data](media/openp2000-home2.png)
--![Native settings — synthetic preview data](media/openp2000-settings.png)
--![Native media — synthetic preview data](media/openp2000-media.png)
++date; the navigation tile shows the globe. No sample speeds, fuel levels,
++service status or vehicle alerts are presented as live data.
++
 +![Home — simulator frame, no phone connected](media/openp2000-sim-home.png)
 +![Native settings — simulator frame](media/openp2000-sim-settings.png)
 +![Native media — simulator frame](media/openp2000-sim-media.png)
- 
- ## Input and projection
- 
-@@ -44,7 +42,7 @@ strip and spring snap/rebound. Short drags spring back, fast flicks can change
- pages, and the first/last page resist overscrolling without wrapping. The side
- arrows and controller navigation use the same spring transition. Recognized
- drags cancel tile taps, including vertical drags and swipes starting on the map.
--The BMW roundel returns to Home;
++
++## Input and projection
++
++Touch opens tiles; horizontal swipes move between Home pages with a finger-driven
++strip and spring snap/rebound. Short drags spring back, fast flicks can change
++pages, and the first/last page resist overscrolling without wrapping. The side
++arrows and controller navigation use the same spring transition. Recognized
++drags cancel tile taps, including vertical drags and swipes starting on the map.
 +The emblem returns to Home;
- on Home it toggles the native navigation menu. The permanent icon rail and large
- launcher title have been removed. Existing keyboard/controller focus
- navigates all six tiles, switching the visible page with focus. The Home key
-@@ -102,7 +100,7 @@ cargo run --manifest-path native/Cargo.toml -p livi-ui --example openp2000_previ
- ```
- 
- `check` dispatches actual pointer events into the Slint components and verifies
--all six tile callbacks, paging, disabled-media handling, BMW roundel Home/menu
++on Home it toggles the native navigation menu. The permanent icon rail and large
++launcher title have been removed. Existing keyboard/controller focus
++navigates all six tiles, switching the visible page with focus. The Home key
++opens the launcher when unbound, and top-level native Back returns to it.
++Nested settings, editing, configured shortcuts and active phone input keep their
++existing ownership. CAN/iDrive hardware integration remains a separate lane.
++
++At 1600×600, media transport controls have 96px touch targets and a 108px
++play/pause target, with visible graphite buttons and larger glyphs. The seek bar
++accepts scrubbing across a broad touch band, independently of its thin visual
++line. Phone/DAB selectors, DAB transport/favorite, settings actions/toggles and
++native menu icons also have larger targets. Compact layouts retain separated
++controls, and disabled actions remain inactive. Native pointer checks measure
++actual hit regions and their corners rather than only inspecting drawn sizes.
++
++The default idle root page opens Home. The root page of an active phone opens
++projection; `/projection` explicitly opens it without a phone, and `/home`
++explicitly opens OpenP2000. Streaming projection continues to fill the display,
++with no OpenP2000 header or sidebar overlay and unchanged normalized touch mapping.
++
++Home could display CarPlay's secondary instrument-cluster map stream inside the
++Navigation tile (dropped, see below). The native tile opens only after the compositor confirms a
++correctly sized video buffer for its current placement; paging, menus, disconnect
++and resizing restore the fallback. During dragging and spring settling, the
++native fallback covers the map until the tiles are stationary and video is ready.
++Tapping it opens full-screen phone navigation.
++The map preview described here was dropped in the rebase onto LIVI 6f08c8c8 (2026-12-10); see
++[the record of its implementation](OPENP2000_MAP_PREVIEW.md).
++
++## Branding and compatibility
++
++Visible application titles, package display names, README and About use OpenP2000.
++Internal `livi-*` crate names, `LIVI` executable/package filenames, config paths,
++services, protocol names and paired wireless identities are retained so the
++working Pi is not migrated implicitly. The GitHub repository is still
++`gozmanyoni/LIVI`; this change does not rename the hosted repository.
++The phone-facing UI label defaults to OpenP2000 for new configurations; existing
++saved names and custom labels are preserved.
++
++Upstream copyright and NOTICE attribution remain. Custom theme colors are
++retained. ID6 header/list materials use a dark red selection with warm orange
++edges. Day mode remains available with legible selected text.
++
++## Verification and deployment
++
++The `openp2000_preview` example renders the actual Slint components using the
++existing software renderer, with synthetic media/settings data and no Pi, core,
++network or authentication access. Generated screenshots are development fixtures,
++not evidence of vehicle integration or hardware performance.
++
++```sh
++cargo run --manifest-path native/Cargo.toml -p livi-ui --example openp2000_preview -- home /tmp/openp2000-home.png 1600 600
++cargo run --manifest-path native/Cargo.toml -p livi-ui --example openp2000_preview -- home2 /tmp/openp2000-home2.png 1600 600
++cargo run --manifest-path native/Cargo.toml -p livi-ui --example openp2000_preview -- settings /tmp/openp2000-settings.png 1600 600
++cargo run --manifest-path native/Cargo.toml -p livi-ui --example openp2000_preview -- check
++```
++
++`check` dispatches actual pointer events into the Slint components and verifies
 +all six tile callbacks, paging, disabled-media handling, emblem Home/menu
- operation and full-screen normalized
- CarPlay touches. It does not establish physical touch or phone interoperability.
- It also advances a deterministic native animation clock to verify drag tracking,
++operation and full-screen normalized
++CarPlay touches. It does not establish physical touch or phone interoperability.
++It also advances a deterministic native animation clock to verify drag tracking,
++flick/distance paging, spring overshoot, edge resistance, interrupted/cancelled
++gestures, resizing and map opacity throughout motion. `swipe-demo OUTPUT_DIR`
++exports actual native animation frames for visual review.
++
++On the development Mac, the pinned Linux ARM64 environment and dependencies are
++retained in a local Docker image/cache. From this repository root:
++
++```sh
++docker run --rm --network none --platform linux/arm64 \
++  -v "$PWD:/src" \
++  -v /private/tmp/livi-core-pi5-build/cargo:/cargo \
++  -v /private/tmp/livi-core-pi5-build/rustup:/rustup \
++  -v /private/tmp/livi-core-pi5-build/target:/target \
++  -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e CARGO_TARGET_DIR=/target \
++  -w /src opennbt-ui-verify:local \
++  cargo run --manifest-path native/Cargo.toml -p livi-ui \
++  --example openp2000_preview --offline --locked -- check
++```
++
++This local image and cache are not distributed by Git. Normal native build
++prerequisites apply on a new development machine.
++
++The new launcher and idle-phone labels are currently English. Existing settings
++translations and custom color overrides remain available.
++
++Keep experimental UI binaries separate from retained ARM64 image overrides.
++Deployment needs a separate build/install, rollback to the retained binaries,
++and physical display/touch/CarPlay checks. This source change does not alter the
++working Pi or rebuild its private image.
+diff --git a/docs/OPENP2000_MAP_PREVIEW.md b/docs/OPENP2000_MAP_PREVIEW.md
+new file mode 100644
+index 00000000..32a2545c
+--- /dev/null
++++ b/docs/OPENP2000_MAP_PREVIEW.md
+@@ -0,0 +1,111 @@
++# OpenP2000 Navigation tile video
++
++_Dropped on 2026-12-10 in the rebase onto LIVI 6f08c8c8: the map preview and `carPlayNavTile`
++are no longer in the code. Kept as the record of what was built and checked on the Pi._
++
++The Home Navigation tile can show the existing CarPlay secondary
++instrument-cluster map video behind the native Slint interface. This uses the
++existing CarPlay display/stream implementation; it does not implement CarPlay
++Ultra or a local navigation engine. Apple Maps on the target iPhone remains the
++first physical acceptance target. The user confirmed live secondary map video
++projects on the Pi; other navigation applications remain unverified.
++
++## Behavior
++
++- `carPlayNavTile` defaults to `true`, including when loading an older config.
++  The secondary CarPlay display is advertised even if dashboard screens are off.
++  Changing this option requires Apply/reconnecting the CarPlay session.
++- Home page one reports the Navigation body rectangle in normalized content
++  coordinates. The core requests the secondary stream only for an active CarPlay
++  phone while the native Home tile is visible. Existing dashboard demand still
++  works independently; Android Auto demand is unchanged.
++- The compositor fills and clips the map inside that rectangle using a centered,
++  aspect-preserving crop. Existing `clusterWidth`/`clusterHeight` defaults remain
++  1280×720. A wide source loses its outer sides in the taller preview, rather than
++  leaving blank bands above/below it. Full-screen projection and physical
++  dashboards retain their original fit; tap the tile for the complete map.
++- Slint leaves the tile body transparent only after a matching buffer is
++  committed for the confirmed placement. The tile header, selection border and
++  adjacent tiles remain native and opaque. Before readiness, during resize, on
++  disconnect or with the feature disabled, the globe fallback covers the body.
++- Tapping the tile requests full-screen projection and phone navigation in a
++  single ordered core operation. The tile itself does not forward map gestures.
++  Full-screen CarPlay touch mapping remains unchanged.
++- CarPlay playback video belongs to full-screen projection. Returning to native
++  menus hides its picture without stopping playback or changing the vehicle's
++  playback permission. Its higher video layer cannot show through the Navigation
++  cutout; the compositor also reserves an explicitly placed map's output against
++  delayed playback visibility commands.
++
++## Implementation
++
++`livi-core-proto` carries the viewport and readiness state. Each UI connection
++owns a preview lease, so an old connection's cleanup cannot clear a newer UI's
++request. Projection owns placement and secondary-stream demand; services mirrors
++visibility. The UI checks exact confirmed geometry as well as readiness, including
++the redraw before a deferred resize callback reaches the core.
++
++`livi-media` sends normalized `videobox` commands independently of source crop
++configuration. Readiness is invalidated synchronously when placement or ownership
++changes. Per-tag generations on control commands and readiness replies reject
++stale acknowledgments across rapid changes; socket epochs reject replies from
++old connections. The compositor requires the configured logical buffer size and
++clips the video render elements to the destination. Readiness means a committed
++buffer, not proof of physical scanout or a usable route from the phone.
++
++## Candidate build and rollback
++
++Fresh image builds must package all three matching components using
++`rust-toolchain.toml`:
++
++- `LIVI` (`livi-ui`)
++- `livi-core`
++- `livi-compositor`
++
++Keep each candidate separate from retained images and binaries. The current
++image helper's core/compositor overrides alone are insufficient: its candidate
++must also include the rebuilt UI. No authentication, Wi-Fi, EEPROM, CAN or MOST
++changes are part of this feature. The GStreamer host protocol is unchanged.
++
++The first flashed candidate contained the live preview with aspect-fit bands.
++The subsequent tile-fill and larger-touch-control revision changes the UI and
++compositor only. Updating those binaries on the existing Pi preserves phone
++pairing and receiver identity; reflashing a clean image resets them.
++
++To disable the tile stream, set `carPlayNavTile` to `false`, Apply and reconnect
++the phone. Existing configured dashboards may still request the secondary
++display. Full rollback restores the retained matching binaries/image and config.
++
++## Physical acceptance checklist
++
++1. Boot the separate candidate and verify Home layout, normal projection, touch
++   and OEM audio before testing the map.
++2. Connect the iPhone, start Apple Maps navigation, then return to OpenP2000 Home.
++   Confirm the Navigation body shows real changing map video and stays clipped
++   within the native tile. An active connection alone may not produce map video.
++3. Page away/back and open/close the native menu. Verify the fallback appears
++   until the stream is ready, with no leaked full-screen video behind other pages.
++4. Tap Navigation and verify phone navigation opens full screen. Return Home;
++   verify selection and input still work. Check call/projection interruptions.
++5. Disconnect/reconnect and switch phones repeatedly. Verify no stale map remains,
++   no wrong-phone preview appears and full-screen CarPlay recovers normally.
++6. Test `carPlayNavTile: false`, Apply/reconnect, then restore it. Retain startup
++   and reconnection observations without collecting identifying captures.
++
++Anonymous Wayland video windows retain the upstream FIFO claim association.
++Generation checks retire known old surfaces, but cannot prove ownership of a
++window that arrives late after its claim was cancelled. Rapid phone switching
++before window creation therefore remains an explicit hardware acceptance case.
++
++Container tests and Slint software-renderer checks cover configuration migration,
++lease ownership, stream demand, navigation ordering, clipping, readiness,
++disconnect/reconnect and immediate resize fallback. They do not establish iPhone
++interoperability, Pi DRM scanout or hardware performance.
++
++Playback isolation regression checks exercise default-hidden video startup,
++Home/full-screen transitions, permission changes, a delayed window claim and
++continued player control without a URL restart. State-follower tests also cover
++camera/dashboard transitions. Compositor checks reserve the map output before
++its first buffer and restore playback after tile placement is cleared. On the
++Pi, repeat the playback-start → native Home → full-screen CarPlay sequence while
++navigation is active, including playback stop/restart and reconnect.
+diff --git a/docs/P2000_SIMULATOR.md b/docs/P2000_SIMULATOR.md
+new file mode 100644
+index 00000000..165d69d9
+--- /dev/null
++++ b/docs/P2000_SIMULATOR.md
+@@ -0,0 +1,95 @@
++> Exploratory branch only. This prototype is separate from the P2000 main branch and firmware builds.
++
++# OpenP2000 first simulator build
++
++OpenP2000 now has an actual ARM32 Rust/Slint UI running in the disposable P2000
++firmware simulator at **1280×480**, the requested wide BMW CIC target. Its
++shared H.264 ingress accepts CarPlay AVCC and Android Auto Annex-B. The
++original-kernel decoder adapter is implemented and compiled against the retained
++ARM libraries; actual ARK decoding and connected-phone operation remain untested.
++
++## Source and outputs
++
++The isolated local fork is `.local/mrlivi`, branch `codex/mrlivi-p2000`, based on
++the native Rust/Slint OpenP2000/LIVI source at
++`1041ca40a7297ec76c5510e022dd09302db5b4a1` from
++`<workspace>/PiMost/LIVI`. The original working fork and Pi
++installation were not changed. Notices and upstream attribution remain intact.
++
++| Output | Role |
++| --- | --- |
++| `.local/mrlivi-build/artifacts/openp2000-ui-armv7` | Optimized static ARM32 Slint UI, using embedded artwork/fonts and Linux framebuffer input/rendering glue. |
++| `.local/mrlivi-build/artifacts/openp2000-h264-armv7` | GNU ARM32 video ingress and legacy decoder adapter, linked against the original glibc interface. |
++| `platform/p2000/` | Reproducible build, old-runtime compatibility, H.264 replay and disposable VM/viewer tooling. |
++| `validation/mrlivi/` | Ignored screenshots, encoded fixtures and detailed simulator/test artifacts. |
++| [Compact evidence](evidence/openp2000.json) | Source/binary identities, passing checks and qualification limits. |
++
++The default firmware, vendor kernel, SSH provisioning and physical unit have
++not been modified. The simulator uses its existing generic ARM64 kernel with
++ARM32 compatibility; it does not boot or replace the physical Linux 3.4 kernel.
++
++## What works in this build
++
++The UI uses the real inherited Slint screens and native key-decision/settings
++models, without the desktop windowing backend. D-pad press and release events
++pass through Slint into focus, paging, menus, nested settings and Back/Home.
++Checks cover held Select, repeated enter/back cycles and rendered focus changes.
++The native Linux framebuffer backend honors channel layout, row stride and
++visible offsets for 16/24/32-bit packed truecolor modes.
++
++Settings in this standalone simulator use local transient state. Backend actions
++are recorded as unavailable rather than commanding the vehicle or networking.
++The UI keeps the phone disconnected. Replay controls display a labelled frame
++decoded from the synthetic H.264 fixture; they do not represent a phone session.
++
++The video crate handles AVCC length widths, SPS/PPS setup, Annex-B validation,
++IDR recovery and bounded ownership/backpressure. Presentation/reference holds
++are tracked independently. CarPlay and AA fixture paths decode to identical
++pixels for twelve 1280×480 frames using FFmpeg software replay.
++
++The real legacy adapter pins `libmfc.so`, uses the recovered 12-byte DWL input
++and 92-byte output ABI, and submits physical YUV addresses using the original
++framebuffer command. It requires GNU ARM32, the actual ARK driver/devices and
++explicit exclusive ownership. Its presentation API requires an already configured
++video layer and a valid scanout lifetime. It is not an asynchronous zero-copy
++pipeline qualified on hardware: one compressed-input copy remains, and actual
++display completion must be established before pipelining buffers.
++
++## Build and preview
++
++Use the already prepared `mrlivi-builder:0.1` container and isolated pinned Rust
++cache. The base container is the existing `opennbt-ui-verify:local` environment;
++the extra tools are an ARM32 compiler, QEMU and FFmpeg. No new upstream Rust
++package was added: existing Slint/font/image package features were selected.
++
++```sh
++export OPENP2000_P2000_REPO="<P2000 repository>"
++rtk proxy sh platform/p2000/build.sh ui
++rtk proxy sh platform/p2000/build.sh video
++rtk proxy sh platform/p2000/build.sh tests
++rtk proxy python3 platform/p2000/simulator.py \
++  --binary "$OPENP2000_P2000_REPO/.local/mrlivi-build/artifacts/openp2000-ui-armv7" \
++  --output "$OPENP2000_P2000_REPO/validation/mrlivi/new-viewer" --port 8770
++```
++
++The viewer requires the generated replay fixture directory beside its executable.
++See [tool instructions](../platform/p2000/README.md) for fixture generation and cache
++setup. Select a fresh VM output directory; do not overwrite retained runs.
++
++The viewer is localhost-only and exposes D-pad/keyboard controls plus clearly
++labelled replay buttons. It validates the UI's actual ARM32 ELF header and input
++hashes. The QEMU-only display initializer refuses physical ARK framebuffers.
++Source rootfs is a read-only UBI lower layer with a disposable RAM overlay.
++
++## Remaining implementation and hardware work
++
++The complete LIVI phone/core runtime is not yet wired into this standalone UI
++executable. Connect native CarPlay/AA lifecycle, authentication, transport and
++audio to the ARK media backend, then integrate the real MCU/controller adapter
++and vehicle/reversing handoffs. No live phone session was established by these
++tests. Source feasibility is separate from delivered behavior.
++
++The VM cannot emulate the Hantro ASIC, ARK scanout or physical RAM/CPU limits.
++Actual decoder output, buffer/cache/latch behavior, audio coexistence, wireless
++connections and cold boot need the unit. No 60 FPS, zero-copy end-to-end,
++performance improvement or hardware-ready firmware release is claimed.
 diff --git a/docs/SESSION_HANDOFF.md b/docs/SESSION_HANDOFF.md
-index b5d1da53..5a2fef29 100644
---- a/docs/SESSION_HANDOFF.md
+new file mode 100644
+index 00000000..34c0bcbf
+--- /dev/null
 +++ b/docs/SESSION_HANDOFF.md
-@@ -107,7 +107,7 @@ drawer/page changes, disabled-tile swipes, resizing, map opacity and existing
- media/settings/full-screen projection checks. Strict Clippy and formatting/diff
- checks passed. A deterministic native clock drives the tests and `swipe-demo`
- frame export. Settled/motion screenshots at 1600×600 and compact/day renders
--received visual verdict98/pass. `docs/media/openp2000-home-swipe.gif` is a synthetic
+@@ -0,0 +1,570 @@
++# Session handoff — updated 2026-10-31
++
++_Naming note: the project was called OpenNBT, then OpenMMI, and is now OpenP2000. Section headings and links to renamed files use the current name; the record itself is kept as written._
++
++## User-accepted OpenP2000 revision — 2026-10-31
++
++After the combined `20261031-video-isolation` runtime update, the user confirmed
++that all of the changes work well and requested merging the OpenNBT branch into
++`main`. This accepts the tested swipe/spring interaction, map tile fit, larger
++touch controls and map/playback isolation on the current Pi/phone setup.
++The source below is the same native source fingerprint as that installed build.
++Keep the recorded rollback binaries and private image/auth/pairing artifacts
++outside Git. This acceptance does not establish long-term reconnect reliability,
++rapid phone handover, unrelated BMW/MOST features or other device compatibility.
++
++## Navigation tile isolation from CarPlay playback — 2026-10-31
++
++The user reports that starting CarPlay video replaces the map inside Navigation.
++Source tracing shows separate inputs: maps use the secondary cluster receiver,
++while URL playback uses the `video` plane. Playback intentionally ranks above
++the map, but previously stayed visible behind native Home and showed through its
++transparent map cutout. This is a presentation defect, not evidence of mixed
++phone video streams.
++
++Changed `livi-media/src/planes.rs`, `livi-core/src/services.rs` and
++`livi-compositor/src/render.rs`. Services now shares the playback plane with
++CarPlay and presents its picture only while `front.main == Projection`. A
++default-hidden presentation gate intersects the existing parked-video allowance;
++mutex-serialized state/commands and rechecking after an asynchronous claim prevent
++late starts/allowance changes from restoring old visibility. Hiding the picture
++does not stop the URL, alter playback permission or stop the map. The compositor
++also suppresses playback on an output with an explicitly placed `cluster-main`
++map, covering the independent state/placement command handoff before a first map
++buffer. Camera layering and full-screen video rank are unchanged.
++
++403 affected-crate tests pass: 324 core, 37 media and 42 compositor. New checks
++exercise default-hidden startup, allowance/presentation independence, playback
++continuation without URL restart, delayed claims, Home/Projection/Camera/Cluster
++state transitions and compositor reservation/clearing. Focused independent source
++review found no blocker. Strict all-target Clippy with warnings denied, pinned
++formatting and diff checks pass. Matching optimized ARM64 binaries were built;
++the native source fingerprint stayed unchanged across the build. These are ARM64
++container checks, not physical Pi/phone
++acceptance. Repeat video start/stop/restart while navigating, return Home and
++re-enter full-screen CarPlay, then reconnect the phone on the Pi.
++
++**Installed on the Pi:** after the user unlocked the Mac, native System Settings
++confirmed the original Wi-Fi before and after the temporary Pi connection. The
++guarded transaction replaced UI, core and compositor together, verified hashes
++and required the same three runtime processes/executable paths to remain stable
++for at least three seconds. Receiver identity, authentication, config and phone
++pairings were retained. No reflash was performed. The UI includes swipe paging
++and the map/video isolation fix. The user subsequently confirmed the combined
++changes work well; see the acceptance record above.
++
++The private three-binary updater is `.cache/opennbt-video-isolation/`; all 16
++transaction/rollback tests pass, including rejection of a changed/corrupt core and
++restoration after a partial core installation. An independent source review and
++all 87 Pi helper tests pass. Backup is
++`/opt/LIVI/.opennbt-backups/20261031-video-isolation`; the older touch-fit backup
++remains intact. Rollback stops the kiosk, restores **all three** saved binaries to
++their original paths, then starts it, retaining current config/auth/phone data.
++The earlier UI/compositor-only updater must not be used for this revision.
++
++Built candidate: `dist/opennbt-pi5/20261031-video-isolation/`, with a build-only
++manifest and source fingerprint. SHA-256: UI
++`e4745cec96e2dc63913a1eb684cba3fb9506b8c4be99334c28ee2a82f09dfb00`, core
++`51b10ad028800bd7e36c4f4e891cfb5759ccb633c14a82d72b6bc19d221a6aee`, compositor
++`216f6899e8fe0b7bb18c11019b228aeeb256e4404c68174744d9fea74b12e89a`.
++The package manifests record the installed state. Private installation evidence is
++`dist/opennbt-video-isolation-updates/20261031-183008/transaction.json`.
++CLI Wi-Fi reporting again returned false despite successful restoration; native
++System Settings confirmed the original network Connected, recorded separately
++in the private summary. The original SD image remains older than this runtime.
++
++## Home touch swipe and spring paging — 2026-10-31
++
++The user requested horizontal swiping and a springy transition for the two Home
++tile sets. Source now uses the pinned toolkit's native `SwipeGestureHandler` and
++spring animation; no dependency or compositor/core change was needed.
++
++Changed files are UI `home.slint`, `app.slint` and
++`examples/openp2000_preview.rs`, plus design documentation/previews. A stable strip
++replaces page-dependent tile identities. It follows the finger, supports distance
++and recent flick-velocity paging, resists the two end stops and springs into place.
++Arrows/controller selection use the same motion. All four gesture directions are
++recognized so vertical drags cancel taps without paging. Native recognition also
++cancels an already-held tile press; swiping the map cannot open navigation.
++
++Map projection demand and the transparent hole close throughout dragging and
++settling. Stationary confirmed video can reopen afterward. Drawer/page exit and
++resize explicitly cancel input; interrupted springs retain their visible pose,
++including edge overshoot. The left gutter uses an explicitly positioned backdrop
++mask, preserving the original settled layout.
++
++Keep `target-slide`'s explicit floating-point conditional: the pinned Slint Rust
++generator inlined a raw `-current-page` integer through a ternary and truncated
++fractional movement. Native rendered tracking checks caught it. Edge capture also
++inverts existing resistance before applying new drag, avoiding a jump when a
++finger catches overshoot. Both regressions are protected by actual input/motion
++checks; temporary diagnostics were removed.
++
++Verification: 9 UI + 90 UI-model tests passed. Final native pointer/render tests
++pass small-jitter taps, slow rebound, fast flicks, real spring overshoot, both end
++stops, grabbing a running/overshooting spring, vertical/exit cancellation,
++drawer/page changes, disabled-tile swipes, resizing, map opacity and existing
++media/settings/full-screen projection checks. Strict Clippy and formatting/diff
++checks passed. A deterministic native clock drives the tests and `swipe-demo`
++frame export. Settled/motion screenshots at 1600×600 and compact/day renders
 +received visual verdict98/pass. `docs/media/openp2000-home-swipe.gif` (since removed with the maker's logo it showed) was a synthetic
- native animation preview, not a Pi/phone capture.
- 
- Optimized UI SHA-256:
++native animation preview, not a Pi/phone capture.
++
++Optimized UI SHA-256:
++`e4745cec96e2dc63913a1eb684cba3fb9506b8c4be99334c28ee2a82f09dfb00`.
++The guarded package is `dist/opennbt-pi5/20261031-home-swipe/`; it carries the
++unchanged touch-fit compositor and pins the existing core. The reusable private
++updater supports a distinct validated backup revision; all 13 fake-root
++transaction/rollback tests pass. Planned backup is
++`/opt/LIVI/.opennbt-backups/20261031-home-swipe`; the earlier touch-fit backup must
++remain intact.
++
++The Mac initially locked before Wi-Fi verification. After the user unlocked it,
++this exact UI binary was installed as part of the newer three-binary
++`20261031-video-isolation` transaction above. The standalone `home-swipe` package
++was never installed and is superseded; do not deploy its older compositor/core
++combination. The localhost preview also runs this release UI on Home.
++The user subsequently confirmed the combined changes work well on the Pi.
++
++## Map tile fill and touch controls revision — 2026-10-31
++
++The user confirms the secondary map really projects on the Pi. The first
++candidate left blank bands above/below its wide source in the tall tile; media
++controls were also too small on the physical display.
++
++Changed source: compositor `layout.rs`; UI `media.slint`, `media_parts.slint`,
++`dab.slint`, `theme.slint`, settings `metrics.slint`/`actions.slint`/`controls.slint`/
++`row.slint`, and the native preview example. The shared settings touch metric
++keeps action, toggle and trailing-tool targets aligned instead of separate sizes.
++
++- Only explicit `cluster-main` tile placement now uses centered, aspect-preserving
++  cover, clipped by the existing renderer. Other/full-screen projection and
++  physical dashboards retain contain behavior. Excess map edges are cropped in
++  the preview; tapping still opens full-screen navigation. Source geometry is
++  validated before constructing constrained Smithay geometry.
++- At the native preview size, phone/DAB transport targets are 96px, play/pause is
++  108px, seek has a broad independent hit band and larger time/handle graphics,
++  and source selectors are larger. Shared settings actions/toggles/tool buttons,
++  header controls and native menu icons also have larger touch regions.
++- Graphite button surfaces and burgundy focus styling remain, with light glyphs
++  readable in both dark and day mode. Compact/narrow layouts were rendered.
++
++Verification: 41 compositor tests, 9 UI tests and 90 UI-model tests passed (140).
++Actual native Slint pointer checks pass transport corners at 1600/800/320 widths,
++seek-band/disabled behavior, source/DAB controls, settings action/toggle/tool/header
++corners, existing map readiness/fallback and full-screen normalized CarPlay touch.
++Strict touched-package Clippy with all targets/warnings denied passed. Visual
++verdict96/pass and synthetic screenshots are recorded locally under
++`.omx/state/opennbt-media-touch/`, `.omx/state/opennbt-touch-fit/` and
++`.cache/opennbt-touch-fit/`. Updated media/settings screenshots replace the
++documentation previews. No dependencies or phone/network/auth configuration were
++changed by this source revision.
++
++The optimized in-place UI/compositor update **was installed on the Pi**. The
++existing core matched its expected hash and was retained. The private updater
++verified expected current/new hashes and ARM64
++architecture, retains both previous binaries, atomically installs verified copies
++and requires stable runtime processes before success. Eleven fake-root update
++tests cover success, refusal, copy/start/stop failure and crash-loop handling.
++Installed UI SHA-256:
++`e56b78528d183bd9897ef7dc275771ecfb9696cd2a503c5423696876ec4f6e22`.
++Installed compositor SHA-256:
++`376e4c6b85ad18bd7e2b7553b440609aeb17f06f0924215f2c707fe5fb217d01`.
++Both previous binaries and the manifest remain at
++`/opt/LIVI/.opennbt-backups/20261031-touch-fit`. No configuration, authentication,
++pairing or vehicle-service files were replaced. The independent Pi AP stayed up;
++Mac Wi-Fi restoration was verified in System Settings after the CLI again could
++not confirm it. The existing localhost preview now runs this release UI and opens
++Media. Private package/transaction evidence is under
++`dist/opennbt-pi5/20261031-touch-fit/` and
++`dist/opennbt-touch-fit-updates/20261031-171659/`.
++
++Rollback restores **both** saved binaries to their original UI/compositor paths
++with the kiosk stopped, then starts the kiosk; retain the unchanged core and
++current phone/config data. The first flashed SD image was deliberately preserved
++and does not include this later runtime update. Physical map fit/touch comfort and
++phone reconnection after the update still require user confirmation; stable
++process checks do not prove those outcomes.
++
++## First candidate Pi trial: Bluetooth and CarPlay working — 2026-10-31
++
++The user confirms the OpenNBT candidate boots and, after the phone-side reset
++below, **Bluetooth and CarPlay now work**. Initial pairing failed without a
++displayed code even though the iPhone saw `LIVI-Pi5` under Other Devices.
++
++Read-only SSH diagnostics over the existing Pi AP confirmed active kiosk,
++Bluetooth and AP services; `hci0` is powered, discoverable, pairable and unblocked.
++The helper starts its BlueZ profile, imported authentication backend and CarPlay
++listener without a startup error. No new auth/network configuration was applied.
++The Mac's original Wi-Fi was verified restored through System Settings; CLI SSID
++reporting is hidden and incorrectly reported restoration as unverified.
++
++A controlled restart of only `livi-kiosk.service` retained the independent AP and
++did not resolve pairing. A bounded Bluetooth capture shows successful ACL
++connection and service discovery, then IO capability exchange and local User
++Confirmation Reply success. About 30 seconds later, Simple Pairing Complete fails
++with authentication status `0x05`, followed by disconnect reason `0x10` (Connection
++Accept Timeout Exceeded). This is before CarPlay/iAP session negotiation; it does
++not establish a secondary-video defect or prove which peer caused the timeout.
++No owned diagnostic monitor remained after the bounded capture.
++
++The fresh image omits phone pairings while retaining the `LIVI-Pi5` name.
++The user reports that the Pi service restart alone still failed, but removing
++the old receiver under iPhone Settings → General → CarPlay, restarting the iPhone
++and pairing again resolved it: “Bluetooth and CarPlay now work.” This supports
++stale phone-side pairing/receiver state as the cause; the individual effect of
++forgetting versus restarting was not isolated. No runtime rollback or application
++code change was needed. Retained comparison binaries were prepared locally but
++were never deployed.
++
++Physical boot, Bluetooth/CarPlay connectivity and live map video inside the Home
++Navigation tile are user-confirmed for this candidate. The user reported map
++letterboxing and undersized touch controls, addressed by the subsequent source
++revision above. Touch/audio details, reconnection reliability and rapid phone
++handover still need explicit acceptance checks.
++
++Private raw diagnostics live under `dist/opennbt-connectivity/`; they contain
++identifiers and must not be published. Local scripts and redacted summaries are
++under `.cache/opennbt-connectivity-20261031/` and the private report folders.
++The first capture hit its SSH timeout; the second used line buffering and a hard
++termination deadline and completed, including an empty monitor cleanup check.
++
++## OpenP2000 SD candidate flashed and verified — 2026-10-31
++
++At the user's request, built optimized ARM64 `LIVI`, `livi-core` and
++`livi-compositor` from the current local `codex/opennbt-id6` source with the pinned
++toolchain. The recorded native source fingerprint stayed unchanged during build.
++Candidate-only inputs and scripts are under `.cache/opennbt-flash-20261031/`;
++the retained image and native overrides were not modified.
++
++Private candidate:
++`dist/opennbt-pi5/20261031-map-tile/OpenNBT-Pi5-10.2.0-map-tile.img` (6 GiB).
++SHA-256: `8bd5666bfd02c18ed11eb8c2757d6aa8d7819fd87b77b7f8119efbe8f5fc2524`.
++Its manifest records the exact local source and three installed binary hashes.
++Only those binaries replace files in a separate copy of the retained image;
++existing boot, network and approved authentication configuration is preserved.
++The map preview is enabled by the backward-compatible config default.
++
++The baseline compressed checksum and its complete uncompressed contents matched.
++All 44 offline runtime/image checks, installed binary comparisons, ext4/FAT checks
++and all 87 Pi helper tests passed. Flash-target guards were checked against the
++identified external removable 31.9 GB ALOGIC SD card and tested to reject missing
++safety fields. The narrow local helper writes only that card, compares all 6 GiB
++of image bytes, then ejects it; `--check` performs no disk writes.
++
++The first raw-device attempt obtained administrator authentication but macOS
++denied opening `/dev/rdisk9` (`Operation not permitted`), before writing any data.
++That failure is recorded separately as `flash-raw-attempt-failed.json`.
++The same validated candidate was successfully written through installed Raspberry
++Pi Imager v2.0.12 to the identified ALOGIC 31.9 GB SD card, with no OS
++customization. Verification was left enabled and observed through 100%, followed
++by **Write complete!** and confirmation that the card was automatically ejected
++and safe to remove. `flash-status.json`, `imager-completion.txt` and the candidate
++manifest record this successful flash separately from the first failed attempt.
++Subsequent physical boot and Bluetooth/CarPlay connectivity were user-confirmed
++after the phone-side reset described above. Live iPhone map delivery inside the
++native tile was subsequently confirmed, with letterboxing on this first image.
++
++## OpenP2000 Navigation tile video source — 2026-10-31
++
++The local `codex/opennbt-id6` source now wires the existing CarPlay secondary
++instrument-cluster map stream into the Home Navigation tile. See
++[OPENP2000_MAP_PREVIEW.md](OPENP2000_MAP_PREVIEW.md) for behavior, implementation,
++candidate build requirements, rollback and physical acceptance checks.
++
++- `carPlayNavTile` defaults on, including older configs. Secondary display
++  advertisement no longer requires an enabled dashboard. Apply/reconnect is
++  required when changing it; false is the feature opt-out.
++- UI-owned normalized geometry drives stream demand and compositor placement.
++  The native globe covers the tile until a current, correctly sized buffer is
++  committed. Headers/borders remain native. Paging, menus, resize, stream loss
++  and phone changes restore fallback; retired surfaces cannot regain readiness.
++- Per-connection preview leases and per-tag control generations protect newer
++  requests from stale cleanup/acknowledgments. An active pending claim follows
++  resize while retaining its original binding acknowledgment token.
++- Tapping Navigation opens full-screen phone navigation with ordered core state
++  changes, avoiding a later Home request overwriting the Maps request. Existing
++  full-screen touch and dashboard behavior are retained.
++
++Pinned Linux ARM64 verification: **532 tests passed** across core (323),
++compositor (36), media (35), protocol/config (39), UI (9), UI-model (90) and
++core-client (0). Tests include stale ownership/commands/readiness, pending-window
++resize, map demand and navigation ordering. This source uses the existing
++CarPlay stream implementation; it does not establish CarPlay Ultra support.
++Strict Clippy (`--all-targets -- -D warnings`), pinned formatting and diff checks
++passed. The native `openp2000_preview check` passed alpha-cutout/opaque-fallback,
++page/menu/disabled-demand, immediate resize and pointer/full-screen touch checks.
++The checked RGBA preview is a transparent video cutout, not an iPhone map capture.
++
++No Pi, SD card, retained binary/image, authentication or vehicle service was
++changed. The currently running browser preview uses older local binaries. The
++next separate candidate must include rebuilt **LIVI UI, livi-core and
++livi-compositor**; existing core/compositor image overrides alone are insufficient.
++Container buffers/renderer checks do not prove phone map delivery or Pi scanout.
++Anonymous video-window association retains an upstream late-window limitation;
++rapid phone handover before the first frame needs explicit physical testing.
++
++## ID6 visual fidelity revision — 2026-10-31
++
++The user requested a closer NBT Evo ID6 appearance after reviewing the first
++skin. The current local `codex/opennbt-id6` changes now include:
++
++- A compact status strip with the 1997–2020 BMW roundel, M3 identity and actual
++  time; the former permanent sidebar and large Main menu heading are gone.
++- Three separate glass-header tiles plus a clipped preview of the next tile,
++  graphite materials and dark red/burgundy selection with warm edge highlights.
++- Calendar/phone composition, recessed metallic media artwork, rendered E90 M3,
++  navigation globe and settings gear. Calendar data comes from the local clock;
++  decorative graphics do not represent live vehicle or mapping data.
++- Split settings lists and illustration panels, larger white labels, square
++  selection controls and restrained media transport styling. Day-mode contrast
++  and compact layouts were checked as well.
++- The roundel returns to Home; tapping it on Home reveals the native menu.
++  Keyboard/controller focus can still reveal that menu. Streaming projection
++  keeps the full display and normalized touch coordinates.
++
++Latest verification: 7 UI tests + 90 UI-model tests passed, plus actual pointer
++checks for all six tiles, side paging, disabled media, roundel Home/menu actions
++and full-screen CarPlay touches. Pinned Rust formatting and strict UI/model
++Clippy passed. Native screenshots were inspected at 1600×600 and 800×300, and
++home/settings day-mode renders were inspected. Final screenshots replace the
++four `docs/media/openp2000-*.png` previews. The more limited first-pass visual
++rating was superseded after the user's feedback; the latest manual comparison
++is recorded in `.omx/state/opennbt/ralph-progress.json`.
++
++BMW logo source and the built-in imagegen prompts for the three rendered PNGs
++are recorded in `native/crates/livi-ui/ui/assets/README.md`. No Cargo dependency
++was added. The development cache/image described below are reused. This source
++revision has not been committed, pushed or installed on the Pi; retained image
++and physical baselines below are unchanged. Font/artwork differences and phone-
++provided navigation remain intentional adaptations rather than OEM assets.
++
++## Initial OpenP2000 interface source — 2026-10-31
++
++The fork's product name is now **OpenNBT**, targeting the BMW E90 M3 first.
++The GitHub repository remains `gozmanyoni/LIVI` at the user's request. The new
++source changes are in local branch `codex/opennbt-id6`; the retained `main` and
++Pi/image baseline below remain identifiable separately.
++
++- Added a native ID6-inspired Home with three tiles on each of two pages:
++  Media/Radio, Communication, Navigation, My Vehicle, Connected Apps and Settings.
++  Tiles route to existing media, device management, projection and vehicle
++  settings; no OEM radio, navigation, service status or vehicle data is invented.
++- Restyled native lists, media and idle projection with dark panels, orange
++  selection, thinner typography and an original E90-inspired vector profile.
++  The source preview targets 1600×600 and was also checked at 800×300.
++- Preserved full-screen streaming projection, normalized touch coordinates,
++  configured input shortcuts and nested settings/editing behavior. Home/Back
++  navigation uses existing controller focus; physical CAN/iDrive input is still
++  a separate integration lane.
++- Renamed visible application/package metadata and About, preserving NOTICE
++  attribution. Internal binary/config/service/app IDs and paired wireless names
++  stay compatible. Update checks now default to this fork; a missing release
++  channel reports an error rather than falling back to upstream.
++  New configurations use OpenNBT for the phone-facing UI label; saved labels
++  and wireless identities are not migrated automatically.
++- The preview example uses the actual Slint software renderer and synthetic
++  media/settings state. It accesses no Pi, authentication identity or live core.
++  Four selected screenshots under `docs/media/openp2000-*.png` are synthetic
++  development previews, not private captures.
++
++Verification using the pinned `beta-2026-10-18` Rust toolchain in a local Linux
++ARM64 Docker environment: 7 UI tests, 90 UI-model tests, 36 core protocol/config
++tests, 2 packaging-tool tests and 3 core updater tests passed (138 total).
++The pointer smoke check verifies all
++six tile callbacks, both page arrows, disabled-media suppression, and six full-
++screen CarPlay touch events. Formatting and strict Clippy for touched Rust
++packages passed. All 87 Pi helper tests and the AppStream XML parse/name/ID check
++passed. Screenshots were visually checked; verdict history is local under
++`.omx/state/opennbt/ralph-progress.json`.
++
++The build reuses `/private/tmp/livi-core-pi5-build/{cargo,rustup,target}`. Local
++development image `opennbt-ui-verify:local` adds the fontconfig development library
++needed for the existing Slint dependency; no Cargo dependencies were added.
++See [OPENP2000_DESIGN.md](OPENP2000_DESIGN.md) for reproduction commands and boundaries.
++
++**Not deployed:** the working Pi, its retained binaries and private flash image
++were not changed. These tests are container checks, not physical display/touch,
++CarPlay reconnection, cold-boot performance or BMW service validation. New shell
++labels are currently English. Before deployment, build a separate candidate,
++retain the existing binaries for rollback, then verify display, touch, phone
++handover and OEM audio on the actual setup. Reverting this local source slice
++does not require a Pi rollback because no hardware change was made.
++
++## Start here
++
++Main checkout: `<workspace>/PiMost/LIVI`, branch `main`.
++Fork: [gozmanyoni/LIVI](https://github.com/gozmanyoni/LIVI), created 2026-10-31.
++`origin` targets the fork; `upstream` targets `f-io/LIVI`.
++Upstream native baseline is LIVI 10.2.0 commit
++`e7b20b818f052958afc95dcf91acc25c70643c02` from `f-io/LIVI`.
++Read [BMW_CIC_PROJECT.md](BMW_CIC_PROJECT.md) for architecture and independent lanes.
++The user is opening additional sessions on this repository; coordinate ownership
++before editing shared types, build files, core wiring or image configuration.
++
++The agreed target is a **Pi 5 BMW interface with CarPlay and a retained headless
++OEM CIC**. CIC remains MOST master and provides OEM services. The BMW telemetry
++bridge, CAN gateway/filter, native BMW pages and OEM control integration have not
++yet been implemented here. The existing Pi/CarPlay/image foundation works.
++
++## Working hardware and runtime
++
++- Raspberry Pi 5 Model B, 8 GB; Raspberry Pi OS Lite 64-bit Trixie, 2026-10-06.
++- Waveshare 9.3-inch HDMI/USB capacitive panel, native progressive 1600x600 at
++  60 Hz, connected to HDMI0 (nearest USB-C); USB supplies touch/power.
++- Native LIVI 10.2.0, DRM/Wayland compositor, no desktop/display manager.
++- Wireless CarPlay works using onboard Bluetooth/Wi-Fi and privately approved
++  experimental software authentication. No MFi chip or CarPlay dongle was used.
++  The tested clean connection uses iPhone Personal Hotspot off and USB unplugged.
++- Pi runtime: `/opt/LIVI`; user config `/home/livi/.config/LIVI`; kiosk unit
++  `livi-kiosk.service`; independent AP unit `livi-wifi-ap.service`.
++- AP/Bluetooth name is `LIVI-Pi5`, Wi-Fi AU/channel 36/20 MHz. Pi AP address is
++  `10.10.0.1`, SSH account `livi`. Access secrets are private generated artifacts.
++  The development Mac normally uses its home network, not the Pi AP.
++- Final physical checks confirmed display, touch and wireless CarPlay. The
++  profiling compositor/environment was restored; optional tracing is off.
++  Normal filesystem checks/journaling remain. No extra recorder remains running.
++
++## Retained source and image improvements
++
++1. Preserve canonical per-screen display-mode objects in core config migration.
++2. Prefer progressive DRM modes over interlaced alternatives at the same size.
++3. Correct sudo-rule filenames so installed helper permissions actually load.
++4. Disable cloud-init after offline provisioning. Two reboots per condition:
++   Linux startup mean 5.626 -> 4.446 s, saving 1.180 s (21%).
++5. Poll compositor readiness every 50 ms only during initial startup, at most
++   five seconds, then use normal 500 ms reconnect cadence. First successful
++   connection ends fast polling. Two reboots per condition: UI process launch
++   mean 7.310 -> 7.060 s; Linux/AP timing effectively unchanged.
++6. Add opt-in `LIVI_BOOT_TRACE=1` phase and first-UI-frame instrumentation, plus
++   guarded diagnostic/rollback helpers. This instrumentation is not enabled on
++   the working Pi or in the retained image.
++
++Rejected experiments are documented in `scripts/install/pi5-fast/README.md`:
++removing network ordering worsened Linux startup (4.470 -> 6.232 s) despite a
++slightly earlier UI launch. Skipping the snapshot reaper had no clear gain.
++Both changes were rolled back. Do not repeat without new evidence.
++
++No EEPROM, overclock or firmware debugging change was made. The user elected to
++stop boot optimization and begin BMW integration. Further boot work is optional,
++not a prerequisite for vehicle/UI development.
++
++## Measurement evidence and limits
++
++Two temporary profiled boots measured GBM device creation at **1.194 s mean**;
++input setup was 0.124 s, renderer/shaders 0.082 s, connector scanning 0.001 s.
++The first UI-containing frame completed at DRM at **7.472 s after Linux started**.
++These are not camera-observed or cold power-on times. Nested phases must not be
++summed. Firmware separately reported OS handoff at 9191/9239 ms on its own clock;
++the clocks were not correlated. `BOOT_UART=1` and the installed EEPROM date were
++observed, but no firmware optimization was tested.
++
++The detailed local report remains under
++`dist/pi5-compositor-profiles/20261030-140229/REPORT.md` in the retained private
++artifacts (see paths below). Raw logs may contain identifiers; do not publish them.
++
++Verification recorded before integration:
++
++- 13 core config regression tests.
++- 29 media tests, including paused-clock readiness/reconnect tests.
++- 26 compositor tests after optional trace/frame instrumentation (the retained
++  uninstrumented image compositor was built at the earlier 20-test stage).
++- 87 Python Pi helper/transaction regression tests.
++- Rust formatting and relevant Clippy checks passed.
++- 44 offline image checks, filesystem/XZ/hash/library checks passed for the
++  retained image; physical display/touch/wireless CarPlay were user-confirmed.
++
++These are scoped checks, not a claim that every upstream crate or all possible
++vehicle configurations were tested. Re-run checks relevant to subsequent changes.
++
++## Private flash image and rebuild boundary
++
++Latest private image: `dist/pi5-fastboot/LIVI-Pi5-10.2.0-fastboot.img.xz`.
++SHA-256: `082dacb7e2f1cab6c9f31d72f4970ab8c537709e17dfa0f83427cff6844b1249`.
++Uncompressed size: 6 GiB, fixed layout, 8 GB+ card required. No reflash is needed
++for the already-updated working Pi.
++
++Retained ARM64 binaries:
++
++| Binary | SHA-256 |
++| --- | --- |
++| livi-core | `02ed6025ebdd7652b5709dc11c281d8e9a7167d9619b05212da24156606ded37` |
++| livi-compositor | `b9f3a6d1c6124cdfc7f03d93b586d97a23dcf964cae1537248c71fce5fa26792` |
++
++`scripts/install/pi5-fast/build-image.sh` builds the private image. It consumes
++verified native overrides, a pinned base OS/AppImage and externally selected auth
++files. Follow its README: replacing affected upstream binaries silently is not
++allowed. Do not commit/upload the image, cert/key, `access.json`, `START-HERE.txt`,
++pairing data or raw logs. They are private local artifacts, even on a public fork.
++A source build with optional trace code does not mean the instrumented binary was
++retained on hardware. Keep source and deployed binary provenance distinct.
++
++## Consolidation verification
++
++All 157 legacy source files were preserved byte-for-byte on the local archive
++branch. The old `main` baseline is also retained as
++`codex/legacy-main-before-native-20261030`. No legacy source branch was published.
++The 216 private worktree artifacts were copied here and SHA-256 verified; the
++original worktree remains available. Copy manifests, archive fingerprints and
++local session tooling are in ignored `.cache/migration-20261030/`.
++
++Native source passed 13 config, 29 media and 26 compositor tests. All 87 Python
++helper tests passed. Rust formatting, media/compositor Clippy with warnings denied,
++shell syntax and whitespace checks passed during consolidation. Existing legacy
++Electron lint errors were recorded in its archive commit rather than altering
++user source to make an archival snapshot pass.
++
++## Existing local references and caches
++
++Private generated artifacts are copied into this main checkout under `dist/` and
++`.cache/`; a clean clone does not include them. The original worktree remains as
++a second local copy until separately retired.
++
++- Original native working tree:
++  `<workspace>/livi-carplay-local/LIVI`.
++  Main now also contains the ignored `dist/` and `.cache/pi5-fast/` image inputs,
++  private reports and tested overrides. `dist/pi5-fastboot/image-manifest.json` is artifact authority.
++- ARM64 native build/test cache: `/private/tmp/livi-core-pi5-build/`.
++  Its pinned Rust toolchain and Linux multimedia build environment were required;
++  consult scripts/records before replacing them with host-only commands.
++- Earlier Electron PiMOST integration and user edits are preserved at
++  local branch `codex/legacy-electron-pimost-20261030`, commit
++  `281d33f5dcc1c45319b29a8c3de951ca792dd650`. This is historical reference, not
++  the native build target.
++- Current native MOST implementation:
++  `<workspace>/carpodgo/tools/pimost-native-mostd/mostd.cpp` and
++  `protocol_test.cpp`. Existing packaging targets older ARM; port packaging for
++  Pi ARM64. MOSTD/1 listens at loopback port 4040.
++- **MOST README is stale:** actual current code accepts explicit radio, amplifier
++  and source intents and has allocation/connection state transitions. Host tests
++  do not prove audible routing. Make the first LIVI bridge emit no intents and
++  audit automatic daemon startup traffic before live deployment.
++- Current native MOST bootstrap/settings and decode tests supersede old Electron
++  or early JLR notes. Do not transplant conflicting scaling/frame assumptions;
++  trace every mapping to current code and replay fixtures.
++- CAN research checkout:
++  `<workspace>/E9X-M-CAN-Integration-Module`.
++  This is a reference project for another vehicle configuration, not drop-in M3
++  firmware. No adapter/HAT or inline gateway is validated on this Pi yet.
++- Additional historical research:
++  `<workspace>/PiMost/JLR-HU/` and sibling PiMOST repositories.
++  Prefer current source/tests when historical notes disagree.
++
++## Suggested first sessions
++
++1. **Read-only MOST adapter:** establish exact MOSTD framing and startup traffic;
++   map a minimal validated sensor subset through LIVI's existing telemetry input,
++   with fixtures, reconnect and expiry semantics. No INTENT writes.
++2. **BMW native UI:** build 1600x600 vehicle/status/PDC views with fixture-fed
++   telemetry, focus/iDrive navigation and explicit unavailable states. Avoid
++   claiming the presence of a control means it works against the vehicle.
++3. **CAN input/gateway:** validate two-channel low-speed K-CAN hardware and CIC
++   branch isolation; capture and replay inputs/status before filtering. Pi-only
++   gateway is the agreed prototype, with early standalone service startup.
++4. **OEM audio/control research:** inventory actual current mostd writer behaviour,
++   PiMOST routing responsibilities and confirmed effects. Separate decoded state,
++   transmitted intent, acknowledgement and audible outcome in every result.
++
++Coordinate protocol/schema changes across lanes. Keep telemetry, UI and gateway
++services independently restartable. Update this document with concrete delivered
++features, tests, physical outcomes and rollback paths as each slice lands.
+diff --git a/docs/VIDEO.md b/docs/VIDEO.md
+new file mode 100644
+index 00000000..5c909e06
+--- /dev/null
++++ b/docs/VIDEO.md
+@@ -0,0 +1,122 @@
++> Exploratory OpenP2000 branch only. No production P2000 integration is implied.
++
++# OpenP2000 feasibility and P2000 video pipeline
++
++A P2000-specific fork of the native Rust/Slint LIVI is a credible project.
++The actual UI and CarPlay/Android Auto session implementations are available
++as Rust source. They can be adapted above the existing ARK kernel and hardware
++interfaces. This is stronger source coverage than an SDK integration around
++prebuilt projection libraries, although no full P2000 build or hardware port
++has been demonstrated.
++
++## Correct source checkout
++
++The intended source is `<workspace>/PiMost/LIVI`, commit
++`1041ca40a7297ec76c5510e022dd09302db5b4a1`: OpenP2000, based on native LIVI 10.2.
++Its workspace is under `native/` and its UI uses Rust/Slint. The separate
++`<workspace>/LIVI` directory is an older Electron codebase.
++Earlier Electron, React, Node and C++ receiver conclusions from that checkout
++are superseded for this assessment. The UI does not need to be recreated merely
++to remove Electron.
++
++Source identities and limits are recorded in
++[the evidence record](evidence/video-pipeline.json). The ARK SDK baseline remains
++`6a717a73bec1f0f1134d7fcf443ba71f6706cdda`.
++
++## Reusable code and required backends
++
++| Component | Source available | P2000 adaptation |
++| --- | --- | --- |
++| Native interface | `livi-ui`, `livi-ui-model`, existing Slint screens | Reuse the screens/model. Add an ARK framebuffer/input platform or another compatible display backend. |
++| CarPlay | `livi-cp`, iAP2/authentication crates, `livi-screen-stream` | Connect P2000 transports and authentication; feed H.264 into an ARK screen sink. |
++| Android Auto | `livi-aa-stack`, `livi-aa-proto`, related session code | Adapt transport/control/audio; route the negotiated H.264 stream into the same accelerator backend. |
++| Hardware decoding | SDK `hx170dec/software/src/` | Build Hantro parser, picture management and ASIC control with a DWL adapter compatible with the original 3.4 driver. |
++| Display/audio/vehicle | ARK source plus examined P2000 libraries and firmware contracts | Preserve MCU, audio routing, reversing and input ownership while replacing visible UI and projection stages. |
++
++The UI manifest enables both femtovg and the Slint software renderer. The
++existing `livi-ui/examples/openp2000_preview.rs` renders the actual UI through
++`MinimalSoftwareWindow`, so reusing the native screens without a browser is
++already supported by source and development checks. That preview does not
++provide a production ARK framebuffer/input backend. Production currently uses
++winit/Wayland, and the compositor/media stack assumes interfaces different from
++the P2000's vendor framebuffer.
++
++A compact first target should use one main H.264 projection stream, the existing
++kernel and native audio/vehicle services. Optional cluster streams, video effects
++and desktop/platform services need separate resource and compatibility checks.
++The ~172 MiB usable-memory baseline makes allocation, rendering and process
++budgets significant, but no OpenP2000 memory or CPU use has been measured.
++
++## Current copies and ownership
++
++The previously traced P2000 path allocates an encoded payload, receives and
++decrypts it in place, then copies NAL units into a reusable hardware-addressable
++input buffer. Hantro returns decoded-plane bus addresses for
++`ARKFB_SET_WINDOW_ADDR`. No decoded-pixel copy was found at this userspace
++boundary. This is not an end-to-end zero-copy or scanout-lifetime qualification.
++
++The correct Rust LIVI screen path has an explicit `ScreenSink` interface in
++`livi-screen-stream/src/lib.rs`, with configuration, frame and start callbacks.
++Its receiver appends TCP chunks to a Vec accumulator and drains processed bytes.
++Crypto creates an owned Vec from ciphertext and decrypts in place; the frame
++callback borrows that temporary plaintext. The GStreamer sink in
++`livi-video-player/src/lib.rs` copies the data again into a Gst buffer.
++
++An ARK sink can avoid the GStreamer copy and its framework, while using the
++existing decoder/display APIs. An asynchronous sink cannot retain the borrowed
++slice after the callback. Removing the earlier plaintext staging copy requires
++an allocator/ownership extension that lets decryption target an acquired
++physical input buffer and holds it until the ASIC has consumed it.
++
++The proposed path is:
++
++```text
++Rust CarPlay or Android Auto session
++    -> owned reusable decoder input buffer
++    -> validated H.264 framing
++    -> Hantro hardware decode through stock-compatible DWL
++    -> decoded YUV bus addresses
++    -> ARK display plane
++    -> release after decoder and display consumers finish
++```
++
++The decoder accepts both a CPU pointer and a stream bus address, and returns
++decoded pointers/bus addresses. Its picture-output API does not express a
++general external display-release callback. Explicit display holds are therefore
++needed before pipelining output: reference-frame use and active scanout must
++both prevent premature reuse.
++
++Preserve codec reference decoding while dropping stale decoded presentation
++when appropriate. Bound queues, use actual completion/latch semantics, and
++handle configuration changes and keyframe recovery. AVCC-to-Annex-B conversion
++must honor the negotiated length size and SPS/PPS: four-byte lengths can
++potentially be replaced in place after validation; shorter fields may need
++headroom or a gather copy. These details remain implementation gates.
++
++Do not substitute the SDK's generic `ark_video.c` unchanged. Its ARK1668 path
++copies compressed input and uses a 2D conversion/rotation buffer for RGB565,
++which could add work relative to the current direct-YUV CarPlay path.
++
++## Compatibility and first proof
++
++Cross-build the native UI and required Rust services for ARMv7 against an
++isolated compatible runtime, without replacing system libraries. Audit actual
++syscalls and linked dependencies on Linux 3.4. The repository's ARMv7 musl build
++for `livid` is a radio-companion target, not evidence that the complete UI/core
++already supports P2000.
++
++The exact `getrandom` 0.4.3 dependency documents a Linux fallback that waits for
++entropy and uses `/dev/urandom`; its default backend is not an automatic Linux
++3.17 requirement. Preserve the P2000 entropy initialization and test startup
++behavior. See the [dependency's primary documentation](https://docs.rs/getrandom/0.4.3/getrandom/#devurandom-fallback-on-linux-and-android).
++This does not qualify the rest of the dependency tree.
++
++A useful first proof is the real Slint UI on the P2000 display with native input,
++followed by one hardware-decoded H.264 stream through an ARK sink. Measure frame
++age, CPU, RAM, allocations, copies and tearing under the same phone workload.
++Then integrate CarPlay/AA session lifecycle, audio, wireless and vehicle
++handoffs. Existing driver compatibility and [recovery limits](../../../docs/KERNEL.md) apply.
++
++No physical-device or performance qualification follows from this source
++assessment. The earlier [stock video checks](../../../docs/evidence/carplay-video.json) remain
++valid for their pinned binaries and execution scope.
+diff --git a/docs/evidence/openp2000.json b/docs/evidence/openp2000.json
+new file mode 100644
+index 00000000..09da5a3e
+--- /dev/null
++++ b/docs/evidence/openp2000.json
+@@ -0,0 +1,228 @@
++{
++  "format": 1,
++  "date": "2026-11-05",
++  "naming_note": "Recorded under the earlier working name MrLIVI (later OpenMMI, now OpenP2000). Paths, artifact names, markers and hashes below are as observed then.",
++  "status": "first_arm32_simulator_prototype_passed_hardware_and_live_phone_integration_pending",
++  "source": {
++    "local_repository": ".local/mrlivi",
++    "branch": "codex/mrlivi-p2000",
++    "base_commit": "1041ca40a7297ec76c5510e022dd09302db5b4a1",
++    "commit": "468a55f57691f629855499bef5d9e1b4c1acb133",
++    "files": [
++      {
++        "path": ".local/mrlivi/README.md",
++        "bytes": 23880,
++        "sha256": "d15033733a0d7f39cdc17e7749fa28668ff97df81efdb724b2d9a275eca36cf8"
++      },
++      {
++        "path": ".local/mrlivi/docs/MRLIVI.md",
++        "bytes": 2358,
++        "sha256": "d620cc3fd304e891c3e396da0c9bd6011482af197a8c76352cefbab172b12f07"
++      },
++      {
++        "path": ".local/mrlivi/native/Cargo.lock",
++        "bytes": 221281,
++        "sha256": "d3510330b4c53e459b8825e6dac614ce0d77731efc3f97ae48b28f74f2a3e529"
++      },
++      {
++        "path": ".local/mrlivi/native/crates/livi-ui/Cargo.toml",
++        "bytes": 1621,
++        "sha256": "1711337cd18cf9eae96c0730f195ee96f07ce3d4a12115ee0d5fa24fd66802f3"
++      },
++      {
++        "path": ".local/mrlivi/native/crates/livi-ui/examples/mrlivi_simulator.md",
++        "bytes": 2921,
++        "sha256": "d389c7bc297adf39e63eba8416763469f5011d9f1846b8a37aa570eeac5690b0"
++      },
++      {
++        "path": ".local/mrlivi/native/crates/livi-ui/examples/mrlivi_simulator.rs",
++        "bytes": 42175,
++        "sha256": "768f3ac65778b9e99c80df499cb31db00b38d10760ba91b53304689687cb373f"
++      },
++      {
++        "path": ".local/mrlivi/native/crates/livi-ui/ui/app.slint",
++        "bytes": 13766,
++        "sha256": "2e6e43df4ce38b07d70278cada82fc2770a0bca5eab44a88deed676abccb6a7c"
++      },
++      {
++        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/Cargo.toml",
++        "bytes": 226,
++        "sha256": "4dd488fbd488c08f780d094577511df26ec49de57ca6e3bd88ed190ceee09cf2"
++      },
++      {
++        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/src/bin/mrlivi-h264.rs",
++        "bytes": 5819,
++        "sha256": "cf59561569ebff62c6a45fee06d2d9305ebd5b1bda62469a33fae96d46e38fe8"
++      },
++      {
++        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/src/framing.rs",
++        "bytes": 11741,
++        "sha256": "70e31c17b298230c01e79affcbf3ad7c74bc227f84a4075f5b52a03c93f4d483"
++      },
++      {
++        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/src/legacy.rs",
++        "bytes": 19244,
++        "sha256": "2e6fd4c26d48dbf27b47b0971e0c3ea942b514f79a4b4d2a41e0cd2394904099"
++      },
++      {
++        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/src/lib.rs",
++        "bytes": 5884,
++        "sha256": "3544f106d5e99e6db16e604a0f0270e65d3341190f942826890c2f0353fe612a"
++      },
++      {
++        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/src/pool.rs",
++        "bytes": 6186,
++        "sha256": "e3ed4584f9d1120e6de0b4920701a3c2be0729d9bfd4984ed014c74c3824d40a"
++      },
++      {
++        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/src/presentation.rs",
++        "bytes": 4445,
++        "sha256": "57a879c85f2259eadf7ecff377ba35e92ceb69dfca71eda0958172bf25b32dba"
++      },
++      {
++        "path": ".local/mrlivi/native/crates/mrlivi-ark-video/tests/cli.rs",
++        "bytes": 3090,
++        "sha256": "d2624af1272d0e95a73e958cd710fc7b7319efa8a607dc2b35f0dc925bfa02bc"
++      }
++    ],
++    "portable_patch": {
++      "path": ".local/mrlivi-build/artifacts/native-port.patch",
++      "bytes": 117128,
++      "sha256": "36e266cb4baf138b329fac5c8d1dc59974aecf662ee22dae534e07e58dad62c9"
++    }
++  },
++  "binaries": [
++    {
++      "path": ".local/mrlivi-build/artifacts/mrlivi-ui-armv7",
++      "bytes": 13831844,
++      "sha256": "3e6355e3496aeab1bd03479512e4e9aa390bc9bf7b503fe66b393886f92a8e0f",
++      "elf_class": 32,
++      "elf_machine": 40
++    },
++    {
++      "path": ".local/mrlivi-build/artifacts/mrlivi-h264-armv7",
++      "bytes": 330920,
++      "sha256": "e66423c894d3dd0ce0e43f5554d8b4c8a498f83df837526ae9961e62bea22678",
++      "elf_class": 32,
++      "elf_machine": 40
++    },
++    {
++      "path": ".local/mrlivi-build/artifacts/mrlivi-activate-virtual-fb",
++      "bytes": 705360,
++      "sha256": "7a5fb349be1b66fe5af7805fc703fe7bd8fc1679167bc04b7d76cdc345e27023",
++      "elf_class": 64,
++      "elf_machine": 183
++    }
++  ],
++  "target": {
++    "width": 1280,
++    "height": 480,
++    "profile": "BMW CIC wide, supported by retained firmware profiles5/16; not recovered current-unit mode",
++    "physical_kernel_retained": "Linux3.4.0",
++    "physical_device_accessed": false,
++    "firmware_modified": false,
++    "original_rust_fork_modified": false
++  },
++  "checks": {
++    "rust_video_units": 19,
++    "rust_video_cli": 3,
++    "rust_framebuffer_units": 2,
++    "native_core_protocol_units": 39,
++    "native_ui_model_units": 90,
++    "python_simulator_guard_units": 4,
++    "unit_guard_total": 157,
++    "strict_clippy_host": true,
++    "strict_clippy_arm32_hardware_module": true,
++    "pinned_rust_formatting": true,
++    "inherited_native_ui_pointer_checks": true,
++    "arm32_dpad": {
++      "result": "pass",
++      "scenarios": 8,
++      "pressed_events": 85,
++      "released_events": 84,
++      "held_keys_at_end": 0,
++      "input": "real Slint WindowEvent KeyPressed/KeyReleased through FocusScope and native keys::decide"
++    },
++    "h264_software_replay": {
++      "sources": [
++        "CarPlay AVCC",
++        "Android Auto AnnexB"
++      ],
++      "frames_per_source": 12,
++      "decoded_pixels_equal": true,
++      "pixel_sha256": "7505f86009bc0ff609b7ba3a557f2e9b46f79e73a7a53437abec849a46cb8b07",
++      "hardware_executed": false
++    },
++    "original_loader": {
++      "video_cli_runs": true,
++      "pinned_libmfc_verified": true,
++      "maximum_required_glibc": "2.16",
++      "stat64_bytes": 104,
++      "stat_fstat_known_file_match": true,
++      "thread_local_storage_isolated": true
++    }
++  },
++  "simulator": {
++    "source": {
++      "image": "<P2000 repository>/firmware/modified/system/native_ui_call_quality_dpad_20261104/rootfs.img",
++      "image_sha256": "61270adad7ab76299b1cc8978efaaed022630e6f2745042e33bf8e544921c4cc",
++      "binary": "<P2000 repository>/.local/mrlivi-build/artifacts/mrlivi-ui-armv7",
++      "binary_sha256": "3e6355e3496aeab1bd03479512e4e9aa390bc9bf7b503fe66b393886f92a8e0f",
++      "binary_bytes": 13831844,
++      "elf_class": 32,
++      "machine": "ARM",
++      "hard_float": true,
++      "width": 1280,
++      "height": 480,
++      "hardware_acceleration_emulated": false
++    },
++    "kernel": "5.15.0-198-generic",
++    "markers": {
++      "P2000_ARM32_EXEC_OK": true,
++      "MRLIVI_VENDOR_INIT_COMPLETED": true,
++      "MRLIVI_VIRTUAL_FRAMEBUFFER_ACTIVATED": true,
++      "MRLIVI_ARM32_CP_AA_INGRESS_PASS": true,
++      "MRLIVI_NO_ASIC_CORRECTLY_REJECTED": true,
++      "MRLIVI_ARM_EXECUTABLE_STARTING": true
++    },
++    "framebuffer": {
++      "bits_per_pixel": 32,
++      "height": 480,
++      "line_length": 5120,
++      "width": 1280,
++      "xoffset": 0,
++      "yoffset": 0
++    },
++    "both_replay_labels_observed": true,
++    "back_restores_home": true,
++    "viewer": "http://127.0.0.1:8770/",
++    "output": "validation/mrlivi/vm-final",
++    "hardware_accelerator_emulated": false
++  },
++  "visual": {
++    "score": 95,
++    "verdict": "pass",
++    "preview": "validation/mrlivi/preview-home.png",
++    "settings": "validation/mrlivi/preview-settings.png",
++    "carplay_replay": "validation/mrlivi/preview-carplay-replay.png",
++    "aa_replay": "validation/mrlivi/preview-aa-replay.png"
++  },
++  "limits": [
++    "Standalone UI uses transient settings and does not yet connect the full native phone/core lifecycle.",
++    "No live phone session, physical D-pad/MCU/audio/wireless handoff or Hantro ASIC/scanout test.",
++    "Generic ARM64 simulator kernel with ARM32 userspace does not qualify physical Linux3.4 syscall behavior or180MiB RAM/CPU limits.",
++    "Replay controls display labelled software-decoded fixture frames; they are not phone or ASIC output.",
++    "Legacy hardware bridge retains one compressed input copy; actual cache/completion and surface lifetime need device qualification."
++  ],
++  "exploratory_isolation": {
++    "branch": "codex/mrlivi-p2000",
++    "merged_to_main": false,
++    "tools": "platform/p2000",
++    "reports": "docs",
++    "p2000_reference": "<P2000 repository>",
++    "relocated_guard_tests_passed": 4,
++    "relocated_video_build_passed": true,
++    "relocated_container_entrypoint_checked": true,
++    "relocated_video_binary_sha256": "e66423c894d3dd0ce0e43f5554d8b4c8a498f83df837526ae9961e62bea22678"
++  }
++}
+diff --git a/docs/evidence/video-pipeline.json b/docs/evidence/video-pipeline.json
+new file mode 100644
+index 00000000..86cda0bb
+--- /dev/null
++++ b/docs/evidence/video-pipeline.json
+@@ -0,0 +1,159 @@
++{
++  "format": 2,
++  "assessment_date": "2026-11-05",
++  "conclusion": "Native Rust/Slint OpenP2000 is credible as a P2000 platform port reusing actual UI and CP/AA source; ARK framebuffer/input and Hantro media backends plus ARM32/runtime validation required.",
++  "source_correction": {
++    "intended_checkout": "<workspace>/PiMost/LIVI",
++    "excluded_checkout": "<workspace>/LIVI",
++    "reason": "The excluded checkout is Electron-based and was not the user-intended Rust LIVI source. Earlier Electron/React/Node and C++ screen receiver conclusions do not apply to this target.",
++    "old_evidence_superseded": "The format1 LIVI portion of this report and prior source-coverage claims for the wrong checkout are superseded; original P2000 binary and ARK SDK findings remain valid."
++  },
++  "sources": {
++    "livi": {
++      "root": "<workspace>/PiMost/LIVI",
++      "commit": "1041ca40a7297ec76c5510e022dd09302db5b4a1",
++      "architecture": "Native Rust/Slint10.2 OpenP2000 fork",
++      "audited_files_clean": true,
++      "files": [
++        {
++          "path": "native/Cargo.toml",
++          "sha256": "2c01868a1e6aaead6c57a056a3a8efb4f657a4b5a459b3e53a4850db2fc2d0ce",
++          "bytes": 2853
++        },
++        {
++          "path": "native/crates/livi-ui/Cargo.toml",
++          "sha256": "009c3bd88ab0c50ae6e84bd8909f0f28482af78459e0adcc7e81325eb400202b",
++          "bytes": 1018
++        },
++        {
++          "path": "native/crates/livi-ui/examples/openp2000_preview.rs",
++          "sha256": "24731f6d05c267786117559a86319b7c9b14ae2b829d36bd395157a4524e2ce6",
++          "bytes": 36295
++        },
++        {
++          "path": "native/crates/livi-ui/src/main.rs",
++          "sha256": "5592becdde44b2469ddfc48a358d9462e3f409322d4733bf7cf3a55c58de039e",
++          "bytes": 21332
++        },
++        {
++          "path": "native/crates/livi-screen-stream/src/lib.rs",
++          "sha256": "8fc893ee24f6e58d128a1c05aefaaa7e716010ad15405bbe189c083c87f62f24",
++          "bytes": 12229
++        },
++        {
++          "path": "native/crates/livi-crypto/src/lib.rs",
++          "sha256": "2ba23818aff67ac79558902a2787760657f87ed1db5dcd90a981f907ec8c8b03",
++          "bytes": 3794
++        },
++        {
++          "path": "native/crates/livi-gst-host/src/lib.rs",
++          "sha256": "36117fe64ac5f7722d0ace32fa90cdb39acc50d7e79cbdc9389aa8eee51258ad",
++          "bytes": 16754
++        },
++        {
++          "path": "native/crates/livi-video-player/src/lib.rs",
++          "sha256": "10b8fba33d8adc128b0038a64cb6f5bf0af9d0f7bba36a13dc56a9e7f450a96d",
++          "bytes": 18367
++        },
++        {
++          "path": "native/crates/livi-video/src/nal.rs",
++          "sha256": "c197bf78b52cc259411d980186200c20c84ceef0973c3943ef93e21d46e812e7",
++          "bytes": 8187
++        },
++        {
++          "path": "native/crates/livi-video/src/codec.rs",
++          "sha256": "8f1e7782656fd5f74a03587e022a3c83394440af5e92383dd8ae473ea8211512",
++          "bytes": 12790
++        },
++        {
++          "path": "native/crates/livi-aa/src/av.rs",
++          "sha256": "3d5dc1d7ecf0132666aaed9997511c969a771054304a63846112076ee3e159ff",
++          "bytes": 2256
++        },
++        {
++          "path": "native/crates/livi-aa/src/session.rs",
++          "sha256": "d7b4a471b2b71f97536946079d01e2efcec6d4fba9641467d615f906f1bd301d",
++          "bytes": 22333
++        },
++        {
++          "path": "native/crates/livi-aa-stack/Cargo.toml",
++          "sha256": "29534205234a02d0e4b17cbd8caba102e09d4f75faecab6beee21c5aae391ffe",
++          "bytes": 497
++        },
++        {
++          "path": "native/crates/livi-cp/Cargo.toml",
++          "sha256": "b4f3c7c08f184feefd9c4fe7a78d94749379624be038f90fc89221ac7f63e787",
++          "bytes": 1143
++        }
++      ]
++    },
++    "ark_sdk": {
++      "root": ".local/research/linux-arkmicro",
++      "commit": "6a717a73bec1f0f1134d7fcf443ba71f6706cdda",
++      "files": [
++        {
++          "path": "buildroot-external/package/hx170dec/software/include/h264decapi.h",
++          "sha256": "b60ac6d147f03ed5dc1582e5b2f71bf8ce1bc63f449618041d9fe2f7a1be6557",
++          "bytes": 7630
++        },
++        {
++          "path": "buildroot-external/package/hx170dec/software/src/dwl_linux.c",
++          "sha256": "4ebb9e938d47fa59ec0cebf0fd9826414059959c4cb94f5c9605471da9b424e2",
++          "bytes": 41522
++        },
++        {
++          "path": "buildroot-external/package/hx170dec/software/src/mfcapi.c",
++          "sha256": "6d08f9026e85b74df8d9e1e5d536074600a2838832f3334978a8bc4cd0b47ffd",
++          "bytes": 58959
++        },
++        {
++          "path": "buildroot-external/package/hx170dec/software/src/h264hwd_dpb.c",
++          "sha256": "9a1b86b2fc072bb55c6157b958ef7f7321118a146d124bfbdad75d7c51c4ebc5",
++          "bytes": 70917
++        },
++        {
++          "path": "buildroot-external/package/libarkapi/software/src/ark_video.c",
++          "sha256": "5868a41428262cc29b3e14575faca18858ad6ad38e35eaf5c60b5ba6b6aab20a",
++          "bytes": 26126
++        },
++        {
++          "path": "buildroot-external/package/libarkapi/software/src/ark_display.c",
++          "sha256": "c2fc04e61b50c8cf99d53670f3c7a97bcdef074c3e5398d2ad95d808eb4458e4",
++          "bytes": 32808
++        }
++      ]
++    },
++    "p2000_video_baseline": "docs/evidence/carplay-video.json"
++  },
++  "findings": {
++    "ui": "Actual Slint screens can be reused. Cargo enables software renderer; preview implements custom Platform/MinimalSoftwareWindow. Production ARK framebuffer/input integration not present.",
++    "protocols": "Rust CP and AA protocol/session source is present; not limited to SDK binary cores.",
++    "backend_seam": "livi-gst-host Plane trait accepts start/push/flush and Outside creates planes; CP and AA route into this abstraction.",
++    "screen_copy_path": [
++      "TCP chunks appended to Vec accumulator",
++      "crypto ct.to_vec then decrypt/authenticate in place",
++      "ScreenSink borrows temporary plaintext",
++      "GStreamer sink data.to_vec creates another buffer"
++    ],
++    "ownership": "Async ARK sink must copy or gain ownership of pooled DMA-addressable storage until ASIC consumption completes.",
++    "output": "Stock inspected P2000 passes decoded YUV bus addresses to display without an observed userspace pixel copy; explicit DPB/display holds still needed for pipelining.",
++    "h264": "Restrict initial port to supported H264 configuration; source HEVC support does not prove ARK HEVC hardware.",
++    "framing": "NAL classification assumes4-byte lengths; direct backend must handle negotiated avcC length size and SPS/PPS.",
++    "queue_policy": "Preserve reference decoding; bound pools/backpressure, drop stale decoded presentation and use controlled keyframe recovery.",
++    "runtime": "ARMv7 livid target is radio/link companion only; full UI/core cross-build, transitive dependency and kernel3.4 validation remains.",
++    "randomness": "getrandom0.4.3 default Linux ARM backend documents an entropy-gated /dev/urandom fallback when syscall absent; no forced incompatible backend identified."
++  },
++  "primary_dependency_reference": "https://docs.rs/getrandom/0.4.3/getrandom/#devurandom-fallback-on-linux-and-android",
++  "implementation_boundary": "Rust CP/AA session -> owned H264 input pool -> ARK Hantro via stock-compatible DWL -> ARK YUV display plane; native Slint UI -> framebuffer/input platform; existing vehicle/audio services retained initially.",
++  "validation": {
++    "source_files_read_and_hashed": true,
++    "replacement_pipeline_compiled": false,
++    "full_arm32_ui_core_compiled": false,
++    "device_accessed": false,
++    "firmware_modified": false,
++    "latency_measured": false,
++    "cpu_gain_measured": false,
++    "p2000_ui_memory_measured": false
++  },
++  "report": "docs/VIDEO.md"
++}
 diff --git a/docs/media/openp2000-sim-home.png b/docs/media/openp2000-sim-home.png
 new file mode 100644
 index 0000000000000000000000000000000000000000..d4100612e420c80d42d7647609dd21df972af989
@@ -5711,378 +7640,52 @@ A+5i9m
 literal 0
 HcmV?d00001
 
-diff --git a/native/crates/livi-ui/examples/openp2000/reverse.rs b/native/crates/livi-ui/examples/openp2000/reverse.rs
-index af2c6de9..b1d0a897 100644
---- a/native/crates/livi-ui/examples/openp2000/reverse.rs
-+++ b/native/crates/livi-ui/examples/openp2000/reverse.rs
-@@ -399,8 +399,8 @@ impl Reverse {
-     }
- }
+diff --git a/native/xtask/src/package_linux.rs b/native/xtask/src/package_linux.rs
+index 93ccf757..e890f9e6 100644
+--- a/native/xtask/src/package_linux.rs
++++ b/native/xtask/src/package_linux.rs
+@@ -29,8 +29,8 @@ exec "$HERE/resources/core/livi-core"
+ "#;
  
--/// The car and camera the guidelines are drawn for. A BMW 3 Series (E90)
--/// sized sedan with a camera in the rear bumper; the camera numbers are
-+/// The car and camera the guidelines are drawn for. A mid-size sedan
-+/// with a camera in the rear bumper; the camera numbers are
- /// plausible guesses (tune against the stock images, `reversingtrack`
- /// partition, or a picture of the real camera).
- mod car {
-diff --git a/native/crates/livi-ui/examples/openp2000_preview.rs b/native/crates/livi-ui/examples/openp2000_preview.rs
-index 28ba3f6c..5459861e 100644
---- a/native/crates/livi-ui/examples/openp2000_preview.rs
-+++ b/native/crates/livi-ui/examples/openp2000_preview.rs
-@@ -116,7 +116,7 @@ fn check_target(
- ) -> (f32, f32) {
-     let page = ui.get_page();
-     let mut found = None;
--    // Keep discovery below native chrome: clicking the roundel changes the page.
-+    // Keep discovery below native chrome: clicking the emblem changes the page.
-     let chrome = 62.0 * (width as f32 / 1600.0).min(height as f32 / 600.0).max(0.45);
-     let start_y = if page == Page::Settings || matches!(expected, "phone" | "dab") {
-         chrome.ceil() as u32 + 2
-@@ -387,10 +387,10 @@ fn check_interactions(ui: &AppWindow, window: &MinimalSoftwareWindow) {
-     ui.set_page(Page::Settings);
-     render();
-     click(ui, 45.0, 30.0);
--    assert_eq!(ui.get_page(), Page::Home, "BMW roundel returns to Home");
-+    assert_eq!(ui.get_page(), Page::Home, "the emblem returns to Home");
-     click(ui, 45.0, 30.0);
-     render();
--    assert_eq!(ui.get_page(), Page::Home, "the roundel on Home opens no menu");
-+    assert_eq!(ui.get_page(), Page::Home, "the emblem on Home opens no menu");
-     assert_eq!(ui.global::<Focus>().get_zone(), FocusZone::None);
- 
-     let touches = Rc::new(RefCell::new(Vec::new()));
-@@ -422,7 +422,7 @@ fn check_interactions(ui: &AppWindow, window: &MinimalSoftwareWindow) {
-         "all projection press/release pairs arrive"
-     );
-     println!(
--        "Passed native UI pointer smoke checks: home tile actions, disabled media, roundel, full-screen CarPlay touches"
-+        "Passed native UI pointer smoke checks: home tile actions, disabled media, emblem, full-screen CarPlay touches"
-     );
- }
- 
-diff --git a/native/crates/livi-ui/examples/openp2000_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
-index 64f900fa..44f99de5 100644
---- a/native/crates/livi-ui/examples/openp2000_simulator.md
-+++ b/native/crates/livi-ui/examples/openp2000_simulator.md
-@@ -44,8 +44,8 @@ exists) and **Settings**. The knob (Left/Right, also Up/Down) moves across the
- three tiles and stops at either end; Enter opens the focused tile, which is
- routed by what it is (`tile_page`), not by its position. Back on Home does
- nothing (there is no side menu); Back elsewhere and the Home key return Home
--with the focus on CarPlay. With touch, a tile opens its page and the BMW
--roundel returns Home from any other page (it does nothing on Home). The top
-+with the focus on CarPlay. With touch, a tile opens its page and the
-+emblem returns Home from any other page (it does nothing on Home). The top
- bar shows the source or product name, the Bluetooth glyph and the clock.
- 
- ## Settings on the P2000
-@@ -89,7 +89,7 @@ dumps) without a device, so `frame_timing` (`render_us`, `changed_pixels`)
- can be measured off the unit, natively or under `qemu-arm`. Such numbers are
- relative indicators, not Cortex-A5 timings.
- 
--The home screen's SVG artwork (backdrop, tile glyphs, media note, roundel) is
-+The home screen's SVG artwork (backdrop, tile glyphs, media note, emblem) is
- drawn from bitmaps at its drawn size, passed through the `Art` global, because
- Slint's software renderer would otherwise re-run resvg for it on every frame.
- For the P2000's 1280x480 these bitmaps are made at build time and embedded as
-@@ -97,8 +97,7 @@ raw pixels (`p2000-art/*.omart`, drawn in place from the executable with no
- decode or copy; see `baked_image` in the example): `sh platform/p2000/build.sh
- art` re-rasterises the SVGs (pinned in `p2000-art/svg-sources.sha256`),
- `art-check` verifies the committed files, and `p2000-art/prescale.py` does the
--same for the globe, gear and vehicle PNGs (the vehicle is no longer drawn on
--the home screen). The three tiles keep the earlier first page's positions and
-+same for the globe and gear PNGs. The three tiles keep the earlier first page's positions and
- sizes, so the baked sizes are unchanged. Any other `--width/--height` falls
- back to rasterising at start-up. The desktop build keeps the vector sources, and
- `Art`'s defaults are bindings, so a platform that replaces them never loads them.
-@@ -182,7 +181,7 @@ restarts and runs as a stand-alone UI while there is no core.
- 
- `reverse` shows or hides the view, laid out like a parking display of the
- 2000s: the camera area on the left, the car from above (front up, an
--original vector drawing of a sedan of E90 3 Series proportions) on the
-+original vector drawing of a generic mid-size sedan) on the
- right with the parking-sensor zones as curved bands round both bumpers.
- 
- - `steering` (side 0|1, step 0..20 = full lock, scaled by the MCU) bends the
-diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
-index a938c3a7..f27ca751 100644
---- a/native/crates/livi-ui/examples/openp2000_simulator.rs
-+++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
-@@ -266,11 +266,10 @@ macro_rules! omart {
-     }};
- }
- 
--/// The pre-scaled raster artwork: globe, gear, vehicle (see `prescale.py`).
--static BAKED_RASTER: [&[u8]; 3] = [
-+/// The pre-scaled raster artwork: globe, gear (see `prescale.py`).
-+static BAKED_RASTER: [&[u8]; 2] = [
-     omart!("p2000-art/id6-globe-268x268.omart"),
-     omart!("p2000-art/id6-gear-210x210.omart"),
--    omart!("p2000-art/e90-m3-324x162.omart"),
- ];
- 
- /// Wrap baked pixels in a `slint::Image` without copying or converting them:
-@@ -364,7 +363,7 @@ struct ArtJob {
- static BAKED_SVG: &[(&str, &[u8])] = &[
-     ("backdrop", omart!("p2000-art/svg-backdrop.omart")),
-     ("media-note", omart!("p2000-art/svg-media-note.omart")),
--    ("roundel", omart!("p2000-art/svg-roundel.omart")),
-+    ("emblem", omart!("p2000-art/svg-emblem.omart")),
-     ("tile-bluetooth", omart!("p2000-art/svg-tile-bluetooth.omart")),
-     ("glyph-music", omart!("p2000-art/svg-glyph-music.omart")),
-     ("glyph-call", omart!("p2000-art/svg-glyph-call.omart")),
-@@ -386,7 +385,7 @@ fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
-     // Centred at a fractional position, the note's rounded edges span the
-     // nearest whole size rather than the whole-pixel part.
-     let note = (ui.get_home_media_note_size() * scale).round() as u32;
--    let roundel = px(art.get_roundel_size());
-+    let emblem = px(art.get_emblem_size());
-     let bluetooth = px(art.get_tile_bluetooth_size());
-     let glyph = px(art.get_tile_glyph_size());
-     let mut jobs = vec![
-@@ -403,10 +402,10 @@ fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
-             height: note,
-         },
-         ArtJob {
--            name: "roundel",
--            svg: include_bytes!("../ui/assets/bmw-roundel.svg"),
--            width: roundel,
--            height: roundel,
-+            name: "emblem",
-+            svg: include_bytes!("../ui/assets/emblem.svg"),
-+            width: emblem,
-+            height: emblem,
-         },
-     ];
-     let icons = [
-@@ -455,8 +454,8 @@ fn prerender_art(ui: &AppWindow) {
-     if let Some(image) = image("media-note") {
-         art.set_media_note(image);
-     }
--    if let Some(image) = image("roundel") {
--        art.set_roundel(image);
-+    if let Some(image) = image("emblem") {
-+        art.set_emblem(image);
-     }
-     if let Some(image) = image("tile-bluetooth") {
-         art.set_tile_bluetooth(image);
-@@ -497,15 +496,15 @@ fn bake_art(ui: &AppWindow, dir: &Path) -> Result<(), Box<dyn std::error::Error>
-     Ok(())
- }
- 
--/// Install the raster artwork (globe, gear, vehicle) from the build-time
-+/// Install the raster artwork (globe, gear) from the build-time
- /// pre-scaled copies in `examples/p2000-art` (`prescale.py` scales the
--/// full-size shared assets, 1254-1774 px and ~19 MB decoded, to the size this
-+/// full-size shared assets, 1254 px and ~13 MB decoded, to the size this
- /// fixed 1280x480 screen draws them at, and writes them as `.omart` pixels).
- /// The desktop build never calls this and keeps the originals through the
- /// `Art` defaults, which are not even loaded here (see `Art` in theme.slint).
- fn use_prescaled_art(ui: &AppWindow) {
-     let art = ui.global::<Art>();
--    let [globe, gear, vehicle] = BAKED_RASTER;
-+    let [globe, gear] = BAKED_RASTER;
-     if let Some(image) = baked_image(globe, 268, 268) {
-         art.set_globe(image);
-     }
-@@ -514,10 +513,6 @@ fn use_prescaled_art(ui: &AppWindow) {
-         art.set_gear(image);
-     }
-     trace::mark("art gear 210x210 [baked]");
--    if let Some(image) = baked_image(vehicle, 324, 162) {
--        art.set_vehicle(image);
--    }
--    trace::mark("art vehicle 324x162 [baked]");
- }
- 
- /// Ask the kernel to start reading the baked pixels from the executable now.
-@@ -2762,7 +2757,7 @@ fn check(
-         0,
-         "all key press/release pairs balanced"
-     );
--    // Touch: a tile opens its page by what it is, and the roundel's way
-+    // Touch: a tile opens its page by what it is, and the emblem's way
-     // back (page-chosen Home) leaves the focus on the first tile.
-     ui.invoke_home_open(HomeTile::Settings);
-     assert_eq!(ui.get_page(), Page::Settings);
-diff --git a/native/crates/livi-ui/examples/p2000-art/prescale.py b/native/crates/livi-ui/examples/p2000-art/prescale.py
-index 772ba15f..559583e2 100644
---- a/native/crates/livi-ui/examples/p2000-art/prescale.py
-+++ b/native/crates/livi-ui/examples/p2000-art/prescale.py
-@@ -12,7 +12,6 @@ the home/settings pages draw it at on the fixed 1280x480 screen (Ui.nbt-scale
- 
-   id6-globe  tile width*0.79 = 267.97 px square         -> 268x268
-   id6-gear   tile width*0.62 = 210.3 px square          -> 210x210
--  e90-m3     tile width-16 = 323.2 wide, contain, 2:1   -> 324x162
- 
- (The settings preview draws the gear smaller, 143 px.)  Each size is written
- twice: the viewable PNG, and the `.omart` file the example embeds (premultiplied
-@@ -29,7 +28,6 @@ ASSETS = HERE.parent.parent / "ui" / "assets"
- JOBS = {
-     "id6-globe": ("id6-globe.png", "2b8c8613571d4eae017678a120e2fc8c152f856822d8f57086faecb3b2f0bf81", 268, 268),
-     "id6-gear": ("id6-gear.png", "fa3dfb581e426122b4143eb623ebf605b81563d510326f590855714493072406", 210, 210),
--    "e90-m3": ("e90-m3.png", "a7e257ef706c8815af3e7bd9b4539cd05f46cb5f2691e7f4220cbc5e8f64da7c", 324, 162),
- }
- 
- 
-diff --git a/native/crates/livi-ui/examples/p2000-art/svg-emblem.omart b/native/crates/livi-ui/examples/p2000-art/svg-emblem.omart
-new file mode 100644
-index 0000000000000000000000000000000000000000..a469948173e5edcedabb34e1c8b327776bfb9977
-GIT binary patch
-literal 5248
-zcmcJTId2m|6vs`2BLZ@Q9SpI(YvbF-c7hE~Qg9R;0wE$HXs9BN1_23(k`f}WFM*J#
-zDfk3I0;Ni50u|vtBnkwf9p>jSW|-_Q>o`PO&Efan{O8R(bNtx;;Y=V9;9K{5Wd1+@
-z`ua9EEh}}tSgby%RvVA%^|4t#=Iq&a>YSw6{Xa4E_HN8(v&CB@BYR&~tM$*xWJbhd
-zDG`mvMK~O7eazXj?W}-C(!R)M3)7N!%~aIW)3Y^~E8QC&ZZ5{-DG>^V#imXDzCLIZ
-ziIjj>%D5X0_6&5Rvw?xF<F#62&a%?J&iBHJjG>`jbCF2&*lIA@c6zc@8v5XM#%g{m
-zmxn)E*7i%CV2a1>Yx#V6X*K8h;VBd<OYyjM)ek20lF#q>;YV&aG=;*BC8?*2UYM{K
-zKW{Wq9TX3bq{RH`toVAq(EeslX2kWegl}6bmxn&O*%N+*?RwoA93}=GkD52FExs{H
-z8=nsbgAr3t__UiJ#lm6ncs$+KgF4q~oIjlt&~vX+sUoH(r&^=iJuNFEWL&$g;~~}&
-zBb<1U%{%C4znaLm-sM0h`j;M9D=g9{#Je}I#P@GsTOZh*<g>SP=g8uQ4ZYhHrd+Og
-zi&*DGZ(_N#&vK+Qc@G^t+{OZ?D^pio`J`QoOr|ic@Q?$X;x4wS>t&)g=ql61gMOYp
-zebU18{_UdYn}tFV(QNK{0UmNAxyF=--gy^=$FE*=IbcFhjQYOQyi#d=4u$#~(uOB(
-zJF|lRawFEpf{i-K=wy%kdHJ1f=Y*^o&QKqalTF#WKXvj>rX1E_QE|d8K4HHyZr`V7
-zp-wR6sCQyiK4a4OUE_C39{%CP7mX%FrBbJsnxlTvX^Pt-ZT_`*D`YD?jQUw>4u*Pt
-zl)7#O9{oPNo8swa^oz&oy|6pQ@21~Qu_<|O`cd!YX3ziP?*xyo@0nB1_M_}s))$wl
-zcTM^5DNNn^mmXIi9$o3noSjT&Wo?^0OCR7A4|N&c*pTk)-0wtj+lsq`N7~I784v5k
-zXs3Lk`xtUot0VnhZob;r*UA?QVBwEkMjv3lnJ$am;T2y^Ue??}y}8$&5{Xtmy|IiY
-z5THMj^~P&cCc4(`$V;ZltKS7aH@ksP)*G*7y^&IQ80n9k>M`C;&#TDBo~RYgxXqfp
-zr*Z?deB8;TRrtxB^qD#q=JaZ{+Aha>6-=g{)LCHFbDi2(Bfq&}0h2s)e*OC3W)lx<
-zYHRu<g<T(!$s3ruQs<f@bm&T#Va{be|0x{aa?}Zn+M`#?=PN%=UbRM7oa3f1^uh05
-zIzbjanDn6w>RhjpUXA`pVelF`m-q`#FFO4<iREW3mYDRyVE#t0Mt`KsS&KPu<X0~y
-zChUp+h@PZdEclVM-RJ+Z7ZZcIrdOjsB1X^$P<#8uM%*RV!HZA3`H^|1pEdmvahyIt
-z*4|&Jcge}r34i_{m1yme8_7qKb|IZE+%#jIpYuAQS?&W;XQ+3VYfS38(OKr~k*8H|
-J>_jfKzW_r7sQdr`
-
-literal 0
-HcmV?d00001
-
-diff --git a/native/crates/livi-ui/examples/p2000-art/svg-sources.sha256 b/native/crates/livi-ui/examples/p2000-art/svg-sources.sha256
-index 7c213e2d..482236e8 100644
---- a/native/crates/livi-ui/examples/p2000-art/svg-sources.sha256
-+++ b/native/crates/livi-ui/examples/p2000-art/svg-sources.sha256
-@@ -1,6 +1,6 @@
- 65ac0669d64c84aa8280b337ff944acd2885163c447a46408890af203ed34dcb  ui/assets/id6-backdrop.svg
- 2a78ee4bbd4c720c0ee61ec1da01f0e984e5f46700267dfb5beb8e43f63db234  ui/assets/id6-note.svg
--b2226efc7bfb81d6b4f6d3002205ff2d2da2e5eb75455694dcd9645ba6e460a7  ui/assets/bmw-roundel.svg
-+b9bbc46319f0d375d80d5d88157944f964b4b4ede6a8a15f6259f5e586e20049  ui/assets/emblem.svg
- dcef34a5632f83cfde569e0832faccdc5678f52ef474789670f6a9892c8cdb29  ui/assets/id6-flag.svg
- dde3111bf79b79f7e1ea3a8460b2332ca131d794ef6657ea4c712bfdd97aba25  ui/icons/BluetoothOutlined.svg
- 1d54be95ea55b951db522a6799c84b84f4b8ab740776a4d48e3511fc76d448e1  ui/icons/MusicNoteOutlined.svg
-diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
-index 25395565..f687d321 100644
---- a/native/crates/livi-ui/ui/app.slint
-+++ b/native/crates/livi-ui/ui/app.slint
-@@ -151,11 +151,11 @@ export component AppWindow inherits Window {
-         Image {
-             x: 24px * Ui.nbt-scale;
-             y: 7px * Ui.nbt-scale;
--            width: Art.roundel-size;
-+            width: Art.emblem-size;
-             height: self.width;
--            source: Art.roundel;
-+            source: Art.emblem;
-         }
--        // Touch: the roundel goes Home from any other page.
-+        // Touch: the emblem goes Home from any other page.
-         TouchArea {
-             x: 12px * Ui.nbt-scale;
-             width: 88px * Ui.nbt-scale;
-diff --git a/native/crates/livi-ui/ui/assets/README.md b/native/crates/livi-ui/ui/assets/README.md
-index 2c3367f4..5b7ec6ad 100644
---- a/native/crates/livi-ui/ui/assets/README.md
-+++ b/native/crates/livi-ui/ui/assets/README.md
-@@ -1,13 +1,11 @@
- # OpenP2000 ID6 visual assets
- 
--## BMW roundel
-+## Emblem
- 
--`bmw-roundel.svg` is the period-correct 1997–2020 BMW roundel requested for this
--BMW E90 interface. Source: [Wikimedia Commons, File:BMW.svg](https://commons.wikimedia.org/wiki/File:BMW.svg),
--original file `https://upload.wikimedia.org/wikipedia/commons/4/44/BMW.svg`.
--Downloaded 2026-10-31. Author: BMW. Commons identifies it as a public-domain
--text/simple-geometry logo; the BMW trademark remains BMW's. This asset does not
--imply affiliation or change the upstream LIVI notices.
-+`emblem.svg` is OpenP2000's own ring mark (an open ring with a dot in its gap,
-+the shape of the boot logo) on a dark disc: original OpenP2000 vector artwork
-+under GPL-3.0-or-later. It sits in the status strip and returns Home when
-+touched. No car maker's logo or badge is included in this interface.
- 
- ## Rendered illustrations
- 
-@@ -16,26 +14,11 @@ The following transparent PNGs were created with the built-in imagegen tool on
- or a live map. Original outputs remain in the local generated-images directory;
- project copies are self-contained here.
- 
--- `e90-m3.png`: silver BMW E90 M3 sedan, front-left three-quarter view.
- - `id6-globe.png`: metallic navigation standby globe with an orange pointer.
- - `id6-gear.png`: beveled brushed-aluminum settings cogwheel.
- 
- Generation prompts:
- 
--### Vehicle
--
--Use case: product-mockup. Asset type: small vehicle status illustration for a BMW
--NBT Evo ID6 infotainment screen. Render a precise BMW E90 M3 four-door sedan
--(2008–2011) in metallic silver-grey, in an OEM automotive infotainment 3D-render
--style, isolated on a genuinely transparent background. Landscape, whole car
--fully visible, centered, front left three-quarter at slightly elevated angle,
--nose toward lower left, car occupies 85% width, modest soft contact shadow only.
--Correct E90 sedan four doors, M3 bulging bonnet, small kidney grilles,
--characteristic headlamps, sport front bumper, silver multispoke wheels. No people,
--environment, framing panel, captions or watermark. Neutral studio light, soft
--silver highlights and black tyres, suitable for dark graphite. Keep recognisable
--BMW front roundel and M3 shape. Bitmap illustration, not a UI screenshot.
--
- ### Navigation globe
- 
- A single navigation globe icon, a detailed three-dimensional Earth globe in
-@@ -64,6 +47,6 @@ with margin. No words, numbers, badges, UI frame or other objects. Intended as a
- 
- ## Native vector artwork
- 
--`id6-backdrop.svg`, `id6-note.svg` and `id6-flag.svg` are original OpenP2000 vector artwork under
-+`id6-backdrop.svg`, `id6-note.svg`, `id6-flag.svg` and `emblem.svg` are original OpenP2000 vector artwork under
- GPL-3.0-or-later. UI fonts and small category icons continue to use the existing
- bundled LIVI assets. No proprietary BMW font or map dataset is included.
-diff --git a/native/crates/livi-ui/ui/assets/emblem.svg b/native/crates/livi-ui/ui/assets/emblem.svg
-new file mode 100644
-index 00000000..6e2c7705
---- /dev/null
-+++ b/native/crates/livi-ui/ui/assets/emblem.svg
-@@ -0,0 +1,11 @@
-+<?xml version="1.0" encoding="UTF-8"?>
-+<!-- OpenP2000 emblem: the project's own ring mark (an open ring with a dot in
-+     its gap, the shape of the boot logo) on a dark disc. Original OpenP2000
-+     artwork, GPL-3.0-or-later. Shown in the status strip; touching it goes Home. -->
-+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
-+<circle cx="48" cy="48" r="46.5" fill="#0d0d11" stroke="#4a4a52" stroke-width="2"/>
-+<g transform="translate(-7.8 -70.46)">
-+<path fill="#ed6628" d="M84.47,113.03C87.58,126.5 81.39,140.41 69.29,147.11C57.19,153.82 42.12,151.7 32.34,141.92C22.56,132.14 20.44,117.07 27.15,104.97C33.85,92.87 47.76,86.68 61.23,89.79C63.39,90.29 64.73,92.44 64.23,94.59C63.74,96.74 61.59,98.09 59.44,97.59C49.44,95.28 39.12,99.87 34.15,108.85C29.17,117.82 30.74,129.01 38,136.26C45.25,143.52 56.44,145.09 65.41,140.12C74.39,135.14 78.98,124.82 76.67,114.83C76.17,112.67 77.52,110.53 79.67,110.03C81.82,109.53 83.97,110.87 84.47,113.03Z"/>
-+<path fill="#f3f1ed" d="M78.31,100.91C78.31,103.65 76.09,105.87 73.35,105.87C70.61,105.87 68.39,103.65 68.39,100.91C68.39,98.17 70.61,95.95 73.35,95.95C76.09,95.95 78.31,98.17 78.31,100.91Z"/>
-+</g>
-+</svg>
-diff --git a/native/crates/livi-ui/ui/theme.slint b/native/crates/livi-ui/ui/theme.slint
-index 7ff944bd..b0651821 100644
---- a/native/crates/livi-ui/ui/theme.slint
-+++ b/native/crates/livi-ui/ui/theme.slint
-@@ -55,13 +55,12 @@ export global Art {
-     out property <length> tile-bluetooth-size: 28px * Ui.nbt-scale;
-     // Drawn at HomePage.media-note-size.
-     in property <image> media-note: sources ? @image-url("assets/id6-note.svg") : @image-url("assets/id6-note.svg");
--    in property <image> roundel: sources ? @image-url("assets/bmw-roundel.svg") : @image-url("assets/bmw-roundel.svg");
-+    in property <image> emblem: sources ? @image-url("assets/emblem.svg") : @image-url("assets/emblem.svg");
-     // Raster artwork. The P2000 framebuffer example replaces these with copies
-     // pre-scaled to the size drawn on its fixed 1280x480 screen.
-     in property <image> globe: sources ? @image-url("assets/id6-globe.png") : @image-url("assets/id6-globe.png");
-     in property <image> gear: sources ? @image-url("assets/id6-gear.png") : @image-url("assets/id6-gear.png");
--    in property <image> vehicle: sources ? @image-url("assets/e90-m3.png") : @image-url("assets/e90-m3.png");
--    out property <length> roundel-size: 46px * Ui.nbt-scale;
-+    out property <length> emblem-size: 46px * Ui.nbt-scale;
- }
- 
- export global Ui {
--- 
-2.50.1 (Apple Git-155)
-
+ const DESKTOP: &str = "[Desktop Entry]
+-Name=LIVI
+-Comment=Linux In-Vehicle Infotainment
++Name=OpenP2000
++Comment=BMW CIC infotainment
+ Exec=AppRun %U
+ Icon=livi
+ Type=Application
+diff --git a/native/xtask/src/package_mac.rs b/native/xtask/src/package_mac.rs
+index 84b6f22e..b19465d6 100644
+--- a/native/xtask/src/package_mac.rs
++++ b/native/xtask/src/package_mac.rs
+@@ -129,8 +129,8 @@ pub fn run(arch: Arch) -> Result<(), String> {
+         contents.join("Info.plist"),
+         plist(&[
+             ("CFBundleIdentifier", BUNDLE_ID),
+-            ("CFBundleName", "LIVI"),
+-            ("CFBundleDisplayName", "LIVI"),
++            ("CFBundleName", "OpenP2000"),
++            ("CFBundleDisplayName", "OpenP2000"),
+             ("CFBundleExecutable", "LIVI"),
+             ("CFBundleIconFile", "livi.icns"),
+             ("CFBundlePackageType", "APPL"),
+@@ -146,15 +146,15 @@ pub fn run(arch: Arch) -> Result<(), String> {
+             ),
+             (
+                 "NSCameraUsageDescription",
+-                "LIVI requires camera access for CarPlay.",
++                "OpenP2000 requires camera access for CarPlay.",
+             ),
+             (
+                 "NSMicrophoneUsageDescription",
+-                "LIVI requires microphone access for voice control.",
++                "OpenP2000 requires microphone access for voice control.",
+             ),
+             (
+                 "NSLocalNetworkUsageDescription",
+-                "LIVI talks to a LIVI Link dongle on the local network.",
++                "OpenP2000 talks to a LIVI Link dongle on the local network.",
+             ),
+         ]),
+     )
