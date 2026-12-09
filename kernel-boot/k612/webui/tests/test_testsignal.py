@@ -24,6 +24,12 @@ RATE = 48000
 
 PACAT = """#!/bin/sh
 R=${0%/usr/bin/pacat}
+if [ "$1" = --record ]; then	# a paced 16 kHz mono recorder
+	echo $$ > "$R/tmp/parec.pid"
+	echo "$*" > "$R/tmp/parec.args"
+	[ "$(cat "$R/tmp/parec.mode" 2>/dev/null)" = fail ] && exit 1
+	while :; do head -c 3200 /dev/zero; sleep 0.1; done
+fi
 echo $$ > "$R/tmp/pacat.pid"
 echo "$* XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR PULSE_SERVER=$PULSE_SERVER" > "$R/tmp/pacat.args"
 case $(cat "$R/tmp/pacat.mode" 2>/dev/null) in
@@ -125,10 +131,27 @@ class Samples(unittest.TestCase):
         for f in (63, 125, 250, 500, 2000, 4000, 8000):
             self.assertAlmostEqual(octave(f), ref, delta=2.0, msg=f)
 
+    def test_lrsweep_left_right_both(self):
+        s = pcm("lrsweep", "--seconds", "3")
+        self.assertEqual(len(s), 16 * RATE * 2)	# 16 s whatever --seconds says
+        left, right = s[0::2], s[1::2]
+        per, sw = int(5.5 * RATE), 4 * RATE
+
+        def rms(x):
+            return dbfs(x) if any(x) else -200
+        self.assertAlmostEqual(rms(left[RATE // 10:sw - RATE // 10]), -20, delta=0.5)
+        self.assertEqual(rms(right[0:per]), -200)
+        self.assertEqual(rms(left[per:2 * per]), -200)
+        self.assertAlmostEqual(rms(right[per + RATE // 10:per + sw - RATE // 10]), -20, delta=0.5)
+        self.assertEqual(list(left[2 * per:2 * per + sw]), list(right[2 * per:2 * per + sw]))
+        self.assertEqual(rms(s[2 * (2 * per + sw):]), -200)	# 1 s of silence at the end
+        self.assertLess(max(map(abs, pcm("lrsweep", "--level-dbfs", "0"))), round(0.1415 * 32767) + 2)
+
     def test_bad_arguments(self):
         for args in ([], ["pink"], ["--json"], ["--json", "white"], ["--json", "pink", "--seconds"],
                      ["--json", "pink", "--seconds", "x"], ["--json", "pink", "--level-dbfs", "nan"],
-                     ["--json", "pink", "--volume", "1"], ["--pcm", "stop"]):
+                     ["--json", "pink", "--volume", "1"], ["--pcm", "stop"], ["--json", "pink", "--record"],
+                     ["--json", "sweep", "--record"]):
             p = subprocess.run([BIN] + args, capture_output=True, text=True)
             self.assertEqual(p.returncode, 2, args)
             self.assertFalse(json.loads(p.stdout)["ok"], args)
@@ -167,7 +190,7 @@ class Playing(unittest.TestCase):
     def test_plays_the_samples_and_leaves_nothing(self):
         t = time.time()
         rc, j = self.run_tool("pink", "--level-dbfs", "-10", "--seconds", "2")
-        self.assertEqual((rc, j), (0, {"ok": True, "playing": {"signal": "pink", "level_dbfs": -20, "seconds": 2}}))
+        self.assertEqual((rc, j), (0, {"ok": True, "playing": {"signal": "pink", "level_dbfs": -20, "seconds": 2, "record": False}}))
         self.assertLess(time.time() - t, 3)	# returns while it plays
         pid = int(self.get("tmp/pacat.pid"))
         self.assertTrue(self.wait_gone(pid, 4))
@@ -179,6 +202,47 @@ class Playing(unittest.TestCase):
         self.assertNotIn("volume", args)
         time.sleep(0.2)
         self.assertFalse(os.path.exists(self.root + "/tmp/openp2000-testsignal.pid"))
+
+    def test_lrsweep_records_with_the_microphone(self):
+        wav = self.root + "/tmp/openp2000-testsignal.wav"
+        open(wav, "w").close()	# an old recording goes when a signal starts
+        rc, j = self.run_tool("lrsweep", "--record")
+        self.assertEqual((rc, j["playing"]), (0, {"signal": "lrsweep", "level_dbfs": -20, "seconds": 16, "record": True}))
+        self.assertFalse(os.path.exists(wav))
+        self.assertIn("--record --raw --format=s16le --rate=16000 --channels=1", self.get("tmp/parec.args"))
+        rec = int(self.get("tmp/parec.pid"))
+        daemon = int(self.get("tmp/openp2000-testsignal.pid"))
+        self.assertTrue(self.wait_gone(daemon, 22))
+        self.assertFalse(alive(rec))
+        self.assertEqual(os.path.getsize(self.root + "/tmp/pacat.pcm"), 16 * RATE * 4)
+        with open(wav, "rb") as f:
+            head = f.read(44)
+            body = f.read()
+        self.assertEqual((head[:4], head[8:16], head[36:40]), (b"RIFF", b"WAVEfmt ", b"data"))
+        self.assertEqual(int.from_bytes(head[24:28], "little"), 16000)
+        self.assertEqual(int.from_bytes(head[40:44], "little"), len(body))
+        self.assertGreater(len(body), 16 * 16000 * 2 * 0.9)
+        self.assertFalse(os.path.exists(wav + ".part"))
+        self.assertEqual(self.run_tool("stop")[0], 0)
+        self.assertFalse(os.path.exists(wav))
+
+    def test_a_stopped_or_failed_recording_leaves_no_file(self):
+        wav = self.root + "/tmp/openp2000-testsignal.wav"
+        self.put("tmp/pacat.mode", "hang")
+        self.assertEqual(self.run_tool("lrsweep", "--record")[0], 0)
+        rec = int(self.get("tmp/parec.pid"))
+        time.sleep(1)
+        self.assertEqual(self.run_tool("stop")[0], 0)
+        self.assertTrue(self.wait_gone(rec, 2))
+        time.sleep(0.3)
+        self.assertFalse(os.path.exists(wav) or os.path.exists(wav + ".part"))
+        self.put("tmp/parec.mode", "fail")	# the recorder dies: the signal stops
+        self.run_tool("lrsweep", "--record")
+        end = time.time() + 3
+        while os.path.exists(self.root + "/tmp/openp2000-testsignal.pid") and time.time() < end:
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(self.root + "/tmp/openp2000-testsignal.pid"))	# it ended by itself
+        self.assertFalse(os.path.exists(wav) or os.path.exists(wav + ".part"))
 
     def test_stop_and_replace(self):
         self.put("tmp/pacat.mode", "hang")

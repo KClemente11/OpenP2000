@@ -1,30 +1,113 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (C) 2026 Yoni Gozman
-"""Mock test-signal helper (the unit's would play pink noise / a sweep through
-PipeWire with pw-cat; research/webui/README.md section 6.3). Host only.
+"""Mock test-signal helper (the unit's plays through PipeWire with pacat,
+src/testsignal.c). Host only; no sound is made.
   openp2000-testsignal --json pink|sweep|stop --level-dbfs N --seconds N
-State in $OPENP2000_DSP_STATE.tone."""
+  openp2000-testsignal --json lrsweep --level-dbfs N [--record]
+State in $OPENP2000_DSP_STATE.tone. With --record a simulated car-microphone
+recording of the left/right/both sweep is written at once to
+$OPENP2000_TESTSIGNAL_RUN/openp2000-testsignal.wav (16 kHz mono, as the unit's):
+a cabin with a bass boom at 90 Hz, a dip at 400 Hz, a peak at 2.5 kHz, the
+right side 2 dB quieter and 0.6 ms later than the left."""
+import array
 import json
+import math
 import os
+import random
+import struct
 import sys
 import time
 
-path = os.environ.get("OPENP2000_DSP_STATE", "mock-dsp-state.json") + ".tone"
+STATE = os.environ.get("OPENP2000_DSP_STATE", "mock-dsp-state.json")
+path = STATE + ".tone"
+run = os.environ.get("OPENP2000_TESTSIGNAL_RUN") or os.path.dirname(os.path.abspath(STATE))
+wav = os.path.join(run, "openp2000-testsignal.wav")
 args = [a for a in sys.argv[1:] if a != "--json"]
+record = "--record" in args
+args = [a for a in args if a != "--record"]
 sig = args[0] if args else ""
 opts = dict(zip(args[1::2], args[2::2]))
+
+
+def fail(code, msg, rc=2):
+    print(json.dumps({"ok": False, "error": {"code": code, "message": msg}}))
+    sys.exit(rc)
+
+
+def peaking(x, f0, gain_db, q, fs):
+    a = 10 ** (gain_db / 40)
+    w0 = 2 * math.pi * f0 / fs
+    al = math.sin(w0) / (2 * q)
+    b0, b1, b2 = 1 + al * a, -2 * math.cos(w0), 1 - al * a
+    a0, a1, a2 = 1 + al / a, -2 * math.cos(w0), 1 - al / a
+    b0, b1, b2, a1, a2 = b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0
+    x1 = x2 = y1 = y2 = 0.0
+    out = [0.0] * len(x)
+    for i, v in enumerate(x):
+        y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2, x1, y2, y1 = x1, v, y1, y
+        out[i] = y
+    return out
+
+
+def simulated_recording(level_dbfs):
+    fs, sw, gap = 16000, 4.0, 1.5
+    n_sw, period = int(sw * fs), int((sw + gap) * fs)
+    total = 2 * period + n_sw + fs + fs // 2          # the 16 s signal and 0.5 s more
+    amp = 10 ** (level_dbfs / 20) * math.sqrt(2)
+    L = sw / math.log(1000)
+    fade = fs // 20
+    s = [0.0] * n_sw
+    for m in range(n_sw):
+        t = m / fs
+        if 20 * math.exp(t / L) > 7000:                 # the recorder's own band limit
+            break
+        v = math.sin(2 * math.pi * 20 * L * (math.exp(t / L) - 1)) * amp
+        if m < fade:
+            v *= 0.5 - 0.5 * math.cos(math.pi * m / fade)
+        s[m] = v
+    lead = int(0.25 * fs)                               # the recorder starts first
+    dl, dr, gr = int(0.0010 * fs), int(0.0016 * fs) + 0, 10 ** (-2 / 20)
+    x = [0.0] * total
+    for k, (gl, g2) in enumerate(((1, 0), (0, gr), (1, gr))):
+        base = lead + k * period
+        for m, v in enumerate(s):
+            if gl:
+                x[base + dl + m] += v
+            if g2 and base + dr + m < total:
+                x[base + dr + m] += v * g2
+    for f0, g, q in ((90, 8, 1.4), (400, -6, 2), (2500, 5, 2.5)):
+        x = peaking(x, f0, g, q, fs)
+    rnd = random.Random(7)
+    pcm = array.array("h", (max(-32767, min(32767, int((v + rnd.gauss(0, 3e-4)) * 32767))) for v in x))
+    data = pcm.tobytes()
+    head = b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, fs, fs * 2, 2, 16) \
+        + b"data" + struct.pack("<I", len(data))
+    with open(wav + ".part", "wb") as f:
+        f.write(head + data)
+    os.replace(wav + ".part", wav)
+
+
+try:
+    os.unlink(wav)
+except OSError:
+    pass
 if sig == "stop":
     state = None
-elif sig in ("pink", "sweep"):
+elif sig in ("pink", "sweep", "lrsweep"):
+    if record and sig != "lrsweep":
+        fail("usage", "--record only with lrsweep")
     lvl, secs = float(opts.get("--level-dbfs", -20)), float(opts.get("--seconds", 15))
+    if sig == "lrsweep":
+        secs = 16
     if lvl > -10 or secs > 30:
-        print(json.dumps({"ok": False, "error": {"code": "invalid_value", "message": "over the helper's limit"}}))
-        sys.exit(2)
-    state = {"signal": sig, "level_dbfs": lvl, "until": time.time() + secs}
+        fail("invalid_value", "over the helper's limit")
+    state = {"signal": sig, "level_dbfs": lvl, "until": time.time() + secs, "record": record}
+    if record:
+        simulated_recording(min(lvl, -20))
 else:
-    print(json.dumps({"ok": False, "error": {"code": "usage", "message": "pink, sweep or stop"}}))
-    sys.exit(2)
+    fail("usage", "pink, sweep, lrsweep or stop")
 with open(path, "w") as f:
     json.dump(state, f)
 print(json.dumps({"ok": True, "playing": state}))

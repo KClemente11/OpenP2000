@@ -37,6 +37,12 @@ Built, booted on the car, not yet confirmed working there:
 
 Offline only:
 
+- Web equalizer: per-band editing (gain, frequency, Q) and an auto-tune that
+  plays a sweep on the left speakers, the right, then both, measured from a
+  phone recording or with one click through the unit's microphone; shows the
+  left/right level and arrival difference
+  (`kernel-boot/k612/research/webui/README.md` 6.5). Tested against the mock
+  unit only; which microphone the unit records from is not confirmed.
 - U-Boot boot logo replacement (not flashed).
 - Over-the-air update tool and signed package format (no signing key
   deployed, not run on a unit).

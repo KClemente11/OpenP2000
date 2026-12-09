@@ -215,7 +215,7 @@ echo "== the test signal, started by the server outside the root"
 : > "$O/newroot/etc/openp2000/dsp-eq.enable"
 svc start web > "$T/out.16" 2>&1
 r=$(tone pink 30)
-case $r in '200 {"ok":true,"playing":{"signal":"pink","level_dbfs":-20,"seconds":30}}') ok "POST /api/dsp/test: playing, held to -20 dBFS" ;; *) bad "test signal: $r" ;; esac
+case $r in '200 {"ok":true,"playing":{"signal":"pink","level_dbfs":-20,"seconds":30,"record":false}}') ok "POST /api/dsp/test: playing, held to -20 dBFS" ;; *) bad "test signal: $r" ;; esac
 pp=$(cat "$N/tmp/pacat.pid" 2> /dev/null)
 [ -n "$pp" ] && running "$pp" && ok "the player runs (pid $pp) while the request is answered" || bad "no player"
 grep -q -- '--playback --raw --format=s16le --rate=48000 --channels=2 .*/run/user/0 unix:/run/user/0/pulse/native' "$N/tmp/pacat.args" &&

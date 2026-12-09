@@ -69,7 +69,8 @@ class Unit:
         if mdns:
             self.mport = free_port()
             cmd += ["--mdns", "openp2000", "--mdns-if", "lo0" if sys.platform == "darwin" else "lo", "--mdns-port", str(self.mport)]
-        env = dict(os.environ, OPENP2000_DSP_STATE=self.dir + "/dsp.json", **(env_extra or {}))
+        env = dict(os.environ, OPENP2000_DSP_STATE=self.dir + "/dsp.json", OPENP2000_TESTSIGNAL_RUN=self.dir)
+        env.update(env_extra or {})
         self.log = open(self.dir + "/server.log", "w")
         self.proc = subprocess.Popen(cmd, cwd=self.dir, env=env, stderr=self.log)
         for _ in range(100):
@@ -369,6 +370,25 @@ class Basic(unittest.TestCase):
         self.assertEqual(self.u.req("POST", "/api/dsp/test", {"signal": "pink; reboot"})[0], 400)
         self.assertEqual(self.u.req("POST", "/api/dsp/test", {"signal": "stop"})[2]["playing"], None)
 
+    def test_left_right_sweep_and_recording(self):
+        self.assertEqual(self.u.req("GET", "/api/dsp/recording")[0], 401)	# paired browsers only
+        self.u.pair()
+        self.u.req("POST", "/api/dsp/test", {"signal": "stop"})
+        self.assertEqual(self.u.req("GET", "/api/dsp/recording")[0], 404)
+        for bad in ({"signal": "pink", "record": True}, {"signal": "lrsweep", "record": 1}, {"signal": "lrsweep", "record": "yes"}):
+            self.assertEqual(self.u.req("POST", "/api/dsp/test", bad)[0], 400, bad)
+        st, _, j, _ = self.u.req("POST", "/api/dsp/test", {"signal": "lrsweep", "record": False})
+        self.assertEqual((st, j["playing"]["signal"], j["playing"]["record"]), (200, "lrsweep", False))
+        self.assertEqual(self.u.req("GET", "/api/dsp/recording")[0], 404)
+        st, _, j, _ = self.u.req("POST", "/api/dsp/test", {"signal": "lrsweep", "record": True})
+        self.assertEqual((st, j["playing"]["record"]), (200, True))
+        st, hdrs, _, body = self.u.req("GET", "/api/dsp/recording")
+        self.assertEqual(st, 200)
+        self.assertEqual(body[:4] + body[8:12], b"RIFFWAVE")
+        self.assertGreater(len(body), 16 * 16000 * 2)
+        self.u.req("POST", "/api/dsp/test", {"signal": "stop"})
+        self.assertEqual(self.u.req("GET", "/api/dsp/recording")[0], 404)
+
     def test_limits(self):
         c = socket.create_connection(("127.0.0.1", self.u.port))
         c.sendall(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nX: " + b"a" * 5000 + b"\r\n\r\n")
@@ -529,7 +549,7 @@ class Variants(unittest.TestCase):
             self.assertTrue(u.pair()[1]["tone"])
             t = time.time()
             st, _, j, _ = u.req("POST", "/api/dsp/test", {"signal": "pink", "level_dbfs": 0, "seconds": 999})
-            self.assertEqual((st, j["playing"]), (200, {"signal": "pink", "level_dbfs": -20, "seconds": 30}))
+            self.assertEqual((st, j["playing"]), (200, {"signal": "pink", "level_dbfs": -20, "seconds": 30, "record": False}))
             self.assertLess(time.time() - t, 3)	# the server is not held while it plays
             with open(top.name + "/tmp/pacat.pid") as f:
                 pid = int(f.read())

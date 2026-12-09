@@ -4,6 +4,11 @@
 // cabin's response, and the fit must reduce the deviation within its limits.
 // usage: node tests/test_tune.mjs
 import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 const require = createRequire(import.meta.url);
 const T = require('../ui/tune.js');
@@ -82,4 +87,62 @@ assert.equal(T.fitEQ(C, flat, {}).bands.length, 0); ok('flat in, no EQ out');
   let s = 0, m = 0; r.error.forEach((e, i) => { if (use[i]) { s += (e + eq[i]) ** 2; m++; } });
   assert.ok(Math.sqrt(s / m) < r.deviation_before_db * 0.6, 'quantised fit still helps');
   console.log('ok', ++n, `pack into 16 MCU slots, 2/3 dB steps: ${r.deviation_before_db.toFixed(1)} -> ${Math.sqrt(s / m).toFixed(1)} dB rms`); }
+// ---- left/right sweep ----
+const TOP = join(dirname(fileURLToPath(import.meta.url)), '..');
+function delayGain(sig, delayS, gain, fsr) { const d = Math.round(delayS * fsr), y = new Float64Array(sig.length); for (let i = d; i < sig.length; i++) y[i] = sig[i - d] * gain; return y; }
+
+// the unit's samples (openp2000-testsignal --pcm lrsweep) are the sweep the page deconvolves with
+{ const bin = join(TOP, 'build/host/openp2000-testsignal');
+  if (existsSync(bin)) {
+    const raw = execFileSync(bin, ['--pcm', 'lrsweep'], { maxBuffer: 1 << 24 });
+    const pcm = new Int16Array(raw.buffer, raw.byteOffset, raw.length / 2), plan = T.lrSweepPlan(48000);
+    assert.equal(pcm.length / 2, plan.left.length);
+    const g = 0.1 * Math.SQRT2;
+    let err = 0, sig = 0;
+    for (let i = 0; i < plan.left.length; i++) {
+      err = Math.max(err, Math.abs(pcm[2 * i] / 32767 - plan.left[i] * g), Math.abs(pcm[2 * i + 1] / 32767 - plan.right[i] * g));
+      sig = Math.max(sig, Math.abs(pcm[2 * i]));
+    }
+    assert.ok(err < 2e-4 && sig > 4000, 'unit signal differs from the page: ' + err);
+    ok('the unit plays left, right, both exactly as the page expects (-20 dBFS)');
+  } else console.log('skip: build/host/openp2000-testsignal not built'); }
+
+// a simulated car: right 3 dB quieter and 1 ms later, a +6 dB peak at 1 kHz, a recording that starts 1.3 s early
+{ const fsr = 48000, plan = T.lrSweepPlan(fsr);
+  const dr = delayGain(plan.right, 0.003, 0.708, fsr);
+  let mic = delayGain(plan.left, 0.002, 1, fsr).map((v, i) => v + dr[i]);
+  mic = T.filterPeaking(mic, 1000, 6, 2, fsr);
+  const rec = new Float64Array(mic.length + Math.round(1.3 * fsr) + fsr), noise = T.pinkNoise(rec.length, 5);
+  rec.set(mic, Math.round(1.3 * fsr));
+  for (let i = 0; i < rec.length; i++) rec[i] += noise[i] * 0.003;
+  const t0 = Date.now(), m = T.measureLR(rec, fsr, C);
+  assert.ok(Math.abs(m.levelDiffDb - 3) < 0.5, 'level diff ' + m.levelDiffDb);
+  assert.ok(Math.abs(m.arrivalDiffMs - 1) < 0.1, 'arrival ' + m.arrivalDiffMs);
+  assert.ok(m.bassSumDeficitDb < 2, 'in phase: no bass deficit ' + m.bassSumDeficitDb);
+  const i1k = C.findIndex((f) => Math.abs(f - 1000) < 1), i200 = C.findIndex((f) => Math.abs(f - 200) < 2);
+  assert.ok(Math.abs(m.left[i1k] - m.left[i200] - 6) < 1, 'peak in left ' + (m.left[i1k] - m.left[i200]));
+  assert.ok(Math.abs(m.levels[i1k] - m.levels[i200] - 6) < 1.2, 'peak in combined ' + (m.levels[i1k] - m.levels[i200]));
+  ok(`measureLR: L/R ${m.levelDiffDb.toFixed(2)} dB, arrival ${m.arrivalDiffMs.toFixed(2)} ms, 1 kHz peak found, SNR ${m.snrDb.toFixed(0)} dB, ${Date.now() - t0} ms`);
+  // a fit from it cuts the 1 kHz peak
+  const r = T.fitEQ(C, m.levels, { maxBands: 8, maxBoost: 2 });
+  assert.ok(r.bands.some((b) => b.freq > 700 && b.freq < 1400 && b.gain_db < -3)); ok('fit from the sweep cuts the peak');
+  // a reversed (out of phase) right side shows a bass deficit
+  const ri = delayGain(plan.right, 0.0023, 0.9, fsr), inv = delayGain(plan.left, 0.002, 1, fsr).map((v, i) => v - ri[i]);
+  assert.ok(T.measureLR(inv, fsr, C).bassSumDeficitDb > 4); ok('reversed polarity: bass deficit flagged');
+  // noise only: refused
+  assert.throws(() => T.measureLR(T.pinkNoise(fsr * 17, 9), fsr, C), /not found/); ok('a recording without the sweep is refused'); }
+
+// end to end with the mock unit's recording (16 kHz WAV, what GET /api/dsp/recording serves)
+{ const dir = mkdtempSync(join(tmpdir(), 'lr-'));
+  try {
+    execFileSync('python3', ['-I', join(TOP, 'mock/openp2000-testsignal'), '--json', 'lrsweep', '--record'],
+      { env: { ...process.env, OPENP2000_DSP_STATE: join(dir, 'd.json'), OPENP2000_TESTSIGNAL_RUN: dir } });
+    const b = readFileSync(join(dir, 'openp2000-testsignal.wav')), w = T.parseWav(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+    assert.equal(w.fs, 16000);
+    const m = T.measureLR(w.x, w.fs, C), i90 = C.findIndex((f) => Math.abs(f - 80) < 2), i200 = C.findIndex((f) => Math.abs(f - 200) < 2);
+    assert.ok(Math.abs(m.levelDiffDb - 2) < 0.6 && Math.abs(m.arrivalDiffMs - 0.6) < 0.1, `${m.levelDiffDb} ${m.arrivalDiffMs}`);
+    assert.ok(m.levels[i90] - m.levels[i200] > 4, 'bass boom');
+    assert.ok(m.fMax <= 7200);
+    ok(`mock unit recording: ${w.x.length / w.fs} s at ${w.fs} Hz, L/R ${m.levelDiffDb.toFixed(1)} dB, ${m.arrivalDiffMs.toFixed(2)} ms`);
+  } finally { rmSync(dir, { recursive: true }); } }
 console.log(`${n} passed`);

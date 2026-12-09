@@ -138,7 +138,8 @@ DNS rebinding).
 | `POST /api/dsp/eq` (write) | `openp2000-dsp --json set`, body on stdin | `{"eq":{"bands":[16]},"apply":true}` or partial `{"bands":[{"index",…}],"apply":true}`; applying also saves |
 | `POST /api/dsp/save` (write) | `openp2000-dsp --json save` | writes nothing (applying already saved) |
 | `POST /api/dsp/reset` (write) | `openp2000-dsp --json reset --apply` | flat now, sent and saved |
-| `POST /api/dsp/test` (write) | test-signal helper `--json pink\|sweep\|stop --level-dbfs N --seconds N` | clamped server-side (4.5) |
+| `POST /api/dsp/test` (write) | test-signal helper `--json pink\|sweep\|lrsweep\|stop --level-dbfs N --seconds N [--record]` | clamped server-side (4.5); `"record":true` only with `lrsweep` (6.5) |
+| `GET /api/dsp/recording` | `<run>/openp2000-testsignal.wav`, ≤ 1 MiB | the unit microphone's recording of the last `lrsweep` with `record`; 404 until complete (6.5) |
 
 Tool exit codes map to HTTP: 0→200, 2 (refused input)→400, 3 (no transmit gate)→501, 6 (busy,
 rate limited)→429, others→500, always with the tool's own JSON; tool missing→503, hung→504,
@@ -230,6 +231,52 @@ pipeline (`main:` paths are the earlier stock-firmware work, removed from the re
 L/R power average above ~200 Hz and both-channel sum below, `removeActiveEq`, `verifyTune`), and
 `main:audio/dsp/web/` (the page, record-and-upload and unit-mic flows). **Product step: serve
 those modules from the binary (same CSP-hashed inlining) and drop `tune.js`.**
+(Superseded 2026-12-10 by 6.5: the sweep plan and its analysis are ported into `tune.js`
+instead, and the unit generates the sweep itself; no upload endpoint was needed.)
+
+### 6.5 Left/right sweep, phone recording and the car microphone (2026-12-10)
+
+Brings back what the earlier stock-firmware page had: per-band editing on the page, and an
+auto-tune that plays a sweep on the car's left speakers, then the right, then both, from a
+phone recording or with one click through the unit's own microphone.
+
+- **Signal**: `openp2000-testsignal lrsweep`: a 4 s logarithmic sweep 20 Hz-20 kHz (50 ms
+  raised-cosine fades) on the left only, 1.5 s silence, the right only, 1.5 s, both, 1 s
+  silence; 16 s, -20 dBFS RMS like the other signals. `ui/tune.js` `lrSweep` generates the same
+  sweep; `tests/test_tune.mjs` checks the unit's `--pcm lrsweep` samples against it (max
+  difference below 2e-4 of full scale).
+- **Car microphone** (`--record`, `"record":true`): the helper starts
+  `pacat --record --rate=16000 --channels=1` on the root's default input 0.3 s before the
+  player, records until the whole signal and 0.5 s more has passed, and renames
+  `<run>/openp2000-testsignal.wav.part` to `.wav` only when the signal played to its end
+  (≤ 640 KB of samples). Stopped, a call, or a recorder that dies: no file. Any new signal or
+  stop removes the old recording. The page polls `GET /api/dsp/recording` after the 16 s,
+  parses the WAV itself (no resampling) and analyses it. Which input is the default source on
+  the unit, and whether it is the cabin microphone, is **not confirmed on the car**; the page
+  uses 80 Hz-7 kHz from it only.
+- **Phone recording**: "Play left/right sweep" then "Add a recording" (any format the browser
+  decodes); 30 Hz-16 kHz used. The live microphone measurement (secure context only) stays on
+  pink noise.
+- **Analysis** (`measureLR`, ported from the earlier `autotune.mjs`): the 15 s with the most
+  energy are cut out of the recording, deconvolved with the sweep (regularised spectral
+  division), the three impulse responses found 5.5 s apart (loudest peak, best of three
+  alignments), each windowed (5 ms / 150 ms) into 1/3-octave levels. One curve per position:
+  both channels (-6 dB) below 200 Hz, the left/right power average above, blended over an
+  octave. Per position the page shows the left/right level difference, the arrival difference
+  and a polarity warning (bass of both > 4 dB below the coherent sum). A recording without the
+  sweep (peaks < 20 dB over the median) is refused. The fit is the existing `fitEQ`/`packBands`.
+- **Band editing**: each of the 16 bands has a gain slider (⅔ dB steps), frequency and Q;
+  a change is sent as `{"bands":[{"index":i,…}],"apply":true}` when released, one request at a
+  time (the newest waiting change wins; 429 retried after 300 ms); Undo puts back the
+  equaliser from before the first change.
+- **Checks (offline only)**: `make test`: `test_tune.mjs` 18 (sweep identity with the C
+  generator, L/R level 3.00 dB and arrival 1.00 ms recovered from a simulated car, 1 kHz peak
+  found and cut, reversed polarity flagged, noise refused, the mock unit's 16 kHz WAV end to
+  end), `test_webui.py` 28, `test_testsignal.py` 15 (L/R/both sample layout, recording with a
+  fake paced recorder, no file after stop or a failed recorder). `rootfs/test-webui-outside.sh`
+  in `p2000-k419:0.3` with `--cap-add SYS_NICE`: all checks pass. armv7 musl build clean with
+  `-Werror`. Browser check against `run-mock.sh`: band edit, Undo, Measure with the car →
+  Propose → Apply, no horizontal scroll at 375 px. **Nothing of this has run on the unit.**
 
 ## 7. Integration on the unit
 

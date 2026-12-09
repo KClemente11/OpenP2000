@@ -51,6 +51,13 @@ canvas{width:100%;height:260px;display:block;background:var(--bg);border:1px sol
 .lm{background:var(--m)}.lt{background:var(--t)}.le{background:var(--e)}.lp{background:var(--p)}
 ol.steps{padding-left:20px;margin:6px 0}ol.steps li{margin:4px 0}
 .hide{display:none!important}
+#bands input[type=range]{width:100%;min-width:90px;padding:0}
+#bands input[type=number]{width:5.5em;padding:4px}
+#bands td.g{white-space:nowrap;font-variant-numeric:tabular-nums}
+@media (max-width:480px){#bands td,#bands th{padding:4px 2px}#bands input[type=number]{width:4.3em}#bands input[type=range]{min-width:56px;width:60px}#bands td.g{white-space:normal}}
+.method{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.method h3{font-size:14px;margin:0 0 4px;font-weight:600}
+ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
 #pair{max-width:420px;margin:40px auto;text-align:center}
 </style>
 </head>
@@ -111,26 +118,37 @@ ol.steps{padding-left:20px;margin:6px 0}ol.steps li{margin:4px 0}
       <canvas id="chart" width="900" height="260"></canvas>
       <div class="legend"><span><b class="lm"></b>measured</span><span><b class="lt"></b>target</span><span><b class="le"></b>EQ</span><span><b class="lp"></b>predicted</span></div>
       <table id="bands"></table>
-      <p class="muted">This is the same equaliser as the unit's Equalizer screen. A change is sent at once and kept, also after a restart. The screen shows these gains under its own fixed band names; a preset or Reset there returns the usual frequencies.</p>
-      <div class="row"><button class="b sec" id="reset">Reset to flat</button><span class="muted" id="wnote"></span></div>
+      <p class="muted">This is the same equaliser as the unit's Equalizer screen. Move a gain slider or type a frequency or Q: the change is sent when you let go and kept, also after a restart. The screen shows these gains under its own fixed band names; a preset or Reset there returns the usual frequencies.</p>
+      <div class="row"><button class="b sec" id="reset">Reset to flat</button><button class="b sec" id="undo1" disabled>Undo</button><span class="muted" id="wnote"></span></div>
     </div>
     <div class="card">
       <h2>Auto-tune</h2>
-      <p class="muted" id="micmode"></p>
       <ol class="steps">
         <li>Engine off or idling, windows and doors shut, CarPlay audio paused.</li>
         <li>Set the volume to your usual listening level (the test signal plays at a fixed, quiet level).</li>
-        <li>Hold the phone at head height in the seat being tuned, microphone up, away from your body.</li>
-        <li>Measure 3-5 positions about 20-30 cm apart around the head position.</li>
+        <li>Measure with one of the ways below, then Propose EQ and Apply.</li>
       </ol>
       <div class="row">
         <label class="muted">Target <select id="tgt"><option value="car">Car (bass +4 dB, gentle treble tilt)</option><option value="flat">Flat</option></select></label>
         <label class="muted">Bands <select id="nb"><option>6</option><option selected>8</option><option>10</option></select></label>
       </div>
-      <div class="row" id="liveRow"><button class="b" id="measure">Measure this position</button><span class="muted" id="mstat"></span></div>
-      <div class="row" id="fileRow"><button class="b sec" id="playpink">Play pink noise (20 s)</button><button class="b sec" id="stoppink">Stop</button>
-        <label class="b sec">Add a recording<input type="file" id="file" accept="audio/*,video/*" class="hide"></label><span class="muted" id="fstat"></span></div>
-      <div class="row"><span class="muted" id="npos">No positions measured.</span></div>
+      <div class="method">
+        <h3>With the car's microphone</h3>
+        <p class="muted">One click: the car plays a sweep on the left speakers, then the right, then both (16 s), and records it with its own microphone. That microphone is fixed near the roof and is made for speech, so it hears the cabin rather than your seat, and only 80 Hz-7 kHz is corrected from it.</p>
+        <div class="row"><button class="b" id="carmeasure">Measure with the car</button><span class="muted" id="cstat"></span></div>
+      </div>
+      <div class="method">
+        <h3>With a phone recording</h3>
+        <p class="muted">Start the phone's voice recorder, hold the phone at head height in the seat being tuned (microphone up, away from your body), press Play, wait until all three sweeps have played, stop recording and add the file. Repeat from 3-5 positions about 20-30 cm apart.</p>
+        <div class="row"><button class="b sec" id="playsweep">Play left/right sweep (16 s)</button><button class="b sec" id="stopsweep">Stop</button>
+          <label class="b sec">Add a recording<input type="file" id="file" accept="audio/*,video/*" class="hide"></label><span class="muted" id="fstat"></span></div>
+      </div>
+      <div class="method" id="liveRow">
+        <h3>Live with this device's microphone</h3>
+        <p class="muted" id="micmode"></p>
+        <div class="row"><button class="b sec" id="measure">Measure this position</button><span class="muted" id="mstat"></span></div>
+      </div>
+      <div class="method"><span class="muted" id="npos">No positions measured.</span><ul class="pos" id="poslist"></ul></div>
       <div class="row"><button class="b" id="fit" disabled>Propose EQ</button><button class="b" id="apply" disabled>Apply</button><button class="b sec" id="undo" disabled>Undo</button><button class="b sec" id="clear">Clear</button></div>
       <p class="muted" id="fitnote"></p>
     </div>
@@ -270,24 +288,65 @@ function errText(j){return j.error?(j.error.message||j.error):('HTTP '+j._status
 function loadDsp(){
   api('GET','/api/dsp').then(function(j){
     if(j._status!==200){$('dspstate').textContent='Equaliser: '+errText(j);dsp=null;draw();return;}
-    dsp=j;var e=curEq();
+    dsp=j;var e=curEq();eqSnap=e?JSON.parse(JSON.stringify(e)):null;
     var same=j.applied&&j.saved&&JSON.stringify(j.applied.bands)===JSON.stringify(j.saved.bands);
     $('dspstate').textContent='MCU equaliser, 16 bands, '+simple(e).length+' not flat.'+(j.enabled===false?' Not enabled on this unit: nothing is sent.':j.applied&&j.saved&&!same?' The setting on the unit\'s screen has not reached the DSP.':!j.applied&&!j.saved?' Never set here.':'');
     renderBands(e?e.bands:[]);draw();
   });
-  $('wnote').textContent=writeOn?'':'Changes are off on this unit (read-only).';
+  if(!writeOn)$('wnote').textContent='Changes are off on this unit (read-only).';
   ['reset','apply'].forEach(function(id){$(id).disabled=!writeOn;});
-  ['playpink','stoppink','measure'].forEach(function(id){$(id).disabled=!writeOn||!toneOn&&!(demo&&id==='measure');});
-  if(!toneOn){$('fstat').textContent=$('mstat').textContent='Test signal not available on this build';}
+  ['playsweep','stopsweep','carmeasure','measure'].forEach(function(id){$(id).disabled=!writeOn||!toneOn&&!(demo&&(id==='measure'||id==='carmeasure'));});
+  if(!toneOn){$('fstat').textContent=$('mstat').textContent=$('cstat').textContent='Test signal not available on this build';}
   var live=window.isSecureContext&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia;
-  $('liveRow').classList.toggle('hide',!live&&!demo);
-  $('micmode').textContent=live?'Live measurement with this device\'s microphone.':
-    (demo?'Demo mode: a simulated cabin replaces the microphone.':'The microphone is not available on a plain http:// page. Play the pink noise, record it with the phone\'s voice recorder (or camera), then add the recording here; or open this page over the SSH tunnel on a laptop (http://localhost:8080) to measure live.');
+  $('measure').classList.toggle('hide',!live&&!demo);
+  $('micmode').textContent=live?'Pink noise from the car, measured by this device while you hold it at head height.':
+    (demo?'Demo mode: a simulated cabin replaces the microphone.':'Not on a plain http:// page (browsers allow the microphone only over https). Use one of the ways above, or open this page over the SSH tunnel on a laptop (http://localhost:8080).');
 }
-function renderBands(b){
-  $('bands').innerHTML=b.length?'<tr><th>#</th><th class="n">Freq</th><th class="n">Gain</th><th class="n">Q</th></tr>'+b.map(function(x,i){return'<tr'+(x.gainDb?'':' class="muted"')+'><td>'+(i+1)+'</td><td class="n">'+esc(x.freqHz)+' Hz</td><td class="n">'+(x.gainDb>0?'+':'')+esc(x.gainDb)+' dB</td><td class="n">'+esc(x.q)+'</td></tr>';}).join(''):'<tr><td class="muted">no equaliser</td></tr>';
+/* the bands: editable unless a proposal is shown; a change goes to the MCU at once and is kept */
+var bandsEditable=false,eqSnap=null;
+function renderBands(b,proposed){
+  bandsEditable=!proposed&&writeOn&&!!dsp&&dsp.enabled!==false;
+  var lim=(dsp&&dsp.limits)||{},fr=lim.freqHz||[31,18000],gi=lim.gainIndex||[0,36],flat=lim.flatGainIndex==null?18:lim.flatGainIndex;
+  if(!b.length){$('bands').innerHTML='<tr><td class="muted">no equaliser</td></tr>';return;}
+  $('bands').innerHTML='<tr><th>#</th><th class="n">Freq (Hz)</th><th>Gain</th><th class="n">Q</th></tr>'+b.map(function(x,i){
+    var g=x.gainIndex!=null?x.gainIndex:Math.round(x.gainDb*1.5)+flat,db=(g-flat)/1.5;
+    var gl='<span id="gv'+i+'">'+(db>0?'+':'')+db.toFixed(1)+' dB</span>';
+    if(!bandsEditable)return'<tr'+(x.gainDb?'':' class="muted"')+'><td>'+(i+1)+'</td><td class="n">'+esc(x.freqHz)+'</td><td class="g">'+gl+'</td><td class="n">'+esc(x.q)+'</td></tr>';
+    return'<tr><td>'+(i+1)+'</td><td class="n"><input type="number" data-i="'+i+'" data-k="freqHz" min="'+fr[0]+'" max="'+fr[1]+'" step="1" value="'+esc(x.freqHz)+'"></td>'+
+      '<td class="g"><input type="range" data-i="'+i+'" data-k="gainIndex" min="'+gi[0]+'" max="'+gi[1]+'" step="1" value="'+g+'"> '+gl+'</td>'+
+      '<td class="n"><input type="number" data-i="'+i+'" data-k="q" min="0.3" max="30" step="0.01" value="'+esc(x.q)+'"></td></tr>';
+  }).join('');
 }
-$('reset').addEventListener('click',function(){prevEq=curEq();api('POST','/api/dsp/reset',{}).then(function(j){if(j._status!==200)alert(errText(j));loadDsp();$('undo').disabled=!prevEq;});});
+$('bands').addEventListener('input',function(e){
+  var t=e.target,i=t.getAttribute('data-i');if(i==null||t.getAttribute('data-k')!=='gainIndex')return;
+  var lim=(dsp&&dsp.limits)||{},flat=lim.flatGainIndex==null?18:lim.flatGainIndex,db=(+t.value-flat)/1.5;
+  $('gv'+i).textContent=(db>0?'+':'')+db.toFixed(1)+' dB';
+  var e2=curEq();if(e2){e2.bands[+i].gainDb=db;e2.bands[+i].gainIndex=+t.value;draw();}
+});
+/* one change in flight at a time; the newest waiting one replaces older ones (the MCU takes one every 250 ms) */
+var bandBusy=false,bandNext=null;
+$('bands').addEventListener('change',function(e){
+  var t=e.target,i=t.getAttribute('data-i'),k=t.getAttribute('data-k');if(i==null||!bandsEditable)return;
+  var v=+t.value;if(!isFinite(v)||t.value===''){loadDsp();return;}
+  var band={index:+i};band[k]=k==='q'?v:Math.round(v);
+  if(!bandBusy&&eqSnap){prevEq=eqSnap;$('undo1').disabled=$('undo').disabled=false;}
+  sendBand(band);
+});
+function sendBand(band){
+  if(bandBusy){bandNext=bandNext&&bandNext.index===band.index?Object.assign(bandNext,band):band;return;}
+  bandBusy=true;$('wnote').textContent='sending...';
+  (function go(tries){api('POST','/api/dsp/eq',{bands:[band],apply:true}).then(function(j){
+    if((j._status===429||j.exit===6)&&tries<5){setTimeout(function(){go(tries+1);},300);return;}
+    $('wnote').textContent=j._status===200?'sent and kept':'not sent: '+errText(j);
+    bandBusy=false;var n=bandNext;bandNext=null;
+    if(n)sendBand(n);else loadDsp();
+  });})(0);
+}
+function undoEq(){if(!prevEq)return;
+  api('POST','/api/dsp/eq',{eq:{bands:prevEq.bands.map(function(b){return{freqHz:b.freqHz,qIndex:b.qIndex,gainIndex:b.gainIndex};}),preset:prevEq.preset||'custom'},apply:true})
+  .then(function(j){if(j._status!==200)alert(errText(j));prevEq=null;$('undo').disabled=$('undo1').disabled=true;loadDsp();});}
+$('undo1').addEventListener('click',undoEq);
+$('reset').addEventListener('click',function(){prevEq=curEq();api('POST','/api/dsp/reset',{}).then(function(j){if(j._status!==200)alert(errText(j));loadDsp();$('undo').disabled=$('undo1').disabled=!prevEq;});});
 
 /* chart: log frequency 20 Hz-20 kHz, -15..+15 dB */
 function draw(){
@@ -308,7 +367,24 @@ function draw(){
 }
 window.addEventListener('resize',draw);$('tgt').addEventListener('change',function(){if(positions.length)propose();else draw();});
 
-function posNote(){$('npos').textContent=positions.length?positions.length+' position'+(positions.length>1?'s':'')+' measured.':'No positions measured.';$('fit').disabled=!positions.length;}
+function posNote(){
+  $('npos').textContent=positions.length?positions.length+' measurement'+(positions.length>1?'s':'')+':':'No positions measured.';$('fit').disabled=!positions.length;
+  $('poslist').innerHTML=positions.map(function(p){return'<li>'+esc(p.what)+(p.lr?' <span class="muted">'+esc(lrText(p.lr))+'</span>':'')+'</li>';}).join('');
+}
+/* what the separate left and right sweeps tell */
+function lrText(m){
+  var t=[];
+  t.push(Math.abs(m.levelDiffDb)>=1?(m.levelDiffDb>0?'left':'right')+' '+Math.abs(m.levelDiffDb).toFixed(1)+' dB louder':'left/right level even');
+  if(Math.abs(m.arrivalDiffMs)>=0.2)t.push((m.arrivalDiffMs>0?'left':'right')+' arrives '+Math.abs(m.arrivalDiffMs).toFixed(1)+' ms sooner');
+  if(m.bassSumDeficitDb>4)t.push('weak bass with both playing: check speaker polarity');
+  return t.join(', ');
+}
+/* a left/right sweep recording -> one position; band range: trusted microphone range and what the rate carries */
+function addLR(x,fs,what,lo,hi){
+  var m=Tune.measureLR(x,fs,C),top=Math.min(hi,m.fMax*0.9);
+  positions.push({levels:m.levels,floor:null,valid:C.map(function(f){return f>=lo&&f<=top;}),lr:m,what:what});posNote();
+  return m;
+}
 
 /* live: noise floor 3 s, then pink noise, average 8 s of analyser frames */
 var stream=null,actx=null;
@@ -325,7 +401,7 @@ function captureBands(an,secs){
 }
 $('measure').addEventListener('click',function(){
   var b=$('measure');b.disabled=true;
-  if(demo){var r=demoRecording(positions.length);positions.push(r);posNote();$('mstat').textContent='simulated position added';b.disabled=!writeOn&&!demo;return;}
+  if(demo){var r=demoRecording(positions.length);r.what='Live microphone (simulated)';positions.push(r);posNote();$('mstat').textContent='simulated position added';b.disabled=!writeOn&&!demo;return;}
   var floor,an;
   (stream?Promise.resolve(stream):navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}))
   .then(function(s){stream=s;actx=actx||new AudioContext();an=actx.createAnalyser();an.fftSize=16384;an.smoothingTimeConstant=0;actx.createMediaStreamSource(s).connect(an);
@@ -334,30 +410,56 @@ $('measure').addEventListener('click',function(){
   .then(function(j){if(j._status!==200)throw new Error(errText(j));return sleep(2000);})
   .then(function(){$('mstat').textContent='measuring...';return captureBands(an,8);})
   .then(function(lv){api('POST','/api/dsp/test',{signal:'stop'});
-    positions.push({levels:lv,floor:floor});posNote();$('mstat').textContent='done';})
+    positions.push({levels:lv,floor:floor,what:'Live microphone, pink noise'});posNote();$('mstat').textContent='done';})
   .catch(function(e){$('mstat').textContent=String(e.message||e);api('POST','/api/dsp/test',{signal:'stop'});})
   .then(function(){b.disabled=false;});
 });
 
-/* recording upload (works on plain http): decode, skip 1.5 s at both ends */
-$('playpink').addEventListener('click',function(){api('POST','/api/dsp/test',{signal:'pink',seconds:20,level_dbfs:-20}).then(function(j){$('fstat').textContent=j._status===200?'playing 20 s: record now':errText(j);});});
-$('stoppink').addEventListener('click',function(){api('POST','/api/dsp/test',{signal:'stop'}).then(function(j){$('fstat').textContent=j._status===200?'stopped':errText(j);});});
+/* phone recording of the left/right sweep (works on plain http) */
+$('playsweep').addEventListener('click',function(){api('POST','/api/dsp/test',{signal:'lrsweep',level_dbfs:-20}).then(function(j){$('fstat').textContent=j._status===200?'playing: left, right, both (16 s)':errText(j);});});
+$('stopsweep').addEventListener('click',function(){api('POST','/api/dsp/test',{signal:'stop'}).then(function(j){$('fstat').textContent=j._status===200?'stopped':errText(j);});});
 $('file').addEventListener('change',function(e){
   var f=e.target.files[0];if(!f)return;$('fstat').textContent='analysing '+f.name+'...';
   f.arrayBuffer().then(function(buf){var ctx=new (window.AudioContext||window.webkitAudioContext)();return new Promise(function(res,rej){ctx.decodeAudioData(buf,res,rej);});})
   .then(function(ab){
-    var x=ab.getChannelData(0),sr=ab.sampleRate,a=Math.floor(1.5*sr),z=x.length-a;
-    if(z-a<4*sr)throw new Error('recording too short (need 7 s or more)');
-    var psd=Tune.welchPSD(x.subarray(a,z),8192);positions.push({levels:Tune.bandLevels(psd,sr,C),floor:null});posNote();
-    $('fstat').textContent='added ('+(ab.duration).toFixed(1)+' s at '+sr+' Hz)';e.target.value='';
-  }).catch(function(err){$('fstat').textContent='cannot use this file: '+(err&&err.message||err);});
+    addLR(ab.getChannelData(0),ab.sampleRate,'Phone: '+f.name,30,16000);
+    $('fstat').textContent='added ('+ab.duration.toFixed(1)+' s at '+ab.sampleRate+' Hz)';e.target.value='';
+  }).catch(function(err){$('fstat').textContent='cannot use this file: '+(err&&err.message||err);e.target.value='';});
+});
+
+/* the car's own microphone: play and record on the unit, fetch the WAV, analyse here */
+$('carmeasure').addEventListener('click',function(){
+  var b=$('carmeasure'),st=$('cstat');b.disabled=true;
+  function done(){b.disabled=!writeOn||!toneOn&&!demo;}
+  if(demo){try{var p=Tune.lrSweepPlan(16000),x=p.left.map(function(v,i){return v+0.8*p.right[i];});
+    x=Tune.filterPeaking(x,90,8,1.4,16000);x=Tune.filterPeaking(x,400,-6,2,16000);x=Tune.filterPeaking(x,2500,5,2.5,16000);
+    st.textContent=lrText(addLR(x,16000,'Car microphone (simulated)',80,7000));}catch(e){st.textContent=String(e.message||e);}done();return;}
+  api('POST','/api/dsp/test',{signal:'lrsweep',level_dbfs:-20,record:true}).then(function(j){
+    if(j._status!==200)throw new Error(errText(j));
+    var left=(j.playing&&j.playing.seconds)||16,t0=Date.now();
+    return new Promise(function(res,rej){
+      (function tick(){
+        var s=left+1-(Date.now()-t0)/1000;
+        if(s>0){st.textContent='playing left, right, both... '+Math.ceil(s)+' s';setTimeout(tick,500);return;}
+        st.textContent='fetching the recording...';
+        (function poll(n){fetch('/api/dsp/recording',{credentials:'same-origin',cache:'no-store'}).then(function(r){
+          if(r.status===200)return r.arrayBuffer().then(res);
+          if(n<8){setTimeout(function(){poll(n+1);},1000);return;}
+          rej(new Error('no recording came back (stopped, a call, or no microphone)'));
+        }).catch(rej);})(0);
+      })();
+    });
+  }).then(function(buf){
+    var w=Tune.parseWav(buf),m=addLR(w.x,w.fs,'Car microphone',80,7000);
+    st.textContent='done: '+lrText(m);
+  }).catch(function(e){st.textContent=String(e.message||e);}).then(done);
 });
 
 function propose(){
   var lv=Tune.powerAverage(positions.map(function(p){return p.levels;}));
   /* the MCU equaliser is in the measured path: take its response out first */
   var active=Tune.eqResponse(simple(curEq()),C);lv=lv.map(function(v,i){return v-active[i];});
-  var valid=C.map(function(f,i){return positions.every(function(p){return !p.floor||p.levels[i]-p.floor[i]>=10;});});
+  var valid=C.map(function(f,i){return positions.every(function(p){return(!p.valid||p.valid[i])&&(!p.floor||p.levels[i]-p.floor[i]>=10);});});
   var fit=Tune.fitEQ(C,lv,{target:$('tgt').value,maxBands:+$('nb').value,maxBoost:2,maxCut:9,valid:valid});
   var slots=(curEq()||{bands:[]}).bands;
   if(!slots.length){$('fitnote').textContent='No equaliser to fill.';return;}
@@ -365,9 +467,9 @@ function propose(){
   proposal={bands:packed.bands,send:packed.send,error:fit.error,eq:eq};
   var use=C.map(function(f,i){return valid[i]&&f>=60&&f<=10000;}),after=0,n=0;
   fit.error.forEach(function(e,i){if(use[i]){after+=(e+eq[i])*(e+eq[i]);n++;}});
-  renderBands(packed.send);draw();
+  renderBands(packed.send,true);draw();
   var bad=valid.filter(function(v){return!v;}).length;
-  $('fitnote').textContent='Deviation from target (60 Hz-10 kHz): '+fit.deviation_before_db.toFixed(1)+' dB rms now, '+Math.sqrt(after/n).toFixed(1)+' dB predicted with '+packed.bands.length+' bands (2/3 dB steps). This equaliser has no preamp, so boosts are held to +2 dB.'+(bad?' '+bad+' bands below the noise margin were ignored.':'');
+  $('fitnote').textContent='Deviation from target (60 Hz-10 kHz): '+fit.deviation_before_db.toFixed(1)+' dB rms now, '+Math.sqrt(after/n).toFixed(1)+' dB predicted with '+packed.bands.length+' bands (2/3 dB steps). This equaliser has no preamp, so boosts are held to +2 dB.'+(bad?' '+bad+' of '+C.length+' third-octave bands were left alone (outside the microphone\'s range or below the noise margin).':'');
   $('apply').disabled=!writeOn;
 }
 $('fit').addEventListener('click',propose);
@@ -375,12 +477,10 @@ $('apply').addEventListener('click',function(){
   if(!proposal)return;prevEq=curEq();
   api('POST','/api/dsp/eq',{eq:{bands:proposal.send,preset:'autotune'},apply:true}).then(function(j){
     if(j._status!==200){alert('Not applied: '+errText(j));return;}
-    proposal=null;$('undo').disabled=!prevEq;
+    proposal=null;$('undo').disabled=$('undo1').disabled=!prevEq;
     $('fitnote').textContent='Applied and kept. Undo puts back the one before, as long as this page stays open. Measure again to verify.';loadDsp();});
 });
-$('undo').addEventListener('click',function(){if(!prevEq)return;
-  api('POST','/api/dsp/eq',{eq:{bands:prevEq.bands.map(function(b){return{freqHz:b.freqHz,qIndex:b.qIndex,gainIndex:b.gainIndex};}),preset:prevEq.preset||'custom'},apply:true})
-  .then(function(j){if(j._status!==200)alert(errText(j));prevEq=null;$('undo').disabled=true;loadDsp();});});
+$('undo').addEventListener('click',undoEq);
 $('clear').addEventListener('click',function(){positions=[];proposal=null;posNote();$('fitnote').textContent='';loadDsp();});
 
 /* demo cabin: a bass boom at 90 Hz, a dip at 400 Hz, a peak at 2.5 kHz, treble roll-off, per-position scatter */

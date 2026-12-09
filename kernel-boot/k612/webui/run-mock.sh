@@ -16,6 +16,6 @@ python3 -I mock/core.py "$SOCK" > "$T/core.out" 2>&1 &
 CORE=$!
 trap 'kill $CORE 2>/dev/null' EXIT INT TERM
 echo "open http://127.0.0.1:${PORT:-8080}  (pairing code 123456)"
-OPENP2000_DSP_STATE=$T/dsp.json ./build/host/openp2000-webui --listen 127.0.0.1:"${PORT:-8080}" --prefix "$T/tree" \
+OPENP2000_DSP_STATE=$T/dsp.json OPENP2000_TESTSIGNAL_RUN=$T ./build/host/openp2000-webui --listen 127.0.0.1:"${PORT:-8080}" --prefix "$T/tree" \
 	--core-sock "$SOCK" --dsp "$PWD/mock/openp2000-dsp" --tone "$PWD/mock/openp2000-testsignal" --pair-file "$T/pair-code" --pair-code 123456 \
 	--host localhost --write --no-idle

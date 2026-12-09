@@ -2,8 +2,18 @@
  * played through the root's PipeWire with pacat.
  *
  *   openp2000-testsignal --json pink|sweep [--level-dbfs N] [--seconds N]
+ *   openp2000-testsignal --json lrsweep [--level-dbfs N] [--record]
  *   openp2000-testsignal --json stop
- *   openp2000-testsignal --pcm pink|sweep [...]   write the samples to stdout (tests)
+ *   openp2000-testsignal --pcm pink|sweep|lrsweep [...]   write the samples to stdout (tests)
+ *
+ * lrsweep is the auto-tune measurement: a 4 s logarithmic sweep (20 Hz-20 kHz,
+ * 50 ms raised-cosine fades) on the left only, 1.5 s silence, the right only,
+ * 1.5 s, both, then 1 s silence: 16 s in all, --seconds ignored. The browser
+ * generates the same sweep to deconvolve a recording of it (ui/tune.js
+ * lrSweepPlan). With --record the root's default sound input (the unit's
+ * microphone) is recorded for the whole signal, 16 kHz mono, into
+ * <run>/openp2000-testsignal.wav; the file appears only once complete, any
+ * earlier one is removed when a signal starts or stops.
  *
  * Static; it lives in the root (/usr/lib/openp2000) and the web server runs it
  * from outside by that path. The part of the path before /usr/lib is the root
@@ -51,12 +61,23 @@
 #define NAME "openp2000-testsignal"
 #define SUFFIX "/usr/lib/openp2000/" NAME
 
+/* lrsweep: must match lrSweepPlan in ui/tune.js */
+#define LR_SWEEP (4 * RATE)
+#define LR_GAP (3 * RATE / 2)
+#define LR_PERIOD (LR_SWEEP + LR_GAP)
+#define LR_TOTAL (2 * LR_PERIOD + LR_SWEEP + RATE)
+#define LR_SECONDS (LR_TOTAL / RATE)
+#define LR_FADE (RATE / 20)	/* 50 ms */
+#define REC_RATE 16000
+#define REC_MAX ((LR_SECONDS + 4) * REC_RATE * 2)	/* bytes of samples kept */
+
 static char root[256];		/* the OpenP2000 root; "" when we run inside it */
-static char pidfile[256];
+static char pidfile[256], recfile[256], recpart[264];
 
 /* ---- signal ---- */
+enum { PINK, SWEEP, LRSWEEP };
 struct gen {
-	int sweep;
+	int sweep;		/* PINK, SWEEP or LRSWEEP */
 	long n, total;
 	double gain, phase;
 	uint32_t rnd;
@@ -97,7 +118,7 @@ static void gen_init(struct gen *g, int sweep, double level_dbfs, int seconds)
 {
 	double rms = pow(10, level_dbfs / 20);
 	g->sweep = sweep;
-	g->total = (long)seconds * RATE;
+	g->total = sweep == LRSWEEP ? LR_TOTAL : (long)seconds * RATE;
 	if (sweep) {
 		g->gain = rms * sqrt(2.0);	/* the amplitude of a sine with that RMS */
 	} else {
@@ -112,12 +133,36 @@ static void gen_init(struct gen *g, int sweep, double level_dbfs, int seconds)
 	gen_reset(g);
 }
 
+/* lrsweep frame n: the sweep sample, and which channels carry it (1 left, 2 right) */
+static double lr_sample(long n, int *chans)
+{
+	long k = n / LR_PERIOD, m = n % LR_PERIOD;
+	*chans = 0;
+	if (k > 2 || m >= LR_SWEEP) return 0;
+	*chans = k == 0 ? 1 : k == 1 ? 2 : 3;
+	double L = (double)LR_SWEEP / RATE / log(1000.0), t = (double)m / RATE;
+	double v = sin(2 * M_PI * 20 * L * (exp(t / L) - 1));
+	if (m < LR_FADE) v *= 0.5 - 0.5 * cos(M_PI * m / LR_FADE);
+	if (m >= LR_SWEEP - LR_FADE) v *= 0.5 - 0.5 * cos(M_PI * (LR_SWEEP - 1 - m) / LR_FADE);
+	return v;
+}
+
 /* the next frames (interleaved stereo); 0 at the end */
 static int gen_fill(struct gen *g, int16_t *out, int frames)
 {
 	int i;
 	for (i = 0; i < frames && g->n < g->total; i++, g->n++) {
 		double v;
+		if (g->sweep == LRSWEEP) {
+			int ch;
+			v = lr_sample(g->n, &ch) * g->gain;
+			if (v > PEAK) v = PEAK;
+			if (v < -PEAK) v = -PEAK;
+			int16_t s = (int16_t)lrint(v * 32767);
+			out[2 * i] = ch & 1 ? s : 0;
+			out[2 * i + 1] = ch & 2 ? s : 0;
+			continue;
+		}
 		if (g->sweep) {		/* logarithmic, 20 Hz to 20 kHz */
 			v = sin(g->phase) * g->gain;
 			g->phase = fmod(g->phase + 2 * M_PI * 20 * pow(1000, (double)g->n / g->total) / RATE, 2 * M_PI);
@@ -280,8 +325,101 @@ static int reap(pid_t pid, int ms, int *st)
 	}
 }
 
+/* ---- recording (--record) ---- */
+struct rec {
+	pid_t pid;
+	int fd, out;		/* pipe from the recorder; the .part file */
+	long bytes;
+};
+
+static void put_le(unsigned char *p, uint32_t v, int n)
+{
+	for (int i = 0; i < n; i++) p[i] = (unsigned char)(v >> (8 * i));
+}
+
+static int wav_header(int fd, uint32_t bytes)
+{
+	unsigned char h[44];
+	memcpy(h, "RIFF\0\0\0\0WAVEfmt ", 16);
+	put_le(h + 4, 36 + bytes, 4);
+	put_le(h + 16, 16, 4);
+	put_le(h + 20, 1, 2);		/* PCM */
+	put_le(h + 22, 1, 2);		/* mono */
+	put_le(h + 24, REC_RATE, 4);
+	put_le(h + 28, REC_RATE * 2, 4);
+	put_le(h + 32, 2, 2);
+	put_le(h + 34, 16, 2);
+	memcpy(h + 36, "data", 4);
+	put_le(h + 40, bytes, 4);
+	return pwrite(fd, h, sizeof h, 0) == (ssize_t)sizeof h ? 0 : -1;
+}
+
+static int rec_start(struct rec *r, int seconds)
+{
+	char *argv[] = { "/usr/bin/pacat", "--record", "--raw", "--format=s16le", "--rate=16000", "--channels=1",
+			 "--latency-msec=50", "--client-name=openp2000-testsignal", "--stream-name=measurement", NULL };
+	int p[2];
+	r->pid = -1;
+	r->fd = -1;
+	r->bytes = 0;
+	r->out = open(recpart, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+	if (r->out < 0 || wav_header(r->out, 0) || lseek(r->out, 44, SEEK_SET) != 44 || pipe(p)) return -1;
+	r->pid = fork();
+	if (r->pid < 0) return -1;
+	if (!r->pid) {
+#ifdef __linux__
+		prctl(PR_SET_PDEATHSIG, SIGKILL);
+#endif
+		dup2(p[1], 1);
+		close(p[0]);
+		close(p[1]);
+		signal(SIGPIPE, SIG_DFL);
+		alarm(seconds + 6);
+		exec_in_root(argv);
+	}
+	close(p[1]);
+	r->fd = p[0];
+	fcntl(r->fd, F_SETFL, O_NONBLOCK);
+	return 0;
+}
+
+/* move what the recorder has written into the file; 1 at its end of file */
+static int rec_drain(struct rec *r)
+{
+	char buf[4096];
+	if (r->fd < 0) return 1;
+	for (int pass = 0; pass < 32; pass++) {	/* bounded: a recorder never outruns 64 KiB a call */
+		ssize_t n = read(r->fd, buf, sizeof buf);
+		if (n == 0) return 1;
+		if (n < 0) return errno == EAGAIN || errno == EWOULDBLOCK ? 0 : errno == EINTR ? 0 : 1;
+		long keep = REC_MAX - r->bytes;
+		if (keep > n) keep = n;
+		if (keep > 0 && write(r->out, buf, keep) == keep) r->bytes += keep;
+	}
+	return 0;
+}
+
+/* stop the recorder; keep the file only if the signal played to the end */
+static void rec_finish(struct rec *r, int keep)
+{
+	int st;
+	if (r->pid > 0) {
+		kill(r->pid, SIGTERM);
+		for (int i = 0; i < 50 && !rec_drain(r); i++) nap_ms(20);
+		if (!reap(r->pid, 300, &st)) {
+			kill(r->pid, SIGKILL);
+			while (waitpid(r->pid, &st, 0) < 0 && errno == EINTR) {}
+		}
+	}
+	if (r->fd >= 0) close(r->fd);
+	r->bytes &= ~1L;
+	keep = keep && r->out >= 0 && r->bytes >= (long)REC_RATE * 2 * LR_SECONDS / 2 && !wav_header(r->out, r->bytes);
+	if (r->out >= 0) close(r->out);
+	if (!keep || rename(recpart, recfile)) unlink(recpart);
+}
+
 /* the detached process: feeds the player, reports "started or not" on ready_fd */
-static void play(struct gen *g, int seconds, int ready_fd)
+static void play(struct gen *g, int seconds, int ready_fd, int record)
 {
 	char *argv[] = { "/usr/bin/pacat", "--playback", "--raw", "--format=s16le", "--rate=48000", "--channels=2",
 			 "--latency-msec=200", "--client-name=openp2000-testsignal", "--stream-name=test-signal", NULL };
@@ -306,6 +444,13 @@ static void play(struct gen *g, int seconds, int ready_fd)
 	int fd = open(pidfile, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
 	if (fd < 0 || write(fd, num, len) != len) _exit(1);
 	close(fd);
+
+	/* the recorder first, so that the recording holds the whole signal */
+	struct rec rec = { -1, -1, -1, 0 };
+	if (record) {
+		if (rec_start(&rec, seconds)) { rec_finish(&rec, 0); _exit(1); }
+		for (int i = 0; i < 15; i++) { rec_drain(&rec); nap_ms(20); }
+	}
 
 	int p[2];
 	if (pipe(p)) _exit(1);
@@ -343,6 +488,7 @@ static void play(struct gen *g, int seconds, int ready_fd)
 			else if (w < 0 && errno != EAGAIN && errno != EINTR) nap_ms(20);	/* it closed: reaped below */
 		}
 		gone = reap(player, 0, &st);
+		if (rec_drain(&rec) && record) stopping = 1;	/* the recorder died */
 		if (call_active()) stopping = 1;
 		if (!said && !gone && now_s() - start > 0.3) {
 			said = 1;
@@ -361,14 +507,26 @@ static void play(struct gen *g, int seconds, int ready_fd)
 	/* everything written: let it drain */
 	while (fed && !gone && !stopping && now_s() < deadline) {
 		gone = reap(player, 100, &st);
+		rec_drain(&rec);
 		if (call_active()) stopping = 1;
 	}
+	int complete = fed && gone && !stopping && WIFEXITED(st) && !WEXITSTATUS(st);
 	if (!gone) {
 		kill(player, SIGTERM);
 		if (!reap(player, 500, &st)) {
 			kill(player, SIGKILL);
 			while (waitpid(player, &st, 0) < 0 && errno == EINTR) {}
 		}
+	}
+	if (record) {
+		/* until the whole signal has been heard, plus the room's decay and the
+		 * sound server's latency: 0.5 s more (the player may finish early) */
+		while (complete && !stopping && now_s() < start + seconds + 0.5 && now_s() < deadline + 2) {
+			rec_drain(&rec);
+			nap_ms(20);
+			if (call_active()) stopping = 1;
+		}
+		rec_finish(&rec, complete && !stopping);
 	}
 	if (read_pid(pidfile) == (long)getpid()) unlink(pidfile);
 	_exit(0);
@@ -382,6 +540,8 @@ static void set_paths(const char *argv0)
 	else if (n >= s && !strcmp(argv0 + n - s, SUFFIX)) snprintf(root, sizeof root, "%.*s", (int)(n - s), argv0);
 	else snprintf(root, sizeof root, "/newroot");
 	snprintf(pidfile, sizeof pidfile, "%s/%s.pid", run ? run : "/run", NAME);
+	snprintf(recfile, sizeof recfile, "%s/%s.wav", run ? run : "/run", NAME);
+	snprintf(recpart, sizeof recpart, "%s.part", recfile);
 }
 
 int main(int argc, char **argv)
@@ -390,10 +550,17 @@ int main(int argc, char **argv)
 	int json = argc > 1 && !strcmp(argv[1], "--json"), pcm = argc > 1 && !strcmp(argv[1], "--pcm");
 	double level = MAX_LEVEL_DBFS;
 	long seconds = 15;
-	if ((!json && !pcm) || (strcmp(sig, "pink") && strcmp(sig, "sweep") && !(json && !strcmp(sig, "stop"))))
-		return fail(2, "usage", "pink, sweep or stop");
+	int record = 0, kind = !strcmp(sig, "lrsweep") ? LRSWEEP : !strcmp(sig, "sweep") ? SWEEP : PINK;
+	if ((!json && !pcm) || (strcmp(sig, "pink") && strcmp(sig, "sweep") && strcmp(sig, "lrsweep") && !(json && !strcmp(sig, "stop"))))
+		return fail(2, "usage", "pink, sweep, lrsweep or stop");
 	for (int i = 3; i < argc; i += 2) {
 		char *end = NULL;
+		if (!strcmp(argv[i], "--record")) {
+			if (kind != LRSWEEP) return fail(2, "usage", "--record only with lrsweep");
+			record = 1;
+			i--;
+			continue;
+		}
 		if (i + 1 < argc && !strcmp(argv[i], "--level-dbfs")) level = strtod(argv[i + 1], &end);
 		else if (i + 1 < argc && !strcmp(argv[i], "--seconds")) seconds = strtol(argv[i + 1], &end, 10);
 		if (!end || end == argv[i + 1] || *end || !isfinite(level)) return fail(2, "usage", "bad option");
@@ -403,12 +570,13 @@ int main(int argc, char **argv)
 	if (level < MIN_LEVEL_DBFS) level = MIN_LEVEL_DBFS;
 	if (seconds > MAX_SECONDS) seconds = MAX_SECONDS;
 	if (seconds < 1) seconds = 1;
+	if (kind == LRSWEEP) seconds = LR_SECONDS;
 
 	struct gen g;
 	if (pcm) {
 		int16_t buf[CHUNK * 2];
 		int n;
-		gen_init(&g, !strcmp(sig, "sweep"), level, seconds);
+		gen_init(&g, kind, level, seconds);
 		while ((n = gen_fill(&g, buf, CHUNK)) > 0)
 			if (fwrite(buf, 4, n, stdout) != (size_t)n) return 1;
 		return fflush(stdout) ? 1 : 0;
@@ -418,6 +586,8 @@ int main(int argc, char **argv)
 	normal_process();
 	signal(SIGCHLD, SIG_DFL);
 	stop_running();		/* one signal at a time */
+	unlink(recfile);	/* a recording belongs to the signal that made it */
+	unlink(recpart);
 	if (!strcmp(sig, "stop")) {
 		puts("{\"ok\":true,\"playing\":null}");
 		return 0;
@@ -434,14 +604,14 @@ int main(int argc, char **argv)
 	default: return fail(1, "no_sound", "the sound system does not answer");
 	}
 
-	gen_init(&g, !strcmp(sig, "sweep"), level, seconds);
+	gen_init(&g, kind, level, seconds);
 	int ready[2];
 	if (pipe(ready)) return fail(1, "failed", "could not start");
 	pid_t pid = fork();
 	if (pid < 0) return fail(1, "failed", "could not start");
 	if (!pid) {
 		close(ready[0]);
-		play(&g, seconds, ready[1]);
+		play(&g, seconds, ready[1], record);
 	}
 	close(ready[1]);
 	struct pollfd pf = { ready[0], POLLIN, 0 };
@@ -450,6 +620,7 @@ int main(int argc, char **argv)
 		stop_running();
 		return fail(1, "player_failed", "the player did not start");
 	}
-	printf("{\"ok\":true,\"playing\":{\"signal\":\"%s\",\"level_dbfs\":%.0f,\"seconds\":%ld}}\n", sig, level, seconds);
+	printf("{\"ok\":true,\"playing\":{\"signal\":\"%s\",\"level_dbfs\":%.0f,\"seconds\":%ld,\"record\":%s}}\n", sig, level, seconds,
+	       record ? "true" : "false");
 	return 0;
 }

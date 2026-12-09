@@ -347,9 +347,19 @@ static void api_dsp_test(struct client *c, struct req *r)
 	const char *end = r->body + r->body_len, *ve, *v;
 	char sig[16] = "";
 	double level = -20, secs = 15;
+	int record = 0;
 	v = json_member(r->body, end, "signal", &ve);
 	if (!v || json_str(v, ve, sig, sizeof sig)) { json_error(c, 400, "signal missing"); return; }
-	if (strcmp(sig, "pink") && strcmp(sig, "sweep") && strcmp(sig, "stop")) { json_error(c, 400, "signal must be pink, sweep or stop"); return; }
+	if (strcmp(sig, "pink") && strcmp(sig, "sweep") && strcmp(sig, "lrsweep") && strcmp(sig, "stop")) {
+		json_error(c, 400, "signal must be pink, sweep, lrsweep or stop");
+		return;
+	}
+	/* record: the unit's microphone records the left/right sweep (GET /api/dsp/recording) */
+	if ((v = json_member(r->body, end, "record", &ve))) {
+		if (ve - v == 4 && !memcmp(v, "true", 4)) record = 1;
+		else if (!(ve - v == 5 && !memcmp(v, "false", 5))) { json_error(c, 400, "record must be true or false"); return; }
+		if (record && strcmp(sig, "lrsweep")) { json_error(c, 400, "record only with lrsweep"); return; }
+	}
 	if ((v = json_member(r->body, end, "level_dbfs", &ve)) && json_num(v, ve, &level)) { json_error(c, 400, "level_dbfs"); return; }
 	if ((v = json_member(r->body, end, "seconds", &ve)) && json_num(v, ve, &secs)) { json_error(c, 400, "seconds"); return; }
 	/* hard limits regardless of the backend's own: quiet and short */
@@ -360,9 +370,32 @@ static void api_dsp_test(struct client *c, struct req *r)
 	char lv[16], sv[16];
 	snprintf(lv, sizeof lv, "%.0f", level);
 	snprintf(sv, sizeof sv, "%.0f", secs);
-	const char *args[] = { sig, "--level-dbfs", lv, "--seconds", sv, NULL };
+	const char *args[] = { sig, "--level-dbfs", lv, "--seconds", sv, record ? "--record" : NULL, NULL };
 	if (!tone_on()) { json_error(c, 503, "Test signal not available on this build"); return; }
 	api_dsp(c, g_tone_cmd, args, NULL, 0);
+}
+
+/* the last --record measurement, written by openp2000-testsignal into its run
+ * directory (the same environment variable, else /run); 404 until complete */
+static void api_dsp_recording(struct client *c)
+{
+	const char *run = getenv("OPENP2000_TESTSIGNAL_RUN");
+	char path[300];
+	snprintf(path, sizeof path, "%s/openp2000-testsignal.wav", run ? run : "/run");
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	struct stat st;
+	if (fd < 0) { json_error(c, 404, "no recording yet"); return; }
+	if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 44 || st.st_size > (1 << 20)) {
+		close(fd);
+		json_error(c, 500, "the recording is not usable");
+		return;
+	}
+	char *buf = malloc(st.st_size);
+	ssize_t n = buf ? read(fd, buf, st.st_size) : -1;
+	close(fd);
+	if (n != st.st_size) json_error(c, 500, "the recording could not be read");
+	else respond(c, 200, "audio/wav", buf, n, NULL);
+	free(buf);
 }
 
 static void route(struct client *c, struct req *r, double now)
@@ -402,6 +435,7 @@ static void route(struct client *c, struct req *r, double now)
 		return;
 	}
 	if (get && !strcmp(r->path, "/api/dsp")) { const char *a[] = { "get", NULL }; api_dsp(c, g_dsp_cmd, a, NULL, 0); return; }
+	if (get && !strcmp(r->path, "/api/dsp/recording")) { api_dsp_recording(c); return; }
 	if (post && !strcmp(r->path, "/api/logout")) {
 		memset(s, 0, sizeof *s);
 		respond(c, 200, "application/json", "{}", 2, "Set-Cookie: omsid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0\r\n");
