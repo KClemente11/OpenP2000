@@ -146,11 +146,10 @@ section has the details.
 - **A graphic equalizer** with 16 bands, for units with the DSP option.
   Built, not yet confirmed on the car.
 - **SSH for owners,** off by default, switched on and off on the unit's
-  screen, with a password made on the unit. Built, not yet confirmed on the
-  car.
+  screen, with a password made on the unit.
 - **A web interface** on the unit's own Wi-Fi, at `http://openp2000.local`
-  (plain http, not https). Confirmed on the car. Its equalizer
-  controls and test signal are built, not yet confirmed on the car.
+  (plain http, not https), with a test signal and the same equalizer as the
+  screen.
 - **A per-unit Wi-Fi passphrase.** The images carry none. Built, not yet
   confirmed on the car.
 
@@ -176,7 +175,7 @@ The status labels:
 | Label | Meaning |
 | --- | --- |
 | **Confirmed on the car** | Ran on the tested unit in the car, and the owner or the unit's log reported the result. |
-| **Built, not yet confirmed on the car** | Part of a build, passes its offline tests, but not yet seen working on the unit. The latest build ("r2") has booted on the car; these parts are in it. |
+| **Built, not yet confirmed on the car** | Part of a build, passes its offline tests, but not yet seen working on the unit. The latest build ("r4") has booted on the car; these parts are in it. |
 | **Offline/simulator only** | Never on the unit. |
 | **Not working** | Does not work, or is switched off and was never tried. |
 
@@ -194,8 +193,8 @@ The status labels:
 | Kernel boot splash | Confirmed on the car | OpenP2000's own picture instead of kernel text. |
 | Recovery of the original kernel from a USB stick | Confirmed on the car | Run once on the unit. |
 | Graphic equalizer | Confirmed on the car | 16 bands, sent to the original MCU, which drives the unit's audio DSP. Depends on the DSP option being fitted. |
-| SSH access page | Built, not yet confirmed on the car | Off by default. Switch on or off and generate a password on the unit's screen. See [docs/SSH.md](docs/SSH.md). |
-| Web interface | Confirmed on the car | A switch in Settings starts a small web server on the unit's own Wi-Fi, with a pairing code. The address is `http://openp2000.local` or `http://192.168.43.1`: plain http only, `https://` does not connect. The test signal and the page's own equaliser controls (propose, apply, undo, reset) are built, not yet confirmed on the car; they change the same equalizer as the unit's screen. |
+| SSH access page | Confirmed on the car | Off by default. Switch on or off and generate a password on the unit's screen. See [docs/SSH.md](docs/SSH.md). |
+| Web interface | Confirmed on the car | A switch in Settings starts a small web server on the unit's own Wi-Fi, with a pairing code. The address is `http://openp2000.local` or `http://192.168.43.1`: plain http only, `https://` does not connect. Its test signal (pink noise) and its equalizer (Apply, Undo, Reset, shared with the screen) are confirmed on the car. Measuring with the phone's microphone needs https and does not work. |
 | Call quality settings page | Built, not yet confirmed on the car | Chooses the echo cancellation profile. |
 | Per-unit Wi-Fi passphrase | Built, not yet confirmed on the car | Each unit makes its own access point passphrase at first start. The images carry none. |
 | Boot logo shown by U-Boot | Offline/simulator only | The tool and the picture exist. The logo partition (mtd8) has not been flashed; the unit still shows the original logo first. |
@@ -257,8 +256,7 @@ How to read this table:
   picture came 29.7 s after a cold start in one measurement, against about
   21 s for the original firmware on the same scale.
 - The web interface speaks plain http only: type `http://openp2000.local` or
-  `http://192.168.43.1`; `https://` does not connect. Its equaliser
-  controls are built, not yet confirmed on the car. The unit's equalizer
+  `http://192.168.43.1`; `https://` does not connect. The unit's equalizer
   screen shows frequencies set from the web page under its own fixed band
   names.
 - The Wi-Fi access point has sometimes failed to come up after a cold start.
@@ -280,7 +278,7 @@ How to read this table:
 
 - Every platform other than BMW CIC (see [Compatibility](#compatibility)).
 - Cars with touchscreens and other hardware revisions.
-- The parts of the "r2" build marked "Built, not yet confirmed on the car".
+- The parts of the "r4" build marked "Built, not yet confirmed on the car".
 - The full recovery of the original system (kernel and root). Only the
   kernel-only recovery was run on the unit.
 - A power loss during a flash.
@@ -369,9 +367,8 @@ No dates and no promises. Roughly in order:
 
 **Next**
 
-- Confirm on the car: SSH access page, call quality page, per-unit Wi-Fi
-  passphrase.
-- Confirm on the car: the web interface's test signal and equaliser controls.
+- Confirm on the car: call quality page, per-unit Wi-Fi passphrase, and
+  that the CarPlay settings (volumes, auto connect) survive a power-off.
 - Faster start-up, towards the original firmware's time to the first
   CarPlay picture.
 - Make the Wi-Fi access point come up reliably after every cold start.

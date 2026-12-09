@@ -21,20 +21,15 @@ Confirmed on the car:
 - Headlight night mode and the kernel boot splash.
 - Recovery of the original kernel from a USB stick (run once).
 - Graphic equalizer (16 bands) sending to the MCU's DSP.
-- Web interface over plain http, switched on from Settings (its test signal and
-  equaliser controls are built, not yet confirmed).
+- Web interface over plain http, switched on from Settings, with its test
+  signal and equalizer (Apply, Undo, Reset, shared with the screen).
+- SSH access page (on/off, password made on the unit).
+- All six MCU reverse settings on the Car page, with the CIC defaults.
 
 Built, booted on the car, not yet confirmed working there:
 
-- SSH access page (on/off, password made on the unit).
 - Call quality settings page.
 - Per-unit Wi-Fi access point passphrase.
-
-Built, not yet run on the car:
-
-- Web interface equaliser controls: `openp2000-dsp` has the `--json` mode the
-  page needs. Apply, Undo and Reset to flat change the same equaliser as the
-  unit's screen and are kept; the "Keep for start-up" button is gone.
 
 Offline only:
 
@@ -43,10 +38,9 @@ Offline only:
   deployed, not run on a unit).
 - Restoring the complete original system (kernel and root) from a stick
   (never run on the unit).
-- Simpler settings pages (Devices, CarPlay, Car, Audio, System) and the
-  CarPlay settings (auto connect, phone appearance, volumes, camera on
-  reverse gear) kept across power-offs: a proposed UI patch and the boot-side
-  merge, tested on the host, not installed
+- CarPlay settings (auto connect, phone appearance, volumes, camera on
+  reverse gear) kept across power-offs: installed with the simpler settings
+  pages, not yet checked after a power-off
   (`kernel-boot/k612/research/settings-simplify-and-persist.md`).
 
 Not working: Android Auto (switched off, never tried), wired CarPlay.
