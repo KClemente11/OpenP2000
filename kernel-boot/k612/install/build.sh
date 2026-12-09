@@ -76,8 +76,10 @@ NAND=${NAND:-0}
 case "$NAND" in 0 | 1) ;; *) echo "NAND is 0 or 1" >&2; exit 1 ;; esac
 rm -f "$OUT/zImage-install" "$OUT/zImage-install.oversize" "$OUT/zImage-install-mcutx" "$OUT/zImage-install-mcutx.oversize" \
   "$OUT/p2000-modules.sqsh" "$OUT/verify.txt" "$OUT/SHA256SUMS"
+# /k419 beside /k612, as in kernel-boot/k612/build.sh: verify.sh's wifi-test.sh reads
+# $K/../k419/hostapd/hostapd.config (the CONFIG_DEBUG_FILE check).
 docker volume create "$SCRATCH" >/dev/null
-docker run --rm -v "$SRC":/orig:ro -v "$SCRATCH":/src -v "$K612":/k612:ro -v "$WT":/wt:ro -v "$SPIKE_OUT":/spike:ro -v "$OUT":/out \
+docker run --rm -v "$SRC":/orig:ro -v "$SCRATCH":/src -v "$K612":/k612:ro -v "$K612/../k419":/k419:ro -v "$WT":/wt:ro -v "$SPIKE_OUT":/spike:ro -v "$OUT":/out \
   -e BASE="$BASE" -e MCU_TX="$MCU_TX" "$IMAGE" sh /k612/install/inner.sh
 echo "default zImage-spike sha256 (unchanged): $(shasum -a 256 "$SPIKE_OUT/zImage-spike" | cut -d' ' -f1)"
 tail -n 1 "$OUT/verify.txt"
@@ -99,7 +101,7 @@ N=$OUT/nand
 mkdir -p "$N"
 rm -f "$N/zImage-install-nand" "$N/zImage-install-nand.oversize" "$N/zImage-install-nand-mcutx" "$N/zImage-install-nand-mcutx.oversize" \
   "$N/p2000-modules-nand.sqsh" "$N/p2000-kmod-nand.tar" "$N/verify.txt" "$N/SHA256SUMS"
-docker run --rm -v "$SRC":/orig:ro -v "$SCRATCH":/src -v "$K612":/k612:ro -v "$WT":/wt:ro -v "$SPIKE_OUT":/spike:ro -v "$OUT":/out \
+docker run --rm -v "$SRC":/orig:ro -v "$SCRATCH":/src -v "$K612":/k612:ro -v "$K612/../k419":/k419:ro -v "$WT":/wt:ro -v "$SPIKE_OUT":/spike:ro -v "$OUT":/out \
   -e BASE="$BASE" -e MCU_TX="$MCU_TX" -e VARIANT=nand "$IMAGE" sh /k612/install/inner.sh
 tail -n 1 "$N/verify.txt"
 [ -f "$N/zImage-install-nand" ] || { echo "no zImage-install-nand (see $N/verify.txt)" >&2; exit 1; }
