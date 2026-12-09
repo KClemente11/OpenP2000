@@ -3,7 +3,7 @@
  * Hantro G1 (hx170, product 0x6731) decoder register access for the stock
  * libmfc.so (/dev/hx170dec), P2000 Linux 6.12 port.
  *
- * Ported from Limcet's 4.19 drivers/soc/arkmicro/hx170dec/hx170dec.c
+ * Ported from ArkMicro's 4.19 drivers/soc/arkmicro/hx170dec/hx170dec.c
  * (github.com/yogihybo/linux-arkmicro fee2b89e; Copyright (C) 2009 Hantro
  * Products Oy), with which the unit's own libmfc.so decoded H.264 on the
  * hardware under 4.19. The misc-device ABI is unchanged (ioctl magic 'k',

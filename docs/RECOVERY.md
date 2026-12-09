@@ -68,8 +68,8 @@ What the notes establish about the updater:
 **Getting a clean power-on.** The updater needs a real power-on (a "cold
 start"), not a restart from the menu. The notes describe a cold start as
 switching the unit completely off (the car off long enough that the unit is
-really off), inserting the stick, and switching on. The owner's experience on
-the tested car is that **holding the iDrive knob for about 10 seconds
+really off), inserting the stick, and switching on. My experience in my car
+is that **holding the iDrive knob for about 10 seconds
 restarts the unit**, and that a stick flash works after such a restart. The
 notes do not describe that knob hold in detail. They record that a restart by
 a held car button goes through the vehicle MCU, which briefly cuts power to
@@ -442,6 +442,6 @@ All of this is from **one unit** in one car. Statuses as of 2026-12-09.
 | The vendor's full update (C3) | Run on the tested unit many times **before** OpenP2000. Not run after an OpenP2000 install. It resets user data. |
 | Boot logo (`logo`, `logo-stock`) | **Offline only** with a real logo. Not flashed. |
 | Power loss during any flash | **Not tested.** |
-| A restart by holding the iDrive knob, followed by a stick flash | The owner's experience on the tested car. One early test of a held-button restart (2026-12-02) did not flash. Not recorded as a repeated test in the notes. |
+| A restart by holding the iDrive knob, followed by a stick flash | My experience in my car. One early test of a held-button restart (2026-12-02) did not flash. Not recorded as a repeated test in the notes. |
 | The stick tool itself (`make-stick.sh`) | All modes tested on disk images (2026-12-06). The install sticks above were made with it. |
 | Any other unit, car or vendor package | Not tested. |

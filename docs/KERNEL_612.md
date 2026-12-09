@@ -102,7 +102,7 @@ plan, not verified results.
 | Hantro | The mainline G1 H.264 code's register fields match the vendor field table. A draft `arkmicro,ark1668-vdec` variant (own file, no shared code changed) applies to 6.12.118 and compiles. LIVI needs GStreamer 1.24 or newer. The main risk is the display hand-off: the fbdev video layer cannot import a dmabuf and gives no frame-retired signal. | `hantro-mainline.md` |
 | Bluetooth | Realtek RTL8761B on a Feasycom module, H5 three-wire UART at 1.5 Mbaud, enable on gpio2 line 27; mainline `hci_h5` + `btrtl`. The high-speed UART's register map is the i.MX21 UART (mainline `imx.c`). | `bluetooth-audio-mfi.md` |
 | MFi | DesignWare I2C at `0xE4300000`, chip at address `0x11`, reset on gpio2 line 31; mainline `i2c-designware` + `i2c-dev`. | same |
-| Audio | SoC-internal DAC/ADC behind two I2S blocks, no mainline driver; port Limcet's ASoC files. The analog route (which control chip, which bus) is unresolved. LIVI expects PipeWire or PulseAudio. | same |
+| Audio | SoC-internal DAC/ADC behind two I2S blocks, no mainline driver; port ArkMicro's ASoC files. The analog route (which control chip, which bus) is unresolved. LIVI expects PipeWire or PulseAudio. | same |
 
 Consequences for the plan: step 3 shrinks to one register read and the UI
 speed work (step 2) becomes the rendering track; steps 4 and 5 are confirmed
@@ -521,7 +521,7 @@ up-612 --confirm`) took the unit from stock to a CarPlay session: kernel
   periodic-only clock event device, so every user-space timer was rounded to
   the 10 ms tick. Siri tolerated the gaps; a call does not.
   Fix built, not yet run: one-shot mode in `src/timer-arkmicro.c` (as
-  Limcet's 4.19 driver programs it) and `HIGH_RES_TIMERS=y`, tick still
+  ArkMicro's 4.19 driver programs it) and `HIGH_RES_TIMERS=y`, tick still
   periodic. `zImage-spike` `cc78ade4…d38c` (4,381,413 bytes, VERIFIED). It
   changes the core timer: a fault would show as a boot that stops; recovery
   is a power cycle. Coarse timers may also explain part of the earlier video
@@ -1231,7 +1231,7 @@ this unit. With no console, a damaged bootloader would mean opening the unit.
 
 | Gap | State |
 | --- | --- |
-| NAND controller driver | **Not in mainline.** UBIFS, UBI and the raw NAND framework are mainline; the ARK controller driver is not. The NAND API changed heavily between 4.19 and 6.12, Limcet's 4.19 driver is unproven beyond a bad-block scan, the ECC layout must match stock exactly, and a wrong write can damage data. Approach when taken up: full NAND dump from stock first (reference and backup), read-only port compared block for block, writes last. |
+| NAND controller driver | **Not in mainline.** UBIFS, UBI and the raw NAND framework are mainline; the ARK controller driver is not. The NAND API changed heavily between 4.19 and 6.12, ArkMicro's 4.19 driver is unproven beyond a bad-block scan, the ECC layout must match stock exactly, and a wrong write can damage data. Approach when taken up: full NAND dump from stock first (reference and backup), read-only port compared block for block, writes last. |
 | Hardware set-up at cold boot | Clocks, pin mux and the display are inherited from the stock kernel through kboot today. Without a console, rehearse by resetting them to the bootloader's state before a kboot jump. |
 | MCU ready message | After a cold start the MCU sends keys only after the SoC's ready command (13/59); the link is receive-only so far. |
 | Watchdog, restart handler | Not ported. |

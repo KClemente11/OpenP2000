@@ -114,7 +114,7 @@ kins "$S/sound/soc/Kconfig" first 'source "sound/soc/atmel/Kconfig"' 'source "so
 echo 'obj-$(CONFIG_SND_SOC) += arkmicro/' >> "$S/sound/soc/Makefile"
 grep -q 'arkmicro,ark1668-dma' "$S/drivers/dma/dw/platform.c" && grep -q 'sound/soc/arkmicro/Kconfig' "$S/sound/soc/Kconfig" ||
   { echo "hooking the audio drivers into the tree failed" >&2; exit 1; }
-# ARK LCD controller driver: Limcet's 4.19 files at the pinned commit (read
+# ARK LCD controller driver: ArkMicro's 4.19 files at the pinned commit (read
 # from Git objects in the k419 source volume, so that tree's working state
 # does not matter), our 4.19 P2000 patches 0002-0004, then the 6.12 port.
 LIMCET=fee2b89efd2ad51269e32789dc004aad5cfc3eca

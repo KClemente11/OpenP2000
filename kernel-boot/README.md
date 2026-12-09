@@ -10,8 +10,8 @@ Heitgres, GPL-3.0), kept as a patch series in `k612/research/patches-proposed/`.
 OpenP2000 contains no vendor software. It runs on the unit's original boot loaders (Nboot,
 Stepldr, U-Boot), installs through the unit's U-Boot updater, talks to the original MCU
 firmware and uses the unit's own Apple authentication chip for CarPlay. Some SoC drivers are
-ports of the chip maker's GPL kernel source (Arkmicro and Hantro, through the public Limcet
-4.19 tree).
+ports of the chip maker's GPL kernel source (ArkMicro, with Hantro and TI code), from
+ArkMicro's 4.19 SDK as published by Wh1terat, read from the Limcet P305 project's copy.
 
 | Part | Where |
 | --- | --- |
@@ -103,7 +103,7 @@ ssh -F /dev/null -M -S ~/.ssh/p2000-ctl -o ControlPersist=4h -fN root@192.168.43
    kernel through kboot, with `kboot=1` appended. `sh kernel-boot/unit.sh check`
    then reports `KBOOT_BOOT=yes` only if this boot came through kboot. U-Boot
    does not run on this path, so the U-Boot boot logo should not appear.
-3. Only after step 2 works: a 4.19 kernel (Limcet's `linux-arkmicro` tree)
+3. Only after step 2 works: a 4.19 kernel (the ArkMicro `linux-arkmicro` tree (Limcet copy))
    with our 1280×480 RGB888 panel timings and an appended DTB.
 
 ### Status
@@ -243,7 +243,7 @@ Each on-unit step needs the user's approval first. Open risks:
 
 ## Diagnostic Linux 4.19 image (`k419/`, earlier stage)
 
-`k419/build.sh` builds a small Linux 4.19.192 image from Limcet's ArkMicro tree
+`k419/build.sh` builds a small Linux 4.19.192 image from the ArkMicro 4.19 tree (Limcet copy)
 (`github.com/yogihybo/linux-arkmicro`, pinned to commit `fee2b89e…`), for kboot
 to boot. It produces `build/k419/zImage-diag`: zImage, built-in initramfs and
 appended DTB, about 2.8 MB. Its job is to report how a fresh kernel finds the

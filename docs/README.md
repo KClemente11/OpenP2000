@@ -2,12 +2,21 @@
 
 This is the index of the OpenP2000 documentation. Results confirmed on the
 tested unit are kept apart from offline checks and from open questions. The
-tested unit is one Box-P2000 in a right-hand-drive BMW with CIC.
+tested unit is my Box-P2000, in my right-hand-drive BMW with CIC.
 
 ## OpenP2000
 
 | Document | Scope |
 | --- | --- |
+| [Why OpenP2000](WHY.md) | Why I started, the comparison with the original firmware, what I did. |
+| [Features and status](STATUS.md) | Every feature and its status, known gaps and risks. |
+| [Compatibility](COMPATIBILITY.md) | Car platforms and what is known about each. |
+| [Safety](SAFETY.md) | What is written to the unit and what never is; flashing, driving, security. |
+| [Building and installing](BUILDING.md) | Build, install, tests, repository layout. |
+| [Hardware](HARDWARE.md) | What is inside the unit. |
+| [Roadmap](ROADMAP.md) | What comes next. |
+| [Testers](TESTERS.md) | Testing on your own unit and writing a useful report. |
+| [Screenshots](SCREENSHOTS.md) | The UI and the web interface. |
 | [Linux 6.12 and the OpenP2000 system](KERNEL_612.md) | What runs on the unit, the dated results from each session on the unit, the plan and the open points. It is a log: later sections supersede earlier ones. |
 | [Linux 4.19](KERNEL_419.md) | The earlier stage: the 4.19 diagnostic kernel and why 6.12 was chosen. |
 | [Recovery guide](RECOVERY.md) | What to do when the unit does not start, how to re-install OpenP2000 and how to go back to the original system; what was run on the car and what was not. |

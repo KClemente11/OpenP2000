@@ -2,7 +2,7 @@
 /*
  * ArkMicro ARK1668 I2S controller (CPU DAI), P2000 Linux 6.12 port.
  *
- * Port of Limcet's 4.19 driver (github.com/yogihybo/linux-arkmicro
+ * Port of ArkMicro's 4.19 driver (github.com/yogihybo/linux-arkmicro
  * fee2b89e, sound/soc/arkmicro/ark1668_i2s.c) to the 6.12 ASoC API. The
  * register writes and their order in stream start-up, hw_params, trigger and
  * probe are the 4.19 driver's; every deviation is marked "P2000:". What

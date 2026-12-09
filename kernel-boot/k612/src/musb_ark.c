@@ -2,7 +2,7 @@
 /*
  * ArkMicro ARK1668 MUSB glue, host mode only (P2000 Linux 6.12 spike).
  *
- * Ported from Limcet's 4.19 drivers/usb/musb/musb_ark.c
+ * Ported from ArkMicro's 4.19 drivers/usb/musb/musb_ark.c
  * (github.com/yogihybo/linux-arkmicro fee2b89e, "ARKMICRO MUSB Glue Layer",
  * itself based on TI's DSPS glue): the same controller soft reset through the
  * system register block, interrupt handling and VBUS power cycle on entering

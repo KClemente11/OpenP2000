@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * ArkMicro ARK1668 machine description (P2000 spike, Linux 6.12).
- * After Limcet's 4.19 arch/arm/mach-arkmicro/ark1668.c: the device tree
+ * After ArkMicro's 4.19 arch/arm/mach-arkmicro/ark1668.c: the device tree
  * describes everything; the L2 auxiliary control value the boot loader set
  * is kept as is.
  *

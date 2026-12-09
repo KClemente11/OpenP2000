@@ -110,6 +110,8 @@ wrong-key.*
 !/kernel-boot/k612/branding/previews/*.png
 !/kernel-boot/k612/branding/bootlogo.png
 !/kernel-boot/k612/branding/bootlogo.jpg
+# And the documentation screenshots (simulator and mock web interface, no unit identifiers).
+!/docs/images/*.png
 
 # Rebuildable compiled applications, objects and test helpers.
 *.o

@@ -45,6 +45,22 @@ Offline only:
 
 Not working: Android Auto (switched off, never tried), wired CarPlay.
 
+Documentation and licensing:
+
+- The README is shorter; status, compatibility, safety, building, hardware,
+  roadmap, testers and screenshots have their own pages under `docs/`.
+  New screenshots of the equalizer, the call quality page and the web
+  interface (simulator and mock unit, not from the car).
+- Kernel source attribution corrected: the ported ARK1668 drivers are
+  ArkMicro's GPL code from its Linux 4.19 SDK, published by Wh1terat; the
+  build reads the Limcet P305 project's copy of that SDK, which also carries
+  that project's changes.
+- The Realtek firmware licence (`LICENCE.rtlwifi_firmware.txt`, confirmed in
+  linux-firmware's `WHENCE` at tag 20261019) is reproduced in
+  THIRD-PARTY-NOTICES.md. The UI binaries are noted as GPL-3.0 (Slint),
+  Dropbear's changes as GPL-3.0-or-later, and the vendor files used by the
+  recovery stick modes are named.
+
 ## Earlier releases (discontinued)
 
 The earlier "P2000 Research" releases (Box-P260 Custom, up to 2026-11-19)

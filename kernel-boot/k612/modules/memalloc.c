@@ -3,7 +3,7 @@
  * Physically contiguous memory for the Hantro decoder (/dev/memalloc),
  * P2000 Linux 6.12 port.
  *
- * Ported from Limcet's 4.19 drivers/soc/arkmicro/memalloc.c
+ * Ported from ArkMicro's 4.19 drivers/soc/arkmicro/memalloc.c
  * (github.com/yogihybo/linux-arkmicro fee2b89e; Copyright (C) 2009 Hantro
  * Products Oy), which the stock libmfc.so used for hardware H.264 decoding on
  * this unit under 4.19. The userspace ABI is unchanged: ioctl 'k' 1 allocates

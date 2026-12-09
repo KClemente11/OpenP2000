@@ -21,7 +21,7 @@
  * addon has its own run-time switch, addon_write (root only, 0600, refused
  * from the command line), independent of state_write; both start off.
  *
- * Ported from the Limcet 4.19 driver drivers/mtd/nand/raw/ark_nand.c
+ * Ported from ArkMicro's 4.19 driver drivers/mtd/nand/raw/ark_nand.c
  * (commit fee2b89efd2a, MODULE_AUTHOR "Sim", GPL v2 or later), taking the
  * variant that file calls USE_DATA_INTERFACE, because that is the sequence
  * the stock 3.4 kernel of this unit executes (disassembly, see

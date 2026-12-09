@@ -21,7 +21,7 @@ run on the unit" and the like); what is confirmed on the car today is in the
 
 A small experiment to check whether a current long-term kernel (6.12 LTS,
 supported to at least December 2028) is a realistic base for the unit, instead
-of Limcet's 4.19 port (whose upstream LTS ended in December 2024). The reasoning
+of the ArkMicro 4.19 SDK, Limcet copy (whose upstream LTS ended in December 2024). The reasoning
 is in [docs/KERNEL_419.md](../../docs/KERNEL_419.md#kernel-choice).
 
 ## What it is
@@ -30,8 +30,8 @@ is in [docs/KERNEL_419.md](../../docs/KERNEL_419.md#kernel-choice).
   SHA-256 (`08308460…`), unpacked fresh for every build.
 - **ARK1668 support added (`src/`):**
   - `mach-arkmicro/`: a one-line `DT_MACHINE_START` for `arkmicro,ark1668`
-    that selects the PL192 VIC and the timer, after Limcet's 4.19 machine file.
-  - `timer-arkmicro.c`: the ArkMicro timer ported from Limcet's 4.19 tree,
+    that selects the PL192 VIC and the timer, after ArkMicro's 4.19 machine file.
+  - `timer-arkmicro.c`: the ArkMicro timer ported from the ArkMicro 4.19 tree (Limcet copy),
     ARK1668 only (24-bit down counters, clock events on timer 0, clocksource
     and `sched_clock` on timer 1), `request_irq()` instead of the removed
     `setup_irq()`. The Cortex-A5 has no ARM generic timer, so this is the one
@@ -117,9 +117,9 @@ Image `ca761dec…` (VERIFIED, 3.8 MB, reproducible; it also carries the
 third step's CMA pool and decoder node and the fourth step's LCD driver) adds:
 
 - **`gpio-arkmicro.c`:** the ARK GPIO banks as plain gpiochips (direction,
-  get, set), ported from Limcet's `gpio-ark.c` without interrupts or a pinctrl
+  get, set), ported from ArkMicro's `gpio-ark.c` without interrupts or a pinctrl
   range, so requesting a line never changes a pad's mux.
-- **`musb_ark.c`:** the ARK MUSB glue, host mode only, ported from Limcet's
+- **`musb_ark.c`:** the ARK MUSB glue, host mode only, ported from ArkMicro's
   `musb_ark.c` onto 6.12's MUSB core: the same controller soft reset through the
   system register block, interrupt handling and VBUS power cycle as the 4.19
   glue (which enumerated the stick and the Wi-Fi chip on this unit), with VBUS
@@ -203,7 +203,7 @@ echo wlan0 > dev_name; echo <Mac IP> > remote_ip; echo 6666 > remote_port; echo 
 
 The vendor display driver (`fb0`..`fb4`: three OSD layers and two video
 layers, the ARKFB ioctls the stock UI and the video path use), built into the
-image. It is Limcet's 4.19 driver, not a rewrite: `inner.sh` reads the files
+image. It is ArkMicro's 4.19 driver, not a rewrite: `inner.sh` reads the files
 at the pinned commit from the k419 source volume, applies the three P2000
 patches that made it work on this unit under 4.19 (`k419/patches/0002`–`0004`:
 keep the firmware's layer priorities and timing bits, console palette, start
@@ -249,7 +249,7 @@ internal DAC, `hw:0,1` capture), all modules, details and the unit test plan in
 - **DMA:** mainline `dw_dmac` with an ARK1668 variant
   (`patches/0009`: 5-bit request fields as the stock platform data shows,
   cyclic transfers ported from the vendor driver), `arkmicro,ark1668-dma`.
-- **ASoC:** Limcet's 4.19 I2S, DAC and capture-stub drivers ported to 6.12
+- **ASoC:** ArkMicro's 4.19 I2S, DAC and capture-stub drivers ported to 6.12
   (`src/sound-arkmicro/`, generic dmaengine PCM), `simple-audio-card`.
 - **Modules:** `build/k612/modules/audio/` (13, with `load-order.txt`) and
   `modules/audio-bus/` (`i2c-algo-bit`, `i2c-gpio`).

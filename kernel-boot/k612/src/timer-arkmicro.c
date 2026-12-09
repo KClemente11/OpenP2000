@@ -3,7 +3,7 @@
  * ArkMicro ARK1668 timer: clock events on timer 0, free-running clocksource
  * and sched_clock on timer 1. 24-bit down counters clocked from the APB clock.
  *
- * Ported to Linux 6.12 for the P2000 spike from Limcet's 4.19 tree
+ * Ported to Linux 6.12 for the P2000 spike from the ArkMicro 4.19 tree (Limcet copy)
  * (github.com/yogihybo/linux-arkmicro fee2b89e, drivers/clocksource/
  * timer-arkmicro.c, Copyright 2018-2019 Arkmicro, Inc.): ARK1668 only,
  * request_irq() instead of the removed setup_irq().

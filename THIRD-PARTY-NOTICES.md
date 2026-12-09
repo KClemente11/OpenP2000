@@ -19,16 +19,16 @@ given build.
 | Component | Version | Licence |
 | --- | --- | --- |
 | [Linux kernel](https://kernel.org/) | 6.12.118, with the patches in `kernel-boot/k612/patches/` and the drivers in `kernel-boot/k612/src/`, `modules/` and `nand/` | GPL-2.0-only with the Linux syscall note; parts under compatible licences, as each file says (`COPYING` and `LICENSES/` in the source) |
-| ArkMicro ARK1668 drivers ported from the public 4.19 tree `linux-arkmicro` (timer, GPIO, MUSB glue, machine code, restart, I2S and codecs, NAND controller, Hantro decoder access, LCD controller) | commit `fee2b89efd2a` | GPL-2.0-only or GPL-2.0-or-later, as each original says. Copyright Arkmicro, Inc.; Texas Instruments; Hantro Products Oy; Jack Tang; author "Sim". The notices are in the files; the full list is in [PROVENANCE.md](kernel-boot/PROVENANCE.md) |
+| ArkMicro ARK1668 drivers (timer, GPIO, MUSB glue, machine code, restart, I2S and codecs, NAND controller, Hantro decoder access, LCD controller), ported from ArkMicro's Linux 4.19.192 SDK. The SDK was published by Wh1terat (<https://github.com/Wh1terat/linux-arkmicro>); the build reads the copy kept by the Limcet P305 project (<https://github.com/yogihybo/linux-arkmicro>), which has the same ArkMicro history plus that project's own changes | the Limcet copy at commit `fee2b89efd2a` | GPL-2.0, as the kernel's `COPYING` in both trees and each file's notice or `MODULE_LICENSE` say; some originals say "or later", and the ports narrow that to GPL-2.0-only. Copyright Arkmicro, Inc.; Texas Instruments; Hantro Products Oy; Jack Tang; author "Sim"; and, for changes made in the Limcet copy, their authors. The notices are in the files; the full list is in [PROVENANCE.md](kernel-boot/PROVENANCE.md) |
 | [BusyBox](https://busybox.net/) (static, in the initramfs) | Debian bookworm `busybox-static`, armel; not pinned by the build (1.35.0-4+deb12u1+b1 in the build image used so far) | GPL-2.0-only |
 | [hostapd](https://w1.fi/hostapd/) (static; in the initramfs or the module image) | Debian bookworm source package `wpa`; not pinned (2.10-12+deb12u3 so far), configuration `kernel-boot/k419/hostapd/hostapd.config` | BSD-3-Clause; [text below](#hostapd) |
 | libnl (linked statically into hostapd) | Debian bookworm `libnl-3`, `libnl-genl-3` (3.7.0-0.2 so far) | LGPL-2.1-only |
-| GNU C Library (linked statically into hostapd and into those of the project's small tools that are built with it, such as `p2000-mculisten`) | Debian bookworm `libc6-dev:armhf` (2.36-9+deb12u14 so far) | LGPL-2.1-or-later; parts under other permissive licences (Debian's `copyright` file for `glibc`) |
+| GNU C Library (linked statically into hostapd and into those of the project's small tools that are built with it, such as `p2000-mculisten`; Debian's prebuilt `busybox-static` binary carries its own static copy, of the glibc version Debian built it with) | Debian bookworm `libc6-dev:armhf` (2.36-9+deb12u14 so far) | LGPL-2.1-or-later; parts under other permissive licences (Debian's `copyright` file for `glibc`) |
 | nolibc (compiled into `p2000-ota`) | `tools/include/nolibc` of Linux 6.12.118 | LGPL-2.1-or-later OR MIT |
 | [Monocypher](https://monocypher.org/) (compiled into `p2000-ota`) | 4.0.2, in `kernel-boot/k612/ota/monocypher/` | BSD-2-Clause or CC0-1.0; [text below](#monocypher) |
-| Boot picture | `kernel-boot/k612/branding/` | The design is the project's, `GPL-2.0-only OR GPL-3.0-or-later` ([LICENSING.md](LICENSING.md)); the letters are outlines of [Roboto](#roboto), OFL-1.1 |
+| Boot picture | `kernel-boot/k612/branding/` | My design, Copyright (C) 2026 Yoni Gozman, `GPL-2.0-only OR GPL-3.0-or-later` ([LICENSING.md](LICENSING.md)); the letters are outlines of [Roboto](#roboto), OFL-1.1 |
 
-The static programs that use LGPL libraries (hostapd and the small tools) can
+The static programs that use LGPL libraries (BusyBox, hostapd and the small tools) can
 be relinked: their source, the build scripts and the build image definition
 (`kernel-boot/k419/Dockerfile`) are in this repository or named in
 [SOURCE.md](SOURCE.md).
@@ -37,8 +37,8 @@ be relinked: their source, the build scripts and the build image definition
 
 | Component | Version | Licence |
 | --- | --- | --- |
-| Realtek Wi-Fi firmware `rtw88/rtw8821c_fw.bin` | [linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) tag `20261019`, pinned by SHA-256 in `kernel-boot/k612/inner.sh` | Redistributable binary, no source. The licence file is the one linux-firmware's `WHENCE` names for this firmware, expected to be `LICENCE.rtlwifi_firmware.txt`; **to be confirmed** against the tag ([below](#realtek-firmware)) |
-| Realtek Bluetooth firmware `rtl_bt/rtl8761b_fw.bin`, `rtl8761b_config.bin` | the same tag, pinned by SHA-256 | As above, **to be confirmed** ([below](#realtek-firmware)) |
+| Realtek Wi-Fi firmware `rtw88/rtw8821c_fw.bin` | [linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) tag `20261019`, pinned by SHA-256 in `kernel-boot/k612/inner.sh` | Redistributable binary, no source, under `LICENCE.rtlwifi_firmware.txt` (Realtek): redistribution in binary form without modification, with the copyright notice and disclaimer reproduced in the documentation; no reverse engineering. [Text below](#realtek-firmware) |
+| Realtek Bluetooth firmware `rtl_bt/rtl8761b_fw.bin`, `rtl8761b_config.bin` | the same tag, pinned by SHA-256 | The same licence, `LICENCE.rtlwifi_firmware.txt` ([below](#realtek-firmware)) |
 | [wireless-regdb](https://wireless.wiki.kernel.org/en/developers/regulatory/wireless-regdb) `regulatory.db`, `regulatory.db.p7s` | 2026.09.03, pinned by SHA-256 | ISC (`LICENSE` in the archive) |
 
 These are the only files in an image that come without source code.
@@ -46,20 +46,59 @@ These are the only files in an image that come without source code.
 ### Realtek firmware
 
 The build downloads the three Realtek files one by one from the linux-firmware
-tag and checks their SHA-256; it does not fetch the tree, its `WHENCE` or any
-licence file. No copy of `WHENCE` at tag `20261019` was at hand when this file
-was written, so the name of the licence file has not been read from the tag.
-The evidence for `LICENCE.rtlwifi_firmware.txt` is indirect: Buildroot's
-packaging of linux-firmware 20201022 names that file for the `rtw88` and
-`rtlwifi` firmware. Before an image with these files is published:
+tag and checks their SHA-256. linux-firmware's `WHENCE` at tag `20261019`
+names `LICENCE.rtlwifi_firmware.txt` (in the tree as
+`LICENSES/LICENCE.rtlwifi_firmware.txt`) for `rtw88/rtw8821c_fw.bin`,
+`rtl_bt/rtl8761b_fw.bin` and `rtl_bt/rtl8761b_config.bin`. The files are
+used unmodified, and this file, which goes with every image as
+`/usr/share/doc/openp2000/THIRD-PARTY-NOTICES.md`, reproduces the notice and
+disclaimer as the licence asks. The firmware is also built into the kernel
+image's initramfs; whoever passes on a kernel image on its own has to pass on
+this file with it.
 
-1. read the `WHENCE` entries for `rtw88/rtw8821c_fw.bin`,
-   `rtl_bt/rtl8761b_fw.bin` and `rtl_bt/rtl8761b_config.bin` at the tag;
-2. put the licence file they name, word for word, under
-   [Licence texts](#licence-texts);
-3. if that licence asks for its text to go with the binaries, make
-   `kernel-boot/k612/rootfs/build.sh` copy it into
-   `/usr/share/doc/openp2000/` as it does this file.
+Text of `LICENCE.rtlwifi_firmware.txt` at tag `20261019`:
+
+```text
+Copyright (c) 2010, Realtek Semiconductor Corporation
+All rights reserved.
+
+Redistribution.  Redistribution and use in binary form, without
+modification, are permitted provided that the following conditions are
+met:
+
+* Redistributions must reproduce the above copyright notice and the
+  following disclaimer in the documentation and/or other materials
+  provided with the distribution.
+* Neither the name of Realtek Semiconductor Corporation nor the names of its
+  suppliers may be used to endorse or promote products derived from this
+  software without specific prior written permission.
+* No reverse engineering, decompilation, or disassembly of this software
+  is permitted.
+
+Limited patent license. Realtek Semiconductor Corporation grants a world-wide,
+royalty-free, non-exclusive license under patents it now or hereafter
+owns or controls to make, have made, use, import, offer to sell and
+sell ("Utilize") this software, but solely to the extent that any
+such patent is necessary to Utilize the software alone, or in
+combination with an operating system licensed under an approved Open
+Source license as listed by the Open Source Initiative at
+http://opensource.org/licenses.  The patent license shall not apply to
+any other combinations which include this software.  No hardware per
+se is licensed hereunder.
+
+DISCLAIMER.  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING,
+BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
+OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR
+TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGE.
+```
 
 ## Root file system (Debian)
 
@@ -93,12 +132,12 @@ Not from Debian packages, added to the root by the build:
 
 | Component | Version | Where it is in the image | Licence |
 | --- | --- | --- | --- |
-| OpenP2000 user interface and CarPlay stack, a fork of [LIVI](https://github.com/f-io/LIVI) | the fork commit the binaries were built from (`/opt/openp2000/MANIFEST.sha256` lists the files) | `/opt/openp2000/` | GPL-3.0-or-later with [LIVI's additional term](#livi). The Rust crates and other parts built into those programs (Slint, Smithay, nusb, GStreamer, Material Icons, Roboto and more) are listed with their licences in the fork's `CREDITS.md` and `native/Cargo.lock` |
+| OpenP2000 user interface and CarPlay stack, a fork of [LIVI](https://github.com/f-io/LIVI) | the fork commit the binaries were built from (`/opt/openp2000/MANIFEST.sha256` lists the files) | `/opt/openp2000/` | The LIVI and OpenP2000 source is GPL-3.0-or-later with [LIVI's additional term](#livi). The programs link Slint, which is used under GPL-3.0 (version 3 only), so the built programs as a whole are distributed under GPL-3.0 with that term. The Rust crates and other parts built into those programs (Slint, Smithay, nusb, GStreamer, Material Icons, Roboto and more) are listed with their licences in the fork's `CREDITS.md` and `native/Cargo.lock` |
 | [FFmpeg](https://ffmpeg.org/) libraries, AAC decoders only (optional: `rootfs/ffmpeg-slim/build.sh`) | 7.1.1, pinned by SHA-256 | shared libraries under `/usr/lib/arm-linux-gnueabihf/` | LGPL-2.1-or-later (built without `--enable-gpl`, `--enable-nonfree` and `--enable-version3`) |
 | [gst-libav](https://gstreamer.freedesktop.org/modules/gst-libav.html) (with the slim FFmpeg) | 1.26.2, pinned by SHA-256 | `libgstlibav.so` in the GStreamer plugin directory | LGPL-2.0-or-later |
-| Call echo canceller `libspa-aec-p2000.so`: [webrtc-audio-processing](https://www.freedesktop.org/software/pulseaudio/webrtc-audio-processing/) and [Abseil](https://abseil.io/), with the project's `audio/aec3-spa/` code | webrtc-audio-processing 2.1 (WebRTC M131), Abseil 20240722.0, both pinned by SHA-256 in `audio/aec3-spa/source.json` | `/usr/lib/arm-linux-gnueabihf/spa-0.2/aec/` | BSD-3-Clause ([text below](#webrtc-audio-processing)) and Apache-2.0 (`/usr/share/common-licenses/Apache-2.0`); the four third-party parts of the archive that are linked into the plugin (PFFFT, the Ooura FFT, the RNNoise weights and `spl_sqrt_floor`) are under their own notices, [reproduced below](#parts-inside-webrtc-audio-processing); the project's code is GPL-3.0-or-later |
+| Call echo canceller `libspa-aec-p2000.so`: [webrtc-audio-processing](https://www.freedesktop.org/software/pulseaudio/webrtc-audio-processing/) and [Abseil](https://abseil.io/), with the project's `audio/aec3-spa/` code | webrtc-audio-processing 2.1 (WebRTC M131), Abseil 20240722.0, both pinned by SHA-256 in `audio/aec3-spa/source.json` | `/usr/lib/arm-linux-gnueabihf/spa-0.2/aec/` | BSD-3-Clause ([text below](#webrtc-audio-processing)) and Apache-2.0 (`/usr/share/common-licenses/Apache-2.0`); the four third-party parts of the archive that are linked into the plugin (PFFFT, the Ooura FFT, the RNNoise weights and `spl_sqrt_floor`) are under their own notices, [reproduced below](#parts-inside-webrtc-audio-processing); the project's code is GPL-3.0-or-later. It builds against PipeWire's SPA headers and follows the structure of PipeWire's `aec-webrtc` plugin (MIT, Wim Taymans and the PipeWire authors; notice in the `copyright` files of Debian's PipeWire packages in the image) |
 | GCC runtime (the parts of `libgcc` and `libstdc++` that are linked into the plugin and the static programs) | as in the build images | in those files | GPL-3.0-or-later with the GCC Runtime Library Exception |
-| [Dropbear SSH](https://matt.ucc.asn.au/dropbear/dropbear.html) (NAND root, `usr/share/p2000-stock/usr/sbin/dropbear`) | 2026.94 with [`ssh/owner/dropbear-owner.patch`](ssh/owner/dropbear-owner.patch) | static program | MIT-style, with bundled components under their own terms; [text below](#dropbear) |
+| [Dropbear SSH](https://matt.ucc.asn.au/dropbear/dropbear.html) (NAND root, `usr/share/p2000-stock/usr/sbin/dropbear`) | 2026.94 with [`ssh/owner/dropbear-owner.patch`](ssh/owner/dropbear-owner.patch) | static program | Dropbear: MIT-style, with bundled components under their own terms; [text below](#dropbear). My changes (`ssh/owner/dropbear-owner.patch`, `ssh/owner/credential.h`) are GPL-3.0-or-later, so the binary as a whole is distributed under GPL-3.0-or-later, with Dropbear's parts keeping their notices |
 | [musl libc](https://musl.libc.org/) | 1.2.6 | linked statically into Dropbear and into `openp2000-webui` | MIT; [text below](#musl) |
 
 ## LIVI
@@ -921,12 +960,15 @@ rights.
 
 These public repositories informed the work. Thank you to their authors.
 
-- <https://github.com/yogihybo/linux-arkmicro>: the Linux 4.19 tree for the
-  ARK1668 that the 4.19 stage builds from and the 6.12 drivers are ported
-  from. See [kernel-boot/PROVENANCE.md](kernel-boot/PROVENANCE.md).
+- <https://github.com/Wh1terat/linux-arkmicro>: ArkMicro's SDK for the ARK1668
+  (Linux 4.19.192, U-Boot, Buildroot), as published by Wh1terat. It is where
+  the chip maker's GPL kernel code that OpenP2000 ports comes from, and I read
+  it as a reference for the NAND driver and the U-Boot updater.
+- <https://github.com/yogihybo/linux-arkmicro>: the Limcet P305 project's copy
+  of the same SDK, with the same ArkMicro history and that project's own
+  changes. The 4.19 stage builds from it and the 6.12 ports read their
+  originals from it, at a pinned commit. See
+  [kernel-boot/PROVENANCE.md](kernel-boot/PROVENANCE.md).
 - <https://github.com/yogihybo/Limcet-P305-Box-Android-Auto-Carplay>: research
   notes on a Limcet P305 unit with the same SoC and boot chain. Read for
   understanding; no code is taken from it.
-- <https://github.com/Wh1terat/linux-arkmicro>: an ArkMicro SDK (Linux 4.19,
-  U-Boot, Buildroot). Read as a reference for the NAND driver and the U-Boot
-  updater; no file is copied from it.

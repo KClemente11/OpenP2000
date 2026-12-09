@@ -5,7 +5,7 @@
 > the unit's original firmware as userspace, which is not part of this
 > repository; "stock" and "vendor" below mean that original firmware.
 
-Goal: replace the vendor Linux 3.4 kernel on the unit with Limcet's 4.19 port
+Goal: replace the vendor Linux 3.4 kernel on the unit with the ArkMicro 4.19 SDK, Limcet copy
 (github.com/yogihybo/linux-arkmicro, pinned commit `fee2b89e`), installed, running
 the product userspace. A later port of the result to 6.1 is a possible follow-on,
 so our changes stay small, documented patches plus device tree.
@@ -85,7 +85,7 @@ over USB since 6.2, the Hantro V4L2 decoder is mature, and the vendor drivers th
 stock userspace needs (ARK framebuffer ioctls, `hx170dec`/`memalloc`, galcore, the
 iAP2 gadget, ARK audio, the NAND controller) port to it with less API churn than
 to later kernels. Mainline does not support the ARK1668 itself; that support
-comes from Limcet's 4.19 tree. 4.19 remains the working reference for what the
+comes from the ArkMicro 4.19 tree (Limcet copy). 4.19 remains the working reference for what the
 hardware and the stock userspace need.
 
 A Linux 6.12 spike checks this on the unit: [`kernel-boot/k612/`](../kernel-boot/k612/README.md)

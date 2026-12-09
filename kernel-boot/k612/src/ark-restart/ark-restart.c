@@ -2,7 +2,7 @@
 /*
  * ark-restart: restart the ARK1668 through its watchdog timer (P2000, 6.12).
  *
- * Only the restart path of Limcet's 4.19 drivers/watchdog/ark_wdt.c
+ * Only the restart path of ArkMicro's 4.19 drivers/watchdog/ark_wdt.c
  * (ark_wdt_restart, ARK1668 branch): nothing here runs the watchdog as a
  * watchdog. Probing maps the registers, reads WTCON once for the log and
  * registers a restart handler; no register is written until the kernel

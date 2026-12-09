@@ -1,7 +1,7 @@
 # SSH access
 
-OpenP2000 images ship with SSH **off** and with no password. The owner turns
-it on from the unit's screen. The full design, threat notes and test list are
+OpenP2000 images ship with SSH **off** and with no password. You turn it on
+from the unit's screen. The full design, threat notes and test list are
 in [ssh-access.md](../kernel-boot/k612/research/ssh-access.md).
 
 ## Status

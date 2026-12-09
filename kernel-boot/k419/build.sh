@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Yoni Gozman
 # Build the P2000 diagnostic Linux 4.19 image (zImage + appended DTB + built-in
-# initramfs) from Limcet's ArkMicro tree, pinned to one commit, for kboot.
+# initramfs) from the ArkMicro 4.19 tree (Limcet copy), pinned to one commit, for kboot.
 # Output: kernel-boot/build/k419/zImage-diag (and config, dtb, verify.txt).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)

@@ -4,7 +4,7 @@
  * (GPIO_MOD, bit set = input) and a data register (GPIO_RDATA, read = level,
  * write = output value).
  *
- * Minimal port for the P2000 Linux 6.12 spike of Limcet's 4.19 driver
+ * Minimal port for the P2000 Linux 6.12 spike of ArkMicro's 4.19 driver
  * (github.com/yogihybo/linux-arkmicro fee2b89e, drivers/gpio/gpio-ark.c):
  * direction, get and set only. No interrupts, no debounce, and no pinctrl
  * range, so requesting a line never changes a pad's mux; only lines a device
