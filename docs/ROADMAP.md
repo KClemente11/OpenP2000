@@ -5,7 +5,7 @@ No dates and no promises. Roughly in order:
 ## Next
 
 - Confirm on the car: call quality page, per-unit Wi-Fi passphrase.
-- Faster start-up, towards the original firmware's time to the first
+- Faster start-up: clearly under the original firmware's 30 s to the first
   CarPlay picture.
 - Make the Wi-Fi access point come up reliably after every cold start.
 

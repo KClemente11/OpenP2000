@@ -42,7 +42,7 @@ build and change.
 | Equalizer | Has an equalizer | 16-band graphic equalizer through the same DSP, on the screen and in the web interface | The feature is kept, in open code that can be extended. |
 | Remote access | None | SSH, off by default and switched on from the screen; a web interface | An owner can inspect, maintain and update the unit. Nothing listens unless the owner turns it on. |
 | Wi-Fi | 2.4 GHz by default. On 5 GHz with the vendor driver, my phone kept dropping and reconnecting | 5 GHz on the mainline `rtw88` driver, 802.11n at 20 MHz; I have not seen the drops | A stable 5 GHz link for wireless CarPlay. An 80 MHz 802.11ac channel is on the roadmap. |
-| Start-up to CarPlay picture | About 21 s | 29.7 s in one measurement | Slower today. Faster start-up is on the roadmap. |
+| Start-up to CarPlay picture | About 30 s | 29.7 s in one measurement | About the same today. Faster start-up is on the roadmap. |
 
 ## What I did
 
