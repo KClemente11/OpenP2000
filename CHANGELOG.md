@@ -30,6 +30,10 @@ Built, booted on the car, not yet confirmed working there:
 
 - Call quality settings page.
 - Per-unit Wi-Fi access point passphrase.
+- CarPlay settings (auto connect, phone appearance, volumes, camera on
+  reverse gear) kept across power-offs: installed with the simpler settings
+  pages, not yet checked after a power-off
+  (`kernel-boot/k612/research/settings-simplify-and-persist.md`).
 
 Offline only:
 
@@ -38,10 +42,6 @@ Offline only:
   deployed, not run on a unit).
 - Restoring the complete original system (kernel and root) from a stick
   (never run on the unit).
-- CarPlay settings (auto connect, phone appearance, volumes, camera on
-  reverse gear) kept across power-offs: installed with the simpler settings
-  pages, not yet checked after a power-off
-  (`kernel-boot/k612/research/settings-simplify-and-persist.md`).
 
 Not working: Android Auto (switched off, never tried), wired CarPlay.
 
