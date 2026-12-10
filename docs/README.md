@@ -14,6 +14,7 @@ tested unit is my Box-P2000, in my right-hand-drive BMW with CIC.
 | [Safety](SAFETY.md) | What is written to the unit and what never is; flashing, driving, security. |
 | [Building and installing](BUILDING.md) | Build, install, tests, repository layout. |
 | [Hardware](HARDWARE.md) | What is inside the unit. |
+| [Porting](PORTING.md) | Reusing the kernel work on other ARK1668 units: what carries over, what is P2000-only, where to start. |
 | [Roadmap](ROADMAP.md) | What comes next. |
 | [Testers](TESTERS.md) | Testing on your own unit and writing a useful report. |
 | [Screenshots](SCREENSHOTS.md) | The UI and the web interface. |

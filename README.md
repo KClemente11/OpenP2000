@@ -14,6 +14,10 @@ are ports of the chip maker's GPL source ([details](docs/WHY.md#what-i-did)).
 This is my project. It is experimental, and so far it has run on one unit in
 one car: my right-hand-drive BMW with CIC.
 
+Most of the kernel work is about the ARK1668 chip, not my car, and should be
+reusable on other ARK1668 head units. [docs/PORTING.md](docs/PORTING.md) says
+what carries over, what is specific to the P2000, and how to start safely.
+
 | Home | Settings | Reverse view |
 | --- | --- | --- |
 | <img src="kernel-boot/k612/research/screens-openp2000/4-no-maker-marks/home.png" width="270" alt="OpenP2000 home screen with CarPlay, Media and Settings tiles"> | <img src="kernel-boot/k612/research/screens-openp2000/4-no-maker-marks/settings.png" width="270" alt="OpenP2000 settings menu"> | <img src="kernel-boot/k612/research/screens-openp2000/4-no-maker-marks/reverse-straight.png" width="270" alt="Reverse view with guide lines and parking sensor display"> |
@@ -102,6 +106,7 @@ none of those has been tried. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)
 | [docs/BUILDING.md](docs/BUILDING.md) | Building, installing, tests, repository layout. |
 | [docs/RECOVERY.md](docs/RECOVERY.md) | What to do when the unit does not start; going back to the original system. |
 | [docs/HARDWARE.md](docs/HARDWARE.md) | What is inside the unit. |
+| [docs/PORTING.md](docs/PORTING.md) | Reusing the kernel work on other ARK1668 units. |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | What comes next. |
 | [docs/TESTERS.md](docs/TESTERS.md) | Testing on your own unit and writing a useful report. |
 | [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md) | All screens of the UI and the web interface. |
