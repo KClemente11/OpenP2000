@@ -4,9 +4,9 @@ No dates and no promises. Roughly in order:
 
 ## Next
 
-- Fix echo cancellation at the Low profile and remove the Call quality page;
-  wire the media page buttons, make every About row reachable, and give every
-  page but the main menu a back chevron.
+- Find out why wired CarPlay (switched on in build r6) does not start, and fix
+  it if the unit's USB port allows.
+- Confirm on the car: a call with echo cancellation fixed at Low (build r6).
 - Confirm on the car: per-unit Wi-Fi passphrase.
 - Faster start-up: clearly under the original firmware's 30 s to the first
   CarPlay picture.
@@ -28,7 +28,6 @@ No dates and no promises. Roughly in order:
 
 - Other vehicle platforms, as testers come forward.
 - Touch input.
-- Wired CarPlay.
 - Android Auto.
 - Explore CarPlay Ultra. The phone offers it when it connects to the unit,
   but OpenP2000 runs standard CarPlay today. The useful part on a

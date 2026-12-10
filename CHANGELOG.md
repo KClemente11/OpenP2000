@@ -32,6 +32,10 @@ Confirmed on the car:
   and are shared with the screen. Known faults: the media page buttons do
   nothing and only two are reachable, and the About page's lower rows cannot
   be reached.
+- Build r6 (fixes from the r5 car test): the media page buttons are reachable
+  with the knob and control the phone, every About row can be reached, pages
+  have back chevrons, the Call quality page is gone, and Settings > System >
+  Web interface shows the Wi-Fi password. Wireless CarPlay works as before.
 
 Built, booted on the car, not yet confirmed working there:
 
@@ -43,16 +47,17 @@ Built, booted on the car, not yet confirmed working there:
 
 Offline only:
 
-- The r6 UI fixes from the r5 car test (AECM-only call echo cancellation, knob media controls,
-  back chevrons, a "Show Wi-Fi password" row) and wired CarPlay (`CONFIG_TUN`): build r6 of the
-  kernel and NAND root, built and checked offline, not installed on the car.
+- Call echo cancellation fixed at the Low (`aecm`) profile in build r6: installed, no call on
+  r6 reported yet.
 - U-Boot boot logo replacement (not flashed).
 - Over-the-air update tool and signed package format (no signing key
   deployed, not run on a unit).
 - Restoring the complete original system (kernel and root) from a stick
   (never run on the unit).
 
-Not working: Android Auto (switched off, never tried), wired CarPlay.
+Not working: Android Auto (switched off, never tried), wired CarPlay (switched on in build r6
+with the kernel's TUN device; an iPhone on the USB port did not start CarPlay, cause not yet
+known).
 
 Documentation and licensing:
 

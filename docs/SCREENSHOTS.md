@@ -14,9 +14,9 @@ works on the car is in [STATUS.md](STATUS.md).
 
 | Settings | Audio settings |
 | --- | --- |
-| <img src="../kernel-boot/k612/research/screens-openp2000/6-simpler-settings/settings.png" width="420" alt="Settings menu"> | <img src="images/ui-settings-audio.png" width="420" alt="Audio settings: Equalizer and Call quality"> |
+| <img src="../kernel-boot/k612/research/screens-openp2000/6-simpler-settings/settings.png" width="420" alt="Settings menu"> | <img src="images/ui-settings-audio.png" width="420" alt="Audio settings: Equalizer and Call quality (before build r6)"> |
 
-| Equalizer | Call quality |
+| Equalizer | Call quality (removed in build r6) |
 | --- | --- |
 | <img src="images/ui-equalizer.png" width="420" alt="16-band graphic equalizer, 600 Hz band selected"> | <img src="images/ui-call-quality.png" width="420" alt="Call quality settings"> |
 

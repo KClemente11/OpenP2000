@@ -22,9 +22,9 @@ what carries over, what is specific to the P2000, and how to start safely.
 | --- | --- | --- |
 | <img src="kernel-boot/k612/research/screens-openp2000/4-no-maker-marks/home.png" width="270" alt="OpenP2000 home screen with CarPlay, Media and Settings tiles"> | <img src="kernel-boot/k612/research/screens-openp2000/4-no-maker-marks/settings.png" width="270" alt="OpenP2000 settings menu"> | <img src="kernel-boot/k612/research/screens-openp2000/4-no-maker-marks/reverse-straight.png" width="270" alt="Reverse view with guide lines and parking sensor display"> |
 
-| Equalizer | Call quality |
-| --- | --- |
-| <img src="docs/images/ui-equalizer.png" width="410" alt="16-band graphic equalizer on the unit's screen"> | <img src="docs/images/ui-call-quality.png" width="410" alt="Call quality settings: echo canceller, noise suppression, microphone boost"> |
+| Equalizer |
+| --- |
+| <img src="docs/images/ui-equalizer.png" width="410" alt="16-band graphic equalizer on the unit's screen"> |
 
 | Web interface: overview | Web interface: equalizer |
 | --- | --- |
@@ -83,7 +83,7 @@ never run on a unit.
 | SSH, off by default, switched on from the screen | Confirmed on the car |
 | Web interface at `http://openp2000.local` (plain http) | Confirmed on the car |
 | 5 GHz Wi-Fi access point on the mainline `rtw88` driver | Confirmed on the car (20 MHz; 80 MHz not yet) |
-| UI and CarPlay on upstream LIVI 10.7.0 | Confirmed on the car (media buttons and About scrolling still to fix) |
+| UI and CarPlay on upstream LIVI 10.7.0 | Confirmed on the car |
 | Per-unit Wi-Fi passphrase | Built |
 | U-Boot boot logo, signed over-the-air updates | Offline |
 | Android Auto, wired CarPlay, touch input | Not working |

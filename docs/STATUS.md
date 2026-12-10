@@ -39,16 +39,17 @@ yourself ([BUILDING.md](BUILDING.md)).
 | Graphic equalizer | Confirmed on the car | 16 bands, sent to the original MCU, which drives the unit's audio DSP. Depends on the DSP option being fitted. |
 | SSH access page | Confirmed on the car | Off by default. Switch on or off and generate a password on the unit's screen. See [SSH.md](SSH.md). |
 | Web interface | Confirmed on the car | A switch in Settings starts a small web server on the unit's own Wi-Fi, with a pairing code. The address is `http://openp2000.local` or `http://192.168.43.1`: plain http only, `https://` does not connect. Its test signal (pink noise) and its equalizer (Apply, Undo, Reset, shared with the screen) are confirmed on the car. Measuring with the phone's microphone needs https and does not work. Per-band editing and the left/right sweep auto-tune (measured through the unit) are confirmed on build r5; the result is saved and shared with the screen. |
-| Call quality settings page | Confirmed on the car | Chooses the echo cancellation profile. Tested on build r5: every profile works, but anything above Low overloads the CPU and delays the call audio, while Low works well. The next build fixes the profile at Low and removes the page. |
+| Call echo cancellation fixed at Low | Built, not yet confirmed on the car | On build r5 the Call quality page's every profile above Low overloaded the CPU and delayed the call audio, while Low worked well. Build r6 runs only the `aecm` (Low) profile and removes the page; the page is gone on the car, but no call on r6 has been reported yet. Call settings saved by r5 (noise suppression, voice level, microphone boost) are now ignored. |
 | UI and CarPlay on upstream LIVI 10.7.0 (OpenP2000 0.2.0) | Confirmed on the car | Build r5: boot, About, CarPlay after a cold start, music, Siri, calls, knob, night mode, reverse view, kept settings and pairing, equalizer and SSH all checked again after the rebase. |
-| Media page | Partly working | Upstream LIVI's new layout. The knob reaches only the previous and pause buttons, they do nothing yet, and the page has no back chevron. Fix in progress. |
-| About page | Partly working | Shows its rows, but scrolls slowly with the knob and the rows below the first screen cannot be reached. Fix in progress. |
+| Media page | Confirmed on the car | Upstream LIVI's new layout. Build r6: the knob reaches Back, previous, play/pause and next, the buttons control the phone, and the page has a back chevron. On r5 only two buttons were reachable and they did nothing. |
+| About page | Confirmed on the car | Build r6: the knob scrolls through every row. On r5 the rows below the first screen could not be reached. |
+| Show Wi-Fi password | Confirmed on the car | Build r6: Settings > System > Web interface shows the unit's network name and access point passphrase, so a user can join the unit's Wi-Fi for the web interface. |
 | Per-unit Wi-Fi passphrase | Built, not yet confirmed on the car | Each unit makes its own access point passphrase at first start. The images carry none. |
 | Boot logo shown by U-Boot | Offline/simulator only | The tool and the picture exist. The logo partition (mtd8) has not been flashed; the unit still shows the original logo first. |
 | Over-the-air updates | Offline/simulator only | A signed add-on package format (Ed25519, Monocypher) with an update tool, tested in QEMU with simulated NAND including power cuts. No signing key is deployed and nothing has run on the unit. |
 | Restoring the complete original system (kernel and root) from a stick | Offline/simulator only | The stick mode exists. It has never been run on the unit. |
 | Android Auto | Not working | LIVI supports it, but it is switched off in the P2000 build and no session has been tried. |
-| Wired CarPlay | Not working | Only wireless CarPlay works. |
+| Wired CarPlay | Not working | Switched on in build r6 (LIVI's userspace USB link, which needs the kernel's TUN device), but on the car an iPhone on the unit's USB port did not start CarPlay; wireless CarPlay still works. The cause is not known yet. |
 | Touch input | Not working | Untested: my car has no touchscreen. Touch stays a configuration option. |
 
 ## Known gaps and risks
@@ -72,7 +73,8 @@ yourself ([BUILDING.md](BUILDING.md)).
 **Not working or not done**
 
 - Android Auto: switched off, no session ever tried.
-- Wired CarPlay. Only wireless CarPlay works.
+- Wired CarPlay: switched on in build r6 but did not start on the car; only
+  wireless CarPlay works.
 - Touch input: untested.
 - The live reverse camera picture is not confirmed (no camera signal in my
   car).
