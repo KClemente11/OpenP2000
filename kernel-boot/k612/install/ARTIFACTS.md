@@ -16,6 +16,78 @@
 > new `branding/bootlogo.jpg` is 10,611 bytes (`3b721bee…`); the next NAND root moves a flash
 > state's `var/lib/openmmi/*.conf` to `var/lib/openp2000/` once (`install/nand-root.sh` state_migrate).
 
+## OpenP2000 r5 (built 2026-12-10; offline only, NOT run on the unit)
+
+The first build with the LIVI fork rebased onto upstream `6f08c8c8` (OpenP2000 0.2.0, LIVI 10.7.0;
+`research/livi-upstream-rebase-20261210.md`) and the web equaliser of `aed2df8`. Chain as r4
+(worktree at `04fe333`; the ignored `kernel-boot/build/` was cloned from r4's worktree, because it
+holds the pinned stick root, the unit-made GStreamer registry and the earlier outputs):
+
+1. Fork `ffb2794d` (`.local/mrlivi-upstream`, branch `openp2000/upstream-6f08c8c8`, clean):
+   `platform/p2000/build.sh ui` and `app` (`OPENP2000_BUILD=.local/mrlivi-build-upstream`,
+   `OPENP2000_STICK_ROOT` = the pinned stick root `d6c4ed38…` for `app`'s sysroot, offline in
+   `mrlivi-builder:0.1`). Both exit 0. Binaries copied to `.local/mrlivi-build-upstream/artifacts-ffb2794d`.
+   The UI binary holds the strings `10.7.0` (LIVI) and `0.2.0` (OpenP2000) and the fork commit date
+   `2026-12-10`, which About shows; the About page itself was not looked at (no simulator run here).
+2. `webui/build-armv7.sh` (web server and `openp2000-testsignal`, both changed by `aed2df8`).
+3. `k612/build.sh` was rerun, because comments of six kernel sources and `inner.sh` changed since r4
+   (licensing wording only): it gave the same `zImage-spike` `38cf5bb0…` (339 ok, VERIFIED).
+4. `MCU_TX=1 NAND=1 install/build.sh`, twice, all seven files identical, and byte-identical to r4's
+   (the kernel did not change at all): install 316 ok, NAND 692 ok, both VERIFIED; kernel ids as r4.
+5. `rootfs/rebin.sh` on the pinned stick root `d6c4ed38…` (7 renames, 5 binaries, overlay files incl.
+   the new `openp2000-carplay` with `LIVI_AUDIO_PROMOTE_THREADS=0`, web server and test signal),
+   with `OPENP2000_BINS` and the UI binary from `artifacts-ffb2794d`; `rootfs/check-image.sh`: 276
+   ok, 0 failed, the same 2 warnings as r3/r4 (rebuild with `rootfs/build.sh` before giving an image
+   to anyone).
+6. `rootfs-nand/build.sh`, twice with the same hashes, with r3's and r4's settings (`SRC_SQSH` and
+   `SRC_SHA256` = the rebinned root, `MCU_READY=1 STATE_FLASH=1 DSP_EQ=1`,
+   `GST_REGISTRY=…/gst-registry-unit/registry.armv8l.bin`, `AP_PASSPHRASE_FILE=<the same private
+   file as r3/r4>`, `CHECK_INSIDE=1`): trim guards 0 failures, `check-ubi.py` 51 ok, module trees 51
+   ok, `check-inside.sh` 275 ok, 0 failed, the same 2 warnings. (A first run without
+   `OPENP2000_BINS` compared the image with r4's old binaries and warned four times; it built the
+   same image.) **Built with `AP_PASSPHRASE_FILE`: this `rootfs.img` is for the owner's unit only and
+   must not be shared.**
+
+| File (`kernel-boot/build/k612/…`) | Bytes | SHA-256 | Note |
+| --- | ---: | --- | --- |
+| `install-openp2000-r5/nand/zImage-install-nand-mcutx` | 3,960,821 | `e7ccffd675ad90d7430f29517fd2c139b461506cd094bd2822c1ad9a01bb98c7` | **the kernel for the unit**; kernel id `a663880a5004efc783f72f2d833ca6367b8a606f94454eac4246d897732ca8d4`; 102,411 bytes under 0x3E0000; MCU port gated; byte-identical to r4's |
+| `install-openp2000-r5/nand/zImage-install-nand` | 3,960,783 | `612effac1c9d15f83b1d3526d6fd033651ad3e3ec8f76b86f2cffb50bf19498a` | same kernel and id; receive-only |
+| `install-openp2000-r5/nand/p2000-modules-nand.sqsh` | 1,515,520 | `be9eac9274ba4fd9373f85ce3ddf7ba9a961e6fcc06efd06ee1508655baf9eb5` | modules for id `a663880a…`; stick fallback only |
+| `install-openp2000-r5/nand/p2000-kmod-nand.tar` | 2,109,440 | `3e4d1236f08603b78e5ad826e56df81e1ffa87f37603a74d32c658af742f9aed` | the same tree for the root image |
+| `install-openp2000-r5/zImage-install` | 3,613,355 | `0f74b11c9666e967c232981ca3c635129447c1db163a40d47981953f31e51278` | kernel id `3bae974b0ae5089cce87745494d8d32495412344552ac55d0e0cc306ad1fc069`; root from the stick |
+| `install-openp2000-r5/zImage-install-mcutx` | 3,613,393 | `7c91113b27fc8adfd43ba66cdb90c9c3be5ddfa6f051d996c5c983101871add9` | same kernel and id; MCU port gated |
+| `install-openp2000-r5/p2000-modules.sqsh` | 2,449,408 | `8eb929dacb50afbccaf90e30827dc1cc6e1efaef58531adf96e2d43c45953f66` | modules for id `3bae974b…` |
+| `rootfs-nand-openp2000-r5/rootfs.img` (**for the owner's unit only**) | 81,133,568 (619 PEBs of the 688 cap) | `c66828e017f196d6a328b2c631122d09848bd65fee059066bdd2ffde9eb66126` | static volume `rootfs`, 617 LEBs (limit 664); module trees for both ids; `mcu-ready.enable`, `state-flash.enable`, `dsp-eq.enable`; the same unit-made GStreamer registry `2e9879b5…` |
+| `rootfs-nand-openp2000-r5/p2000-root-nand.sqsh` | 78,311,424 | `fc41572dd0c07705f37dc341b408d21c985fd5cf8a6cde4161e54c9daa5debe0` | the squashfs inside that `rootfs.img`; 32,768 bytes of the 617th LEB are left |
+| `rootfs-openp2000-r5/p2000-root.sqsh` (stick root) | 134,926,336 | `f43796fe072c0566190fc3249dbe94f9ee87c7a3d803b9468cb7063b4c5bf9b3` | the source of the NAND root |
+| `/opt/openp2000/openp2000-ui` | 16,715,972 | `a5ba870c99252d3241540d91b3add66aed39d08c6dc69127c9fdbc55e1b7f38a` | fork `ffb2794d`, armv7 static musl |
+| `/opt/openp2000/livi-core` | 11,104,812 | `fef85c1df9e1a79c19160f57f1206b4d5a09cb26c8380dcf8de562d6fd2c9e60` | fork `ffb2794d`, armhf |
+| `/opt/openp2000/livi-helperd` | 6,320,408 | `ee3c902e9dd59851a24b88943d8d95b77c1351a09c992f5860fcff485194f67c` | |
+| `/opt/openp2000/livi-gst-host` | 1,117,556 | `b73f3689f5b4d5f95e7e3a48753049c40ac23e27c37a7d22e4b494e7a0dc5860` | built from `livi-output`, copied under the old name |
+| `/opt/openp2000/openp2000-keys` | 1,051,888 | `a7b07b7fa8261debb8429e62256bd96c3f3f9733a6bdfabaa92860a4e15760ad` | |
+| `/usr/lib/openp2000/openp2000-webui` | 132,532 | `e4b7cf1658689fde6eb22ce64c3248ee5e35affe5458abf2d093bf3671f57896` | static musl armv7 |
+| `/usr/lib/openp2000/openp2000-testsignal` | 50,404 | `30b0e1ea0dea8ec3a6663ee556003e15fc54671f8833a3a6060962cb07f061fe` | static musl armv7 |
+
+Other offline checks, all with 0 failed: `bootlog-test.sh` 18 ok, `wifi-test.sh` 50 ok,
+`nand-test.sh` 131 ok, `init-test.sh` 22 ok, `autostart-test.sh` 48 ok, `ssh-access-test.sh`
+40 ok, `test-webui-outside.sh` 49 ok (real mode, `--cap-add SYS_NICE` as r4: without it the
+player-policy check cannot pass and reports 1 failure, an environment limit), `test-carplay-config.sh`
+35 ok (real mode), `openp2000-dsp-test.py` 127 ok; `install/nandsim-test.sh` 14 scenarios done,
+the result lines equal r4's apart from timings; `rootfs-nand/nandsim-test.sh` on this `rootfs.img`:
+attached read-only, mounted, both module trees, manifest and stock copy ok, the block device equals
+the squashfs; `python3 -m unittest discover -s tests`: 50 tests, OK (1 skipped). `make-stick.sh`
+itself was not run; its `install-root` payload gates were run with the script's own code: kernel
+size and magic, kernel id and zImage hash from the device tree (all four kernels also name their
+modules image's hash), `check-ubi.py --kmod-id a663880a… --max-pebs 688` 50 ok, 619 of 688 PEBs,
+volume 617 of 664.
+
+Not done: nothing was sent to the unit, and no stick was written. The Rust cargo tests, the
+simulator and the About page are the rebase note's, not repeated here. The fork's audio, video and
+reverse paths, the changed web equaliser and sweep, and the `LIVI_AUDIO_PROMOTE_THREADS=0` start
+script are untested on the car. No OTA package was built: `ota/make-package.py` makes signed
+addon overlays (`opt/openp2000/` etc., at most 154 LEBs), not a root update, needs the owner's
+private signing key (outside Git) and a root built with `OTA_PUBKEY`, which this one has not.
+
 ## OpenP2000 r4 (built 2026-12-09; offline only, NOT run on the unit)
 
 Chain as r3 (worktree at `a089c26`; no script needed a change):

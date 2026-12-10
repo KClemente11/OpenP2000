@@ -43,6 +43,9 @@ Offline only:
   left/right level and arrival difference
   (`kernel-boot/k612/research/webui/README.md` 6.5). Tested against the mock
   unit only; which microphone the unit records from is not confirmed.
+- The UI and CarPlay stack rebased onto upstream LIVI 10.7.0 (OpenP2000 0.2.0;
+  `kernel-boot/k612/research/livi-upstream-rebase-20261210.md`): build r5 of the
+  kernel and NAND root, built and checked offline, not installed on the car.
 - U-Boot boot logo replacement (not flashed).
 - Over-the-air update tool and signed package format (no signing key
   deployed, not run on a unit).
