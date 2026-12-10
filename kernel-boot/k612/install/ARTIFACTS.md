@@ -16,6 +16,80 @@
 > new `branding/bootlogo.jpg` is 10,611 bytes (`3b721bee…`); the next NAND root moves a flash
 > state's `var/lib/openmmi/*.conf` to `var/lib/openp2000/` once (`install/nand-root.sh` state_migrate).
 
+## OpenP2000 r6 (built 2026-12-10; offline only, NOT run on the unit)
+
+The UI fixes from the r5 car test (`c9b246e`: the AECM-only call echo canceller, knob media controls,
+back chevrons, the "Show Wi-Fi password" row) and wired CarPlay (`LIVI_CP_WIRED=1`, `CONFIG_TUN=y` in the
+kernel). Chain as r5 (worktree at `c9b246e`; the ignored `kernel-boot/build/` holds the pinned stick root,
+the unit-made GStreamer registry and the earlier outputs):
+
+1. Fork `57f4556b` (`.local/mrlivi-upstream`, clean; OpenP2000 0.2.0 on LIVI 10.7.0): `platform/p2000/build.sh ui`
+   and `app` (`OPENP2000_BUILD=.local/mrlivi-build-upstream`, `OPENP2000_STICK_ROOT` = the pinned stick root
+   `d6c4ed38…`, offline in `mrlivi-builder:0.1`). Both exit 0; binaries copied to
+   `.local/mrlivi-build-upstream/artifacts-57f4556b`. The UI binary holds the strings `0.2.0`, `10.7.0` and
+   `Show Wi-Fi password`. `livi-helperd`, `livi-gst-host` and `openp2000-keys` are byte-identical to r5's;
+   `livi-core` and the UI are new.
+2. `webui/build-armv7.sh`: the same web server and test signal as r5 (same hashes).
+3. `k612/build.sh` rerun (`inner.sh` and `verify.sh` enable `CONFIG_TUN`, kernel source comments and the
+   `musb_ark` start-up string changed): 340 ok, VERIFIED, `CONFIG_TUN=y`; **new `zImage-spike`
+   `0f8a9747…`** (was `38cf5bb0…`). `install/build.sh` pins that base: its `BASE` was updated to
+   `0f8a9747…` deliberately (one line; **uncommitted**, it is not part of this record's commit).
+4. `MCU_TX=1 NAND=1 install/build.sh`, twice, the two output directories identical (only the random
+   temporary directory name inside `dsp-test.txt` differs): install 316 ok, NAND 692 ok, both VERIFIED,
+   `CONFIG_TUN=y` in both kernel configs. **Both kernel ids are new.**
+5. `rootfs/rebin.sh` on the pinned stick root `d6c4ed38…` (`OPENP2000_BINS` = `artifacts-57f4556b/openp2000-app`;
+   7 renames, 5 binaries, 14 overlay files: the overlay installs the changed `openp2000-carplay`,
+   `carplay.env.example`, `call-audio.conf` (new in the root), `call-aec.conf` and the AECM-only
+   `openp2000-call-aec` of `audio/aec3-spa/call-aec/`); `rootfs/check-image.sh`: 276 ok, 0 failed, the same
+   2 warnings as r3 to r5 (rebuild with `rootfs/build.sh` before giving an image to anyone).
+6. `rootfs-nand/build.sh`, twice, the same `rootfs.img` hash both times, with r5's settings (`SRC_SQSH` and
+   `SRC_SHA256` = the rebinned root, `KMOD_SQSH`/`KMOD_TAR` = the new install outputs,
+   `MCU_READY=1 STATE_FLASH=1 DSP_EQ=1`, `GST_REGISTRY=…/gst-registry-unit/registry.armv8l.bin`,
+   `AP_PASSPHRASE_FILE=<the same private file as r3 to r5>`, `CHECK_INSIDE=1`): trim guards 0 failures,
+   `check-ubi.py` 51 ok, module trees 51 ok, `check-inside.sh` 275 ok, 0 failed, the same 2 warnings.
+   **Built with `AP_PASSPHRASE_FILE`: this `rootfs.img` is for the owner's unit only and must not be shared.**
+
+Read back from the built NAND root: `openp2000-carplay` sets `LIVI_CP_WIRED=1`; the installed
+`openp2000-call-aec` is the AECM-only file of the tree (`efe86e46…`); the UI binary is the one above.
+
+| File (`kernel-boot/build/k612/…`) | Bytes | SHA-256 | Note |
+| --- | ---: | --- | --- |
+| `install/nand/zImage-install-nand-mcutx` | 3,970,685 | `dc3a20c02eb54984f5e3a072df0a07e728eb5bb1e007759fef055571ba6fd5b3` | **the kernel for the unit**; kernel id `9a3f9c667b9e1e3e15e452ae8af07dce4e4f2f4fb43d761413df2fd3192ae147`; 92,547 bytes under 0x3E0000; MCU port gated; `CONFIG_TUN=y` |
+| `install/nand/zImage-install-nand` | 3,970,647 | `4f7d89a02b77b7de209682dc916bf0000f66551ea5e480aa0d21cf57340b9acd` | same kernel and id; receive-only |
+| `install/nand/p2000-modules-nand.sqsh` | 1,515,520 | `e23ce3c2c2dd9682542e8a1a35960efa2f18f572eb9099ba0cb2811ae627ba6d` | modules for id `9a3f9c66…`; stick fallback only |
+| `install/nand/p2000-kmod-nand.tar` | 2,109,440 | `fc127c4da8a2de9100dfaa11b025d1680d7b1575fb99b335b56ceec5b41188b3` | the same tree for the root image |
+| `install/zImage-install` | 3,621,715 | `010ab74ca8a634167e5236a9a12689b2309723b72b01107025967b65235df45f` | kernel id `5ce8382227936383be97d81ad1c0da2609eb1ec9b5e544788d8301f1ebeb1fa8`; root from the stick |
+| `install/zImage-install-mcutx` | 3,621,753 | `68495719b39e96eeeed4dadebb0b0bfa829910bbd7eb6f4da499d4c36b7db0f8` | same kernel and id; MCU port gated |
+| `install/p2000-modules.sqsh` | 2,449,408 | `7ad71deec425ca49068eabf77f64db69076aa242703db01185e29c49cc9fbae3` | modules for id `5ce83822…` |
+| `rootfs-nand-openp2000-r6/rootfs.img` (**for the owner's unit only**) | 81,133,568 (619 PEBs of the 688 cap) | `90b1aa46ba4b849fb7989e9346e231d5073b5a29dfad3f068fe99d2f6f25dc41` | static volume `rootfs`, 617 LEBs (limit 664); module trees for both new ids; `mcu-ready.enable`, `state-flash.enable`, `dsp-eq.enable`; the same unit-made GStreamer registry `2e9879b5…` |
+| `rootfs-nand-openp2000-r6/p2000-root-nand.sqsh` | 78,311,424 | `7692cb1c19f045cf329132035d780c32905ad342d16cdf12d98c141f903c66f8` | the squashfs inside that `rootfs.img`; 32,768 bytes of the 617th LEB are left |
+| `rootfs-openp2000-r6/p2000-root.sqsh` (stick root) | 134,922,240 | `3a0aec97474a79c3f528807d168534fc13dae9ac2deab1d2a3806853d77fa4dd` | the source of the NAND root |
+| `/opt/openp2000/openp2000-ui` | 16,781,492 | `194d8af7c991e6de86334e70e62193b05e734625cbcb52753563ffd5143632ee` | fork `57f4556b`, armv7 static musl |
+| `/opt/openp2000/livi-core` | 11,104,812 | `641efd37868a7918fe9cccd395321e40b7590b77dd2dab7e061c6f143514d469` | fork `57f4556b`, armhf (same size as r5's, different hash) |
+| `/opt/openp2000/livi-helperd` | 6,320,408 | `ee3c902e9dd59851a24b88943d8d95b77c1351a09c992f5860fcff485194f67c` | as r5 |
+| `/opt/openp2000/livi-gst-host` | 1,117,556 | `b73f3689f5b4d5f95e7e3a48753049c40ac23e27c37a7d22e4b494e7a0dc5860` | as r5 |
+| `/opt/openp2000/openp2000-keys` | 1,051,888 | `a7b07b7fa8261debb8429e62256bd96c3f3f9733a6bdfabaa92860a4e15760ad` | as r5 |
+| `/usr/lib/openp2000/openp2000-webui`, `openp2000-testsignal` | 132,532 and 50,404 | `e4b7cf16…`, `30b0e1ea…` | as r5 |
+
+Other offline checks, all with 0 failed: `bootlog-test.sh` 18 ok, `wifi-test.sh` 50 ok, `nand-test.sh`
+131 ok, `init-test.sh` 22 ok, `autostart-test.sh` 48 ok, `ssh-access-test.sh` 40 ok (with the Dropbear
+source; they ran in `p2000-k419:0.3`, because the checkout path holds a space, and again inside
+`install/build.sh`'s `verify.sh`), `test-webui-outside.sh` 49 ok (real mode, `--cap-add SYS_NICE` as r4/r5),
+`test-carplay-config.sh` 35 ok (real mode), `openp2000-dsp-test.py` 127 ok,
+`audio/aec3-spa/call-aec/test-inside.sh` 40 ok, helper robustness 0 failed (PipeWire 1.4.2 armhf under
+qemu-user, the plugin from the pinned stick root's build, `/b` outside the tree; `test-settings.sh` passes);
+`install/nandsim-test.sh` 14 scenarios done; `rootfs-nand/nandsim-test.sh` on this `rootfs.img`: attached
+read-only, mounted, both module trees, manifest and stock copy ok, the block device equals the squashfs;
+`python3 -m unittest discover -s tests`: 50 tests, OK (1 skipped). `make-stick.sh` itself was not run; its
+`install-root` payload gates were run with the script's own code: kernel size and magic, kernel id and zImage
+hash from the device tree, all four kernels name their modules image's hash, `check-ubi.py --kmod-id 9a3f9c66…
+--max-pebs 688` 50 ok, 619 of 688 PEBs, volume 617 of 664.
+
+Not done: nothing was sent to the unit, and no stick was written. Wired CarPlay (`LIVI_CP_WIRED=1`, the
+`tun` support), the AECM-only call path, the knob media controls and the Wi-Fi password row are untested on
+the car. The Rust cargo tests, the simulator and the About page were not run. No OTA package was built
+(`ota/make-package.py` needs the owner's private signing key and a root built with `OTA_PUBKEY`).
+
 ## OpenP2000 r5 (built 2026-12-10; offline only, NOT run on the unit)
 
 The first build with the LIVI fork rebased onto upstream `6f08c8c8` (OpenP2000 0.2.0, LIVI 10.7.0;

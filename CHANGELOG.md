@@ -43,6 +43,9 @@ Built, booted on the car, not yet confirmed working there:
 
 Offline only:
 
+- The r6 UI fixes from the r5 car test (AECM-only call echo cancellation, knob media controls,
+  back chevrons, a "Show Wi-Fi password" row) and wired CarPlay (`CONFIG_TUN`): build r6 of the
+  kernel and NAND root, built and checked offline, not installed on the car.
 - U-Boot boot logo replacement (not flashed).
 - Over-the-air update tool and signed package format (no signing key
   deployed, not run on a unit).
