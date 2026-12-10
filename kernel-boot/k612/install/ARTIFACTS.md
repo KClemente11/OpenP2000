@@ -19,8 +19,8 @@
 ## OpenP2000 r5 (built 2026-12-10; offline only, NOT run on the unit)
 
 The first build with the LIVI fork rebased onto upstream `6f08c8c8` (OpenP2000 0.2.0, LIVI 10.7.0;
-`research/livi-upstream-rebase-20261210.md`) and the web equaliser of `aed2df8`. Chain as r4
-(worktree at `04fe333`; the ignored `kernel-boot/build/` was cloned from r4's worktree, because it
+`research/livi-upstream-rebase-20261210.md`) and the web equaliser of `ee93dff`. Chain as r4
+(worktree at `abaea88`; the ignored `kernel-boot/build/` was cloned from r4's worktree, because it
 holds the pinned stick root, the unit-made GStreamer registry and the earlier outputs):
 
 1. Fork `ffb2794d` (`.local/mrlivi-upstream`, branch `openp2000/upstream-6f08c8c8`, clean):
@@ -29,7 +29,7 @@ holds the pinned stick root, the unit-made GStreamer registry and the earlier ou
    `mrlivi-builder:0.1`). Both exit 0. Binaries copied to `.local/mrlivi-build-upstream/artifacts-ffb2794d`.
    The UI binary holds the strings `10.7.0` (LIVI) and `0.2.0` (OpenP2000) and the fork commit date
    `2026-12-10`, which About shows; the About page itself was not looked at (no simulator run here).
-2. `webui/build-armv7.sh` (web server and `openp2000-testsignal`, both changed by `aed2df8`).
+2. `webui/build-armv7.sh` (web server and `openp2000-testsignal`, both changed by `ee93dff`).
 3. `k612/build.sh` was rerun, because comments of six kernel sources and `inner.sh` changed since r4
    (licensing wording only): it gave the same `zImage-spike` `38cf5bb0…` (339 ok, VERIFIED).
 4. `MCU_TX=1 NAND=1 install/build.sh`, twice, all seven files identical, and byte-identical to r4's
@@ -90,7 +90,7 @@ private signing key (outside Git) and a root built with `OTA_PUBKEY`, which this
 
 ## OpenP2000 r4 (built 2026-12-09; offline only, NOT run on the unit)
 
-Chain as r3 (worktree at `a089c26`; no script needed a change):
+Chain as r3 (worktree at `aa3a1c7`; no script needed a change):
 
 1. Fork `a5d7dc4b` (`.local/mrlivi`, clean; all six reverse rows on the Car page, ui-0037):
    `platform/p2000/build.sh ui`. `app` was not rebuilt: the commit touches only `livi-ui` and
