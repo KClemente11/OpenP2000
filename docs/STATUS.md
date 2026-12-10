@@ -49,7 +49,7 @@ yourself ([BUILDING.md](BUILDING.md)).
 | Over-the-air updates | Offline/simulator only | A signed add-on package format (Ed25519, Monocypher) with an update tool, tested in QEMU with simulated NAND including power cuts. No signing key is deployed and nothing has run on the unit. |
 | Restoring the complete original system (kernel and root) from a stick | Offline/simulator only | The stick mode exists. It has never been run on the unit. |
 | Android Auto | Not working | LIVI supports it, but it is switched off in the P2000 build and no session has been tried. |
-| Wired CarPlay | Not working | Switched on in build r6 (LIVI's userspace USB link, which needs the kernel's TUN device), but on the car an iPhone on the unit's USB port did not start CarPlay; wireless CarPlay still works. The cause is not known yet. |
+| Wired CarPlay | Not working | Switched on in build r6. On the car the phone was detected and the USB link came up, but the Bluetooth path started a wireless session at the same time, the wired side kept re-offering CarPlay (the screen flickered), and the unit's USB controller dropped the link after about 20 s with endpoint and RX errors. CarPlay then ran over Wi-Fi. Details: [wired-carplay-r6-20261211.md](../kernel-boot/k612/research/wired-carplay-r6-20261211.md). |
 | Touch input | Not working | Untested: my car has no touchscreen. Touch stays a configuration option. |
 
 ## Known gaps and risks
@@ -73,8 +73,9 @@ yourself ([BUILDING.md](BUILDING.md)).
 **Not working or not done**
 
 - Android Auto: switched off, no session ever tried.
-- Wired CarPlay: switched on in build r6 but did not start on the car; only
-  wireless CarPlay works.
+- Wired CarPlay: switched on in build r6, but the USB controller drops the
+  link and the two transports fight, so a plugged-in phone makes the screen
+  flicker before CarPlay settles on Wi-Fi. Only wireless CarPlay works.
 - Touch input: untested.
 - The live reverse camera picture is not confirmed (no camera signal in my
   car).
