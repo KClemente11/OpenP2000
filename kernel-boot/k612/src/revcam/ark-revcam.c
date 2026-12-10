@@ -82,7 +82,7 @@ MODULE_PARM_DESC(ahd, "size the buffers for 720p cameras (7.4 MiB of frames inst
 
 static bool pal_progressive = true;
 module_param(pal_progressive, bool, 0444);
-MODULE_PARM_DESC(pal_progressive, "PAL decoder output is progressive (Limcet RN6752V1_CVBS_PAL_PROGRESSIVE)");
+MODULE_PARM_DESC(pal_progressive, "PAL decoder output is progressive (P305 project RN6752V1_CVBS_PAL_PROGRESSIVE)");
 
 static int capture_frames = 30;
 module_param(capture_frames, int, 0444);
@@ -109,7 +109,7 @@ MODULE_PARM_DESC(out_w, "picture width on the panel (default 1280, full screen a
 
 /* ---- hardware ---------------------------------------------------------- */
 
-/* Stock addresses (Limcet ark1668.dtsi itu656in node; stock 3.4 static maps). */
+/* Stock addresses (P305 project ark1668.dtsi itu656in node; stock 3.4 static maps). */
 #define ITU656_PHYS		0xe0800000
 #define DEINT_PHYS		0xe0d00000
 #define SYS_PHYS		0xe4900000
@@ -417,7 +417,7 @@ static int dec_detect(struct revcam *rc)
 
 static bool fmt_interlaced(int fmt)
 {
-	/* NTSC is interlaced; Limcet marks the V1's PAL table progressive "only for msn" */
+	/* NTSC is interlaced; the P305 project's tree marks the V1's PAL table progressive "only for msn" */
 	return fmt == FMT_NTSC || (fmt == FMT_PAL && !pal_progressive);
 }
 

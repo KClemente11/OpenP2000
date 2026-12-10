@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Yoni Gozman
-# Build environment for the ArkMicro Linux 4.19 tree as kept by the Limcet P305 project (github.com/yogihybo/linux-arkmicro),
+# Build environment for the ArkMicro Linux 4.19 tree as kept by yogihybo's P305 project (github.com/yogihybo/linux-arkmicro),
 # plus the userspace for its initramfs: Debian's static BusyBox (armel) and a
 # static hostapd built from Debian's signed wpa source package (armhf, libnl).
 FROM debian:bookworm

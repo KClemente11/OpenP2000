@@ -90,7 +90,7 @@ struct core_desc {
 
 #define HX170_PRODUCT_ID	0x6731
 
-/* mfcclk in Limcet's 4.19 ark1668.dtsi: enable-reg / enable-offset, and reg. */
+/* mfcclk in the P305 project's 4.19 ark1668.dtsi: enable-reg / enable-offset, and reg. */
 static const struct { u16 reg; u8 bit; } mfc_gates[] = { { 0x44, 9 }, { 0x4c, 3 }, { 0x50, 22 } };
 #define MFC_CLKSEL		0x64
 

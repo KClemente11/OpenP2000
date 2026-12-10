@@ -19,7 +19,7 @@
  * only), RN6752 board info at 0x805e1e60 entry 4 (0x2c on bus 1), decoder
  * reset GPIO 0 (rn6752_init 0x8030ee6c), reverse GPIO 5
  * (docs/vendor-system/MCU.md),
- * ITU-656 and deinterlacer blocks and VIC lines from Limcet's ark1668.dtsi
+ * ITU-656 and deinterlacer blocks and VIC lines from the P305 project's ark1668.dtsi
  * (matching stock 3.4's request_irq(12) and (31) in ark_itu656_probe).
  */
 

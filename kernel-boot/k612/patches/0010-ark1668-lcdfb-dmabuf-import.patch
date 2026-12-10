@@ -1,7 +1,7 @@
 ark1668_lcdfb: import a dmabuf on the video layers (P2000 6.12 spike).
 
 Applies after k612/patches/0001 (same file set: k419 patches 0002-0004 on
-Limcet's 4.19 driver, then the 6.12 port).
+The P305 project's 4.19 driver, then the 6.12 port).
 
 ARKFB_SET_FB_DMABUF (_IOWR('O', 64, struct ark_fb_dmabuf), video layers
 only) takes a dmabuf fd and byte offsets of Y, Cb and Cr, attaches the LCD

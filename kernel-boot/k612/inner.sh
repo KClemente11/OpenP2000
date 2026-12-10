@@ -76,7 +76,7 @@ echo 'obj-$(CONFIG_GPIO_ARKMICRO)		+= gpio-arkmicro.o' >> "$S/drivers/gpio/Makef
 cp /k612/src/musb_ark.c "$S/drivers/usb/musb/musb_ark.c"
 kins "$S/drivers/usb/musb/Kconfig" first "config USB_MUSB_SUNXI" "$(printf 'config USB_MUSB_ARKMICRO\n\ttristate "ArkMicro ARK1668 (host only)"\n\tdepends on ARCH_ARKMICRO || COMPILE_TEST\n\tdepends on NOP_USB_XCEIV\n')"
 echo 'obj-$(CONFIG_USB_MUSB_ARKMICRO)		+= musb_ark.o' >> "$S/drivers/usb/musb/Makefile"
-# Mentor's Inventra DMA engine (what Limcet's 4.19 build used) is offered only
+# Mentor's Inventra DMA engine (what the P305 project's 4.19 build used) is offered only
 # to a fixed list of glues; add ours.
 sed -i 's/^\tdepends on USB_MUSB_OMAP2PLUS || USB_MUSB_MEDIATEK || USB_MUSB_JZ4740 || USB_MUSB_POLARFIRE_SOC$/& || USB_MUSB_ARKMICRO/' "$S/drivers/usb/musb/Kconfig"
 grep -q 'USB_MUSB_POLARFIRE_SOC || USB_MUSB_ARKMICRO$' "$S/drivers/usb/musb/Kconfig" || { echo "USB_INVENTRA_DMA hook failed" >&2; exit 1; }
@@ -106,7 +106,7 @@ grep -q 'USB_MUSB_POLARFIRE_SOC || USB_MUSB_ARKMICRO$' "$S/drivers/usb/musb/Kcon
 # accounting no longer charges ~64 KiB per frame (research/rtw88-rx-truesize.md).
 (cd "$S" && git apply /k612/patches/0013-wifi-rtw88-usb-copy-rx-frames-and-reuse-rx-buffers.patch) || { echo "0013 does not apply" >&2; exit 1; }
 # Audio: the DMA controller is mainline dw_dmac with an ARK1668 variant (5-bit
-# request fields, cyclic transfers); the I2S/DAC/ADC drivers are Limcet's 4.19
+# request fields, cyclic transfers); the I2S/DAC/ADC drivers are the P305 project's 4.19
 # files ported to 6.12 (k612/src/sound-arkmicro). research/audio-port.md.
 (cd "$S" && git apply /k612/patches/0009-dmaengine-dw-ark1668-variant-and-cyclic.patch) || { echo "0009 does not apply" >&2; exit 1; }
 mkdir -p "$S/sound/soc/arkmicro" && cp /k612/src/sound-arkmicro/* "$S/sound/soc/arkmicro/"
@@ -117,13 +117,13 @@ grep -q 'arkmicro,ark1668-dma' "$S/drivers/dma/dw/platform.c" && grep -q 'sound/
 # ARK LCD controller driver: ArkMicro's 4.19 files at the pinned commit (read
 # from Git objects in the k419 source volume, so that tree's working state
 # does not matter), our 4.19 P2000 patches 0002-0004, then the 6.12 port.
-LIMCET=fee2b89efd2ad51269e32789dc004aad5cfc3eca
+P305_COMMIT=fee2b89efd2ad51269e32789dc004aad5cfc3eca
 LD=linux/drivers/video/fbdev/arkmicro
 rm -rf /tmp/lcd && mkdir -p "/tmp/lcd/$LD"
 for f in ark1668_lcdfb.c ark1668_lcdc_funcs.c ark1668_lcdc.h ark_lcdc_common.h; do
-  git -c safe.directory='*' -C /src419/repo show "$LIMCET:$LD/$f" > "/tmp/lcd/$LD/$f"
+  git -c safe.directory='*' -C /src419/repo show "$P305_COMMIT:$LD/$f" > "/tmp/lcd/$LD/$f"
 done
-git -c safe.directory='*' -C /src419/repo show "$LIMCET:linux/include/linux/soc/arkmicro/ark1668_lcdc_regs.h" > "/tmp/lcd/$LD/ark1668_lcdc_regs.h"
+git -c safe.directory='*' -C /src419/repo show "$P305_COMMIT:linux/include/linux/soc/arkmicro/ark1668_lcdc_regs.h" > "/tmp/lcd/$LD/ark1668_lcdc_regs.h"
 # 0010: dmabuf import on the video layers (research/video-display-dmabuf.md).
 for p in /k419/patches/0002-*.patch /k419/patches/0003-*.patch /k419/patches/0004-*.patch /k612/patches/0001-*.patch \
          /k612/patches/0010-*.patch; do

@@ -4,7 +4,7 @@
  * P2000 Linux 6.12 spike: the smallest device tree that boots the ARK1668
  * through kboot from a running vendor system and shows a console.
  *
- * Self-contained on purpose (not Limcet's 4.19 ark1668.dtsi): the CPU, the
+ * Self-contained on purpose (not the P305 project's 4.19 ark1668.dtsi): the CPU, the
  * PL310 L2 cache, the two PL192 VICs, the ArkMicro timer on a fixed 81 MHz APB
  * clock (the rate 4.19 read on this unit), the vendor framebuffer as two simple
  * framebuffers, and (second step) the GPIO banks and both MUSB controllers in
@@ -260,7 +260,7 @@
 	};
 
 	/*
-	 * Hantro G1 (hx170) video decoder, as in Limcet's 4.19 ark1668.dtsi. No
+	 * Hantro G1 (hx170) video decoder, as in the P305 project's 4.19 ark1668.dtsi. No
 	 * driver is built in: the node only matters once the hx170dec module is
 	 * loaded. "sys" is the shared system register block, read for the
 	 * decoder's clock gates (6.12 has no ARK clock driver).
@@ -419,8 +419,8 @@
 
 	/*
 	 * DesignWare AHB DMA controller, ARK1668 variant (patches/0009: 5-bit
-	 * request fields, cyclic transfers). Limcet 4.19 ark1668.dtsi values;
-	 * channel order and priority as stock 3.4 (Limcet's tree changed
+	 * request fields, cyclic transfers). P305 project 4.19 ark1668.dtsi values;
+	 * channel order and priority as stock 3.4 (the P305 project's tree changed
 	 * chan_priority to 0 against eMMC, which 6.12 does not use). Its probe
 	 * disables the controller, stopping any channel the vendor left on.
 	 */

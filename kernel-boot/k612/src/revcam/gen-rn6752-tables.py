@@ -4,7 +4,7 @@
 """Regenerate rn6752-tables.h from the stock P2000 Linux 3.4 kernel.
 
 The RN6752 register tables are taken byte for byte from the vendor kernel
-that ran this unit (GPL), not from the ArkMicro 4.19 tree (Limcet copy): four of the 4.19
+that ran this unit (GPL), not from the ArkMicro 4.19 tree (P305 project copy): four of the 4.19
 tables differ from what stock wrote (research/reverse-camera.md, section 1).
 
 usage: gen-rn6752-tables.py <decompressed vendor Image> <kallsyms.txt> > rn6752-tables.h

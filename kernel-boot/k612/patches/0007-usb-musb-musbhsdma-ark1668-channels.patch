@@ -1,6 +1,6 @@
 usb: musb: musbhsdma: per-controller ARK1668 channel count and length
 
-Limcet's linux-arkmicro 4.19 musbhsdma.c (fee2b89e) differs from upstream
+The P305 project's linux-arkmicro 4.19 musbhsdma.c (fee2b89e) differs from upstream
 4.19.192 in exactly two values: 4 channels instead of 8, and
 channel->max_len 0x400 instead of 0x100000. The ARK1668's RAMINFO register
 also reports 4 DMA channels (0x4c). Apply both only to a controller with the
@@ -22,7 +22,7 @@ index 7acd163..85c7424 100644
  	struct musb_dma_channel *musb_channel = NULL;
  	struct dma_channel *channel = NULL;
 +	/*
-+	 * MUSB_ARK_VENDOR_XFERS: 4 channels of at most 1 KiB, as Limcet's 4.19
++	 * MUSB_ARK_VENDOR_XFERS: 4 channels of at most 1 KiB, as the P305 project's 4.19
 +	 * core (the ARK1668's RAMINFO also reports 4 DMA channels).
 +	 */
 +	bool vendor = musb_ark_vendor_xfers(musb);

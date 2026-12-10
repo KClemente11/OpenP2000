@@ -55,7 +55,7 @@
 };
 
 /*
- * Both NOP transceivers, as in Limcet's board tree. musb_ark looks its PHY up
+ * Both NOP transceivers, as in the P305 project's board tree. musb_ark looks its PHY up
  * by node name ("usb0-phy" for usb0), and in ark1668.dtsi that node carries the
  * label usb1_phy. With only one enabled, usb0 never probed (first 4.19 jump).
  * Neither node has hardware behind it.

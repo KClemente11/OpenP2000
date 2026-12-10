@@ -97,7 +97,7 @@
 #define DRV_NAME		"ark_nand_ro"
 /* The stock MTD name, so that U-Boot's mtdparts=ark1680-nand:... matches. */
 #define ARK_MTD_NAME		"ark1680-nand"
-#define ARK_NFC_BASE		0xec000000	/* Limcet ark1668.dtsi:441 */
+#define ARK_NFC_BASE		0xec000000	/* P305 project ark1668.dtsi:441 */
 #define ARK_NFC_SIZE		0x1000
 
 /* Registers (names and offsets as in the 4.19 driver). */

@@ -178,12 +178,12 @@ static void ark_musb_set_vbus(struct musb *musb, int is_on)
 }
 
 /*
- * Mentor's own (Inventra) DMA engine, as in Limcet's 4.19 build, which ran the
+ * Mentor's own (Inventra) DMA engine, as in the P305 project's 4.19 build, which ran the
  * stick and the Wi-Fi chip on this unit. PIO-only was tried first on 6.12
  * (2026-11-22): devices enumerated and single-sector writes reached the stick,
  * but larger writes never did and rtw88 failed its chip setup with -16.
  *
- * Limcet's 4.19 core did not run the Inventra engine as mainline does: 4
+ * The P305 project's 4.19 core did not run the Inventra engine as mainline does: 4
  * channels of at most 1 KiB, host TX one FIFO load per DMA, TXCSR kept on the
  * PIO path, RX DMA clamped with a PIO fallback. patches/0006 and 0007 carry
  * that into the 6.12 core behind the MUSB_ARK_VENDOR_XFERS quirk, which a
@@ -264,7 +264,7 @@ static int musb_ark_probe(struct platform_device *pdev)
 	pdata.config = config;
 	if (of_property_read_bool(np, "arkmicro,vendor-transfers")) {
 		pdata.platform_ops = &musb_ark_vendor_ops;
-		dev_info(dev, "vendor (Limcet 4.19) host transfer behaviour\n");
+		dev_info(dev, "vendor (ArkMicro 4.19) host transfer behaviour\n");
 	} else {
 		pdata.platform_ops = &musb_ark_ops;
 	}

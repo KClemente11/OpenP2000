@@ -1,6 +1,6 @@
 ark1668_lcdfb: port to Linux 6.12 (P2000 spike).
 
-Applies to Limcet's 4.19 driver (linux-arkmicro fee2b89e) after the P2000
+Applies to the P305 project's 4.19 driver (linux-arkmicro fee2b89e) after the P2000
 patches k419/patches/0002-0004. ark1668_lcdc_regs.h is copied next to the
 driver instead of include/linux/soc/arkmicro/.
 

@@ -1,7 +1,7 @@
-usb: musb: host: per-controller ARK1668 TX/RX handling from Limcet's 4.19 core
+usb: musb: host: per-controller ARK1668 TX/RX handling from the P305 project's 4.19 core
 
 Adds the platform quirk MUSB_ARK_VENDOR_XFERS. A controller whose glue sets
-it gets the host-side behaviour of Limcet's linux-arkmicro 4.19 MUSB core
+it gets the host-side behaviour of the P305 project's linux-arkmicro 4.19 MUSB core
 (fee2b89e, the "NICHOLAS_ADD" blocks in musb_host.c):
 
 1. Host TX with the Inventra DMA engine moves one FIFO load per DMA:
@@ -35,7 +35,7 @@ index 91b5b6b..2bcfaaa 100644
  struct musb_platform_ops {
  
 +/*
-+ * MUSB_ARK_VENDOR_XFERS: host transfers as Limcet's ARK1668 4.19 core does them
++ * MUSB_ARK_VENDOR_XFERS: host transfers as the P305 project's ARK1668 4.19 core does them
 + * (single-packet TX DMA, TXCSR read-modify-write on the PIO path, RX DMA clamp
 + * and PIO fallback, 4 DMA channels of at most 1 KiB). Set per controller by
 + * the ARK glue; without it the core behaves as mainline.
@@ -55,7 +55,7 @@ index 96fbd7b..64491d9 100644
  			load_count = min((u32) packet_sz, len);
  
 +		/*
-+		 * MUSB_ARK_VENDOR_XFERS: one FIFO load per DMA, as Limcet's
++		 * MUSB_ARK_VENDOR_XFERS: one FIFO load per DMA, as the P305 project's
 +		 * 4.19 core did ("load_count" instead of "len").
 +		 */
  		if (dma_channel && musb_tx_dma_program(dma_controller,
@@ -84,7 +84,7 @@ index 96fbd7b..64491d9 100644
  
  	musb_ep_select(mbase, epnum);
 +	/*
-+	 * MUSB_ARK_VENDOR_XFERS: read-modify-write as Limcet's 4.19 core does;
++	 * MUSB_ARK_VENDOR_XFERS: read-modify-write as the P305 project's 4.19 core does;
 +	 * writing only WZC|TXPKTRDY clears TXCSR.MODE.
 +	 */
 +	tx_csr = musb_ark_vendor_xfers(musb) ?
@@ -101,7 +101,7 @@ index 96fbd7b..64491d9 100644
  		buf = urb->transfer_dma + urb->actual_length;
 +		/*
 +		 * MUSB_ARK_VENDOR_XFERS: never DMA a packet past the room left
-+		 * in the URB (Limcet's 4.19 core clamps here); report it as
++		 * in the URB (the P305 project's 4.19 core clamps here); report it as
 +		 * the PIO path (musb_host_packet_rx) does.
 +		 */
 +		if (musb_ark_vendor_xfers(musb) &&
@@ -120,7 +120,7 @@ index 96fbd7b..64491d9 100644
 +			/*
 +			 * MUSB_ARK_VENDOR_XFERS: the channel has been released;
 +			 * unload this packet by PIO below instead of leaving it
-+			 * in the FIFO (Limcet's 4.19 core clears dma here too).
++			 * in the FIFO (the P305 project's 4.19 core clears dma here too).
 +			 */
 +			if (musb_ark_vendor_xfers(musb))
 +				dma = NULL;

@@ -7,7 +7,7 @@ masters) is a Synopsys DesignWare AHB DMAC with two changes that matter:
   for 32 request lines (the I2S ADC block uses 23 and 24). Mainline writes
   4-bit fields at 7 and 11 and refuses request lines above 15. Evidence:
   stock 3.4 platform data for the I2S DAC, CFG_HI 0x1002 (TX, DST_PER 1)
-  and 0x2 (RX, SRC_PER 0); the vendor 4.19 ark-dma.h (Limcet
+  and 0x2 (RX, SRC_PER 0); the vendor 4.19 ark-dma.h (P305 project
   linux-arkmicro fee2b89e) defines DWC_CFGH_DST_PER(x) as (x) << 12 and
   DW_DMA_MAX_NR_REQUESTS as 32.
 - Audio needs cyclic transfers, which mainline dw_dmac does not offer
@@ -153,7 +153,7 @@ index dd75f97..cb122fb 100644
  
 +/*
 + * Cyclic transfer for the ArkMicro variant: the vendor 4.19
-+ * dw_dma_cyclic_prep() (Limcet linux-arkmicro fee2b89e, ark-dma.c) on the
++ * dw_dma_cyclic_prep() (P305 project linux-arkmicro fee2b89e, ark-dma.c) on the
 + * mainline descriptor layout. One LLI per period, source and destination
 + * width both the peripheral register width, block interrupt on every LLI,
 + * and the last LLI pointing back to the first. The descriptors hang off the
@@ -390,7 +390,7 @@ index 6766142..a9478eb 100644
 + * 23 and 24. FIFO_MODE is set for every transfer and only the peripheral
 + * side's request line is written: the stock 3.4 platform data for the I2S
 + * DAC holds CFG_HI 0x1002 for TX (DST_PER 1) and 0x2 for RX (SRC_PER 0).
-+ * The vendor 4.19 driver (Limcet linux-arkmicro fee2b89e, ark-dma.c
++ * The vendor 4.19 driver (P305 project linux-arkmicro fee2b89e, ark-dma.c
 + * dwc_initialize) wrote both fields with the same line; the hardware only
 + * uses the peripheral side's. No PROTCTL bits, as in both vendor kernels.
 + */
