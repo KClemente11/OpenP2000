@@ -6,7 +6,10 @@ Subject: [PATCH 5/9] OpenP2000: UI design, Home launcher, reverse view and
 
 The OpenP2000 theme and chrome, the Home page, the reverse view, the equalizer
 and settings pages, and the Home key hook. Upstream's media and DAB layout is
-used. livi-ui is gated on its desktop feature so the P2000 UI builds without it.
+used, with two switches that are off by default: a back chevron as the first
+stop of the Media page and of CarPlay's page while no phone streams, and the
+cover left out of the Media page's knob stops. livi-ui is gated on its desktop
+feature so the P2000 UI builds without it.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
@@ -15,9 +18,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  native/crates/livi-ui/src/keys_ui.rs          | 173 ++++++++++++-
  native/crates/livi-ui/src/lib.rs              |  88 ++++++-
  native/crates/livi-ui/src/secondary.rs        |   2 +-
- native/crates/livi-ui/src/settings_ui.rs      |  80 +++++-
- .../crates/livi-ui/src/settings_ui/render.rs  |  28 +-
- native/crates/livi-ui/ui/app.slint            | 215 ++++++++++++----
+ native/crates/livi-ui/src/settings_ui.rs      |  85 +++++-
+ .../crates/livi-ui/src/settings_ui/render.rs  |  29 ++-
+ native/crates/livi-ui/ui/app.slint            | 227 +++++++++++++----
  native/crates/livi-ui/ui/assets/README.md     |  52 ++++
  native/crates/livi-ui/ui/assets/emblem.svg    |  11 +
  .../crates/livi-ui/ui/assets/id6-backdrop.svg |   2 +
@@ -26,10 +29,11 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  native/crates/livi-ui/ui/assets/id6-globe.png | Bin 0 -> 2151770 bytes
  native/crates/livi-ui/ui/assets/id6-note.svg  |   2 +
  native/crates/livi-ui/ui/home.slint           | 236 +++++++++++++++++
+ native/crates/livi-ui/ui/media.slint          |  16 +-
  native/crates/livi-ui/ui/media_parts.slint    |  14 +-
  native/crates/livi-ui/ui/nav.slint            |  93 +------
  native/crates/livi-ui/ui/overlays.slint       |  47 ++++
- native/crates/livi-ui/ui/projection.slint     |  33 ++-
+ native/crates/livi-ui/ui/projection.slint     |  55 +++-
  native/crates/livi-ui/ui/reverse.slint        | 238 +++++++++++++++++
  .../crates/livi-ui/ui/settings/actions.slint  |  40 ++-
  .../crates/livi-ui/ui/settings/controls.slint |  68 +++--
@@ -39,8 +43,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../crates/livi-ui/ui/settings/metrics.slint  |  23 +-
  native/crates/livi-ui/ui/settings/row.slint   |  41 +--
  native/crates/livi-ui/ui/settings/view.slint  |  67 ++++-
+ native/crates/livi-ui/ui/sources.slint        |  17 +-
  native/crates/livi-ui/ui/theme.slint          |  59 ++++-
- 30 files changed, 1650 insertions(+), 298 deletions(-)
+ 32 files changed, 1717 insertions(+), 304 deletions(-)
  create mode 100644 native/crates/livi-ui/ui/assets/README.md
  create mode 100644 native/crates/livi-ui/ui/assets/emblem.svg
  create mode 100644 native/crates/livi-ui/ui/assets/id6-backdrop.svg
@@ -547,7 +552,7 @@ index 8b3a05db..b84c9e98 100644
      }
  }
 diff --git a/native/crates/livi-ui/src/settings_ui.rs b/native/crates/livi-ui/src/settings_ui.rs
-index fd877f36..1b469174 100644
+index fd877f36..eb502bb0 100644
 --- a/native/crates/livi-ui/src/settings_ui.rs
 +++ b/native/crates/livi-ui/src/settings_ui.rs
 @@ -18,6 +18,7 @@ use livi_ui_model::settings::custom::icon::icons as icon_patch;
@@ -558,12 +563,10 @@ index fd877f36..1b469174 100644
  use livi_ui_model::settings::view::{
      Change, Facts, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings, number_text,
      typed_number,
-@@ -195,10 +196,33 @@ fn act(
+@@ -195,10 +196,31 @@ fn act(
      }) else {
          return;
      };
-+    // The Call quality page's values go to a file the call helper reads, not to core.
-+    let changes = livi_ui_model::settings::call_audio::take(changes);
 +    // The Car Setting page's values are the vehicle's, not core's: saved and sent to the MCU here.
 +    let changes = livi_ui_model::settings::car_setting::take(changes, redraw_later(weak, client));
 +    // OpenP2000 SSH access: run by /bin/p2000-ssh outside the root, not core's configuration.
@@ -592,7 +595,7 @@ index fd877f36..1b469174 100644
  fn throttled(c: &mut Controller) -> bool {
      let now = Instant::now();
      if c.last_slide.is_some_and(|t| now - t < SLIDE_EVERY) {
-@@ -231,6 +255,13 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
+@@ -231,6 +253,13 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
      s.on_back({
          let (weak, client) = (weak.clone(), client.clone());
          move || {
@@ -606,7 +609,7 @@ index fd877f36..1b469174 100644
              act(&weak, &client, |c, _| match c.browser.as_mut() {
                  Some(b) => {
                      if !b.up() {
-@@ -628,6 +659,43 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
+@@ -628,6 +657,43 @@ pub fn wire(ui: &AppWindow, client: &Client, lang: &str) {
              })
          }
      });
@@ -650,7 +653,7 @@ index fd877f36..1b469174 100644
      s.on_color_reset({
          let (weak, client) = (weak.clone(), client.clone());
          move || {
-@@ -647,12 +715,13 @@ fn facts() -> Facts {
+@@ -647,12 +713,13 @@ fn facts() -> Facts {
      Facts {
          name: env!("CARGO_PKG_DESCRIPTION").into(),
          homepage: env!("CARGO_PKG_HOMEPAGE").into(),
@@ -665,7 +668,7 @@ index fd877f36..1b469174 100644
      }
  }
  
-@@ -701,6 +770,14 @@ pub fn render(ui: &AppWindow, client: &Client) {
+@@ -701,6 +768,20 @@ pub fn render(ui: &AppWindow, client: &Client) {
      keep_focus(ui, had, s.get_show_apply());
      let now = with(|c| c.model.watches(&c.stack)).unwrap_or_default();
      follow_watches(ui, client, now);
@@ -677,29 +680,37 @@ index fd877f36..1b469174 100644
 +    } else {
 +        ssh_access::forget();
 +    }
++    // Web interface: the Wi-Fi password shown there is hidden again once the page is left.
++    let on_web = with(|c| c.model.node(&c.stack).is_some_and(livi_ui_model::settings::web_setting::is_page))
++        .unwrap_or(false);
++    if !on_web {
++        livi_ui_model::settings::web_setting::forget_wifi();
++    }
  }
  
  fn keep_focus(ui: &AppWindow, had: bool, has: bool) {
-@@ -719,5 +796,6 @@ fn keep_focus(ui: &AppWindow, had: bool, has: bool) {
+@@ -719,5 +800,7 @@ fn keep_focus(ui: &AppWindow, had: bool, has: bool) {
  
  pub fn leave(ui: &AppWindow, client: &Client) {
      with(|c| c.browser = None);
 +    ssh_access::forget();
++    livi_ui_model::settings::web_setting::forget_wifi();
      follow_watches(ui, client, Vec::new());
  }
 diff --git a/native/crates/livi-ui/src/settings_ui/render.rs b/native/crates/livi-ui/src/settings_ui/render.rs
-index a9f7336f..13d7f053 100644
+index a9f7336f..b01f5c8b 100644
 --- a/native/crates/livi-ui/src/settings_ui/render.rs
 +++ b/native/crates/livi-ui/src/settings_ui/render.rs
-@@ -167,6 +167,7 @@ pub(super) fn custom_name(page: CustomPage) -> &'static str {
+@@ -167,6 +167,8 @@ pub(super) fn custom_name(page: CustomPage) -> &'static str {
          CustomPage::SoftwareUpdate => "Software update",
          CustomPage::Touch(_) => "Touch",
          CustomPage::WifiLinkInfo => "Wi-Fi link",
 +        CustomPage::SshAccess => "SSH access",
++        CustomPage::WifiPassword => "Wi-Fi password",
      }
  }
  
-@@ -200,7 +201,8 @@ pub(super) fn render_screen(c: &mut Controller, s: &SettingsState, state: &Value
+@@ -200,7 +202,8 @@ pub(super) fn render_screen(c: &mut Controller, s: &SettingsState, state: &Value
          },
          None => screen,
      };
@@ -709,7 +720,7 @@ index a9f7336f..13d7f053 100644
      s.set_show_apply(state["system"]["applyPending"].as_bool().unwrap_or(false));
      s.set_apply_text(c.strings.t("settings.apply", "Apply").into());
      s.set_hue_label(c.strings.t("settings.colorHue", "Hue").into());
-@@ -359,5 +361,29 @@ pub(super) fn render_screen(c: &mut Controller, s: &SettingsState, state: &Value
+@@ -359,5 +362,29 @@ pub(super) fn render_screen(c: &mut Controller, s: &SettingsState, state: &Value
              s.set_pending_name(custom_name(page).into());
              s.set_kind(ScreenKind::Pending);
          }
@@ -740,7 +751,7 @@ index a9f7336f..13d7f053 100644
 +    s.set_eq_preset(g.preset.as_str().into());
  }
 diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
-index 8e8a5e59..25eeab2d 100644
+index 8e8a5e59..26acd7ee 100644
 --- a/native/crates/livi-ui/ui/app.slint
 +++ b/native/crates/livi-ui/ui/app.slint
 @@ -6,28 +6,59 @@ import "fonts/Roboto-300.ttf";
@@ -808,7 +819,21 @@ index 8e8a5e59..25eeab2d 100644
      in property <bool> right-hand;
      in property <int> stream-width: 1280;
      in property <int> stream-height: 720;
-@@ -71,11 +102,14 @@ export component AppWindow inherits Window {
+@@ -58,6 +89,13 @@ export component AppWindow inherits Window {
+     in property <bool> can-seek;
+     in-out property <bool> show-spectrum;
+     in property <[float]> bands;
++    // OpenP2000 (fork only): a back chevron on the Media page and on CarPlay's page while no
++    // phone streams (`media-back`, `projection-back`), the cover out of the knob's stops.
++    in property <bool> media-can-back: false;
++    in property <bool> media-art-stop: true;
++    in property <bool> projection-can-back: false;
++    callback media-back();
++    callback projection-back();
+ 
+     callback page-chosen(Page);
+     callback touch(TouchPhase, float, float);
+@@ -71,11 +109,14 @@ export component AppWindow inherits Window {
      callback seek(float);
      callback spectrum-changed(bool);
  
@@ -825,7 +850,7 @@ index 8e8a5e59..25eeab2d 100644
          DashState.dots-shown = true;
          if (root.page == Page.telemetry) {
              nav-timer.start();
-@@ -90,18 +124,18 @@ export component AppWindow inherits Window {
+@@ -90,18 +131,18 @@ export component AppWindow inherits Window {
          running: false;
          triggered => {
              self.stop();
@@ -848,7 +873,7 @@ index 8e8a5e59..25eeab2d 100644
      min-width: 320px;
      min-height: 200px;
      background: transparent;
-@@ -135,34 +169,84 @@ export component AppWindow inherits Window {
+@@ -135,34 +176,84 @@ export component AppWindow inherits Window {
          }
      }
  
@@ -954,7 +979,16 @@ index 8e8a5e59..25eeab2d 100644
                  width: parent.width;
                  height: parent.height;
                  streaming: root.phone == PhoneState.streaming;
-@@ -211,6 +295,32 @@ export component AppWindow inherits Window {
+@@ -192,6 +283,8 @@ export component AppWindow inherits Window {
+                 mirror-shown <=> root.mirror-shown;
+                 mirror-idle <=> root.mirror-idle;
+                 mirror-leave => { root.mirror-leave(); }
++                can-back: root.projection-can-back;
++                back => { root.projection-back(); }
+             }
+             if root.page == Page.media && root.local-video: Rectangle {
+                 if root.held: VideoHeld {}
+@@ -211,6 +304,32 @@ export component AppWindow inherits Window {
                      close => { root.video-close(); }
                  }
              }
@@ -987,7 +1021,17 @@ index 8e8a5e59..25eeab2d 100644
              if root.page == Page.media && !root.local-video: MediaPage {
                  width: parent.width;
                  height: parent.height;
-@@ -250,34 +360,39 @@ export component AppWindow inherits Window {
+@@ -232,6 +351,9 @@ export component AppWindow inherits Window {
+                 next => { root.next(); }
+                 seek(f) => { root.seek(f); }
+                 spectrum-changed(on) => { root.spectrum-changed(on); }
++                can-back: root.media-can-back;
++                art-stop: root.media-art-stop;
++                back => { root.media-back(); }
+             }
+             if root.page == Page.settings: SettingsView {
+                 width: parent.width;
+@@ -250,34 +372,39 @@ export component AppWindow inherits Window {
                  }
              }
          }
@@ -65633,6 +65677,74 @@ index 00000000..5a915379
 +        }
 +    }
 +}
+diff --git a/native/crates/livi-ui/ui/media.slint b/native/crates/livi-ui/ui/media.slint
+index 6d4d6319..38b9b946 100644
+--- a/native/crates/livi-ui/ui/media.slint
++++ b/native/crates/livi-ui/ui/media.slint
+@@ -134,6 +134,8 @@ component PhonePlayer inherits Rectangle {
+     in property <bool> extras;
+     in property <bool> shuffle;
+     in property <int> repeat;
++    // OpenP2000 (fork only): false keeps the cover out of the knob's stops.
++    in property <bool> art-stop: true;
+     in-out property <bool> show-spectrum;
+     in property <[float]> bands;
+     callback play-pause();
+@@ -150,7 +152,7 @@ component PhonePlayer inherits Rectangle {
+     }
+ 
+     out property <bool> art-shown: geo.two-col;
+-    property <int> off: focus-base + (geo.two-col ? 1 : 0);
++    property <int> off: focus-base + (geo.two-col && root.art-stop ? 1 : 0);
+ 
+     init => { Focus.media-art = root.art-shown; }
+     changed art-shown => { Focus.media-art = root.art-shown; }
+@@ -212,7 +214,7 @@ component PhonePlayer inherits Rectangle {
+                         height: geo.art-px * 1px;
+                         y: (parent.height - self.height) / 2;
+                         border-radius: 34px;
+-                        border-width: Focus.main(root.focus-base) ? 3px : 0;
++                        border-width: root.art-stop && Focus.main(root.focus-base) ? 3px : 0;
+                         border-color: Theme.primary;
+                         clip: true;
+                         background: root.show-spectrum ? transparent : Theme.surface;
+@@ -295,13 +297,18 @@ export component MediaPage inherits Rectangle {
+     in property <bool> can-seek;
+     in-out property <bool> show-spectrum;
+     in property <[float]> bands;
++    // OpenP2000 (fork only): a back chevron as the first knob stop (`back`), and the
++    // cover left out of the stops. Both off by default (upstream's page).
++    in property <bool> can-back;
++    in property <bool> art-stop: true;
+     callback play-pause();
+     callback prev();
+     callback next();
+     callback seek(float);
+     callback spectrum-changed(bool);
++    callback back();
+ 
+-    property <int> base: (DabState.can-pick ? 1 : 0) + (header.can-eject || header.can-browse ? 1 : 0);
++    property <int> base: (root.can-back ? 1 : 0) + (DabState.can-pick ? 1 : 0) + (header.can-eject || header.can-browse ? 1 : 0);
+     property <bool> browsing: root.files-shown && DabState.files-browsing;
+     property <bool> dab-shown: DabState.receiver && (DabState.view == MediaSource.dab || DabState.view == MediaSource.fm);
+     property <bool> line-shown: DabState.view == MediaSource.line;
+@@ -345,6 +352,7 @@ export component MediaPage inherits Rectangle {
+         total-ms: root.tracks-shown ? DabState.track-total-ms : root.line-shown ? 0 : root.total-ms;
+         can-seek: root.tracks-shown ? DabState.track-active && DabState.track-total-ms > 0 : !root.line-shown && root.can-seek;
+         extras: root.tracks-shown;
++        art-stop: root.art-stop;
+         shuffle: DabState.track-shuffle;
+         repeat: DabState.track-repeat;
+         shuffle-toggle => { DabState.track-shuffle-toggle(); }
+@@ -368,6 +376,8 @@ export component MediaPage inherits Rectangle {
+     }
+     header := SourceHeader {
+         visible: !DabState.picking;
++        can-back: root.can-back;
++        back => { root.back(); }
+         x: Metrics.pad-x + 0.5rem;
+         y: Metrics.pad-top + (Metrics.header-h - self.height) / 2;
+     }
 diff --git a/native/crates/livi-ui/ui/media_parts.slint b/native/crates/livi-ui/ui/media_parts.slint
 index a8519290..d5055aa9 100644
 --- a/native/crates/livi-ui/ui/media_parts.slint
@@ -65843,10 +65955,30 @@ index 74474307..ac9a6458 100644
 +    }
 +}
 diff --git a/native/crates/livi-ui/ui/projection.slint b/native/crates/livi-ui/ui/projection.slint
-index 50ddc3c5..cf821d4c 100644
+index 50ddc3c5..3a2987f4 100644
 --- a/native/crates/livi-ui/ui/projection.slint
 +++ b/native/crates/livi-ui/ui/projection.slint
-@@ -87,11 +87,32 @@ export component ProjectionPage inherits Rectangle {
+@@ -5,6 +5,8 @@
+ import { Theme } from "theme.slint";
+ import { ViewArea, ViewAreaMask, MaskData } from "mask.slint";
+ import { VideoControls, VideoHeld } from "video_controls.slint";
++import { Focus } from "focus.slint";
++import { Metrics } from "settings/metrics.slint";
+ 
+ export enum TouchPhase { down, move, up, cancel }
+ 
+@@ -30,6 +32,10 @@ export component ProjectionPage inherits Rectangle {
+     callback video-seek(float);
+     callback video-close();
+     callback mirror-leave();
++    // OpenP2000 (fork only): the settings pages' back chevron, the first knob stop, while no
++    // phone streams (the phone's picture then has the whole page). Off by default.
++    in property <bool> can-back;
++    callback back();
+ 
+     background: root.streaming ? transparent : Theme.background;
+ 
+@@ -87,11 +93,48 @@ export component ProjectionPage inherits Rectangle {
          }
      }
  
@@ -65882,6 +66014,22 @@ index 50ddc3c5..cf821d4c 100644
 +            color: Theme.text-secondary;
 +            font-size: root.height < 300px ? 13px : 18px;
 +            horizontal-alignment: center;
++        }
++    }
++
++    if root.can-back && !root.streaming: Rectangle {
++        x: Metrics.pad-x + 0.5rem;
++        y: Metrics.pad-top;
++        width: Metrics.slot-left;
++        height: Metrics.header-h;
++        Image {
++            width: Metrics.icon-px;
++            height: Metrics.icon-px;
++            source: @image-url("icons/ArrowBackIosOutlined.svg");
++            colorize: back-touch.has-hover || back-touch.pressed || Focus.main(0) ? Theme.primary : Theme.text;
++        }
++        back-touch := TouchArea {
++            clicked => { root.back(); }
 +        }
      }
  }
@@ -67003,6 +67151,56 @@ index ec9a9f40..4c0f4c06 100644
              drop-shadow-blur: 24px;
              drop-shadow-color: #00000080;
              box := VerticalLayout {
+diff --git a/native/crates/livi-ui/ui/sources.slint b/native/crates/livi-ui/ui/sources.slint
+index adc5f5aa..60951971 100644
+--- a/native/crates/livi-ui/ui/sources.slint
++++ b/native/crates/livi-ui/ui/sources.slint
+@@ -35,16 +35,27 @@ component HeaderButton inherits Rectangle {
+ 
+ export component SourceHeader inherits Rectangle {
+     in property <length> size: 28px;
++    // OpenP2000 (fork only): a back chevron as the first stop, leading out of the page
++    // (the P2000 knob's way back, as on every settings page). Off by default.
++    in property <bool> can-back;
++    callback back();
++    property <int> lead: root.can-back ? 1 : 0;
+     out property <bool> can-eject: DabState.view == MediaSource.cd;
+     out property <bool> can-browse: DabState.view == MediaSource.files;
+     width: row.preferred-width;
+     height: root.size + 12px;
+     row := HorizontalLayout {
+         spacing: 8px;
+-        if DabState.can-pick: HeaderButton {
++        if root.can-back: HeaderButton {
+             size: root.size;
+             icon: @image-url("icons/ArrowBackIosOutlined.svg");
+             focused: Focus.main(0);
++            clicked => { root.back(); }
++        }
++        if DabState.can-pick: HeaderButton {
++            size: root.size;
++            icon: @image-url("icons/ArrowBackIosOutlined.svg");
++            focused: Focus.main(root.lead);
+             clicked => { DabState.to-picker(); }
+         }
+         Rectangle {
+@@ -60,14 +71,14 @@ export component SourceHeader inherits Rectangle {
+         if root.can-browse: HeaderButton {
+             size: root.size;
+             icon: @image-url("icons/FolderOutlined.svg");
+-            focused: Focus.main(DabState.can-pick ? 1 : 0);
++            focused: Focus.main(root.lead + (DabState.can-pick ? 1 : 0));
+             on: DabState.files-browsing;
+             clicked => { DabState.files-browse(); }
+         }
+         if root.can-eject: HeaderButton {
+             size: root.size;
+             icon: @image-url("icons/Eject.svg");
+-            focused: Focus.main(DabState.can-pick ? 1 : 0);
++            focused: Focus.main(root.lead + (DabState.can-pick ? 1 : 0));
+             clicked => { DabState.cd-eject(); }
+         }
+     }
 diff --git a/native/crates/livi-ui/ui/theme.slint b/native/crates/livi-ui/ui/theme.slint
 index 9e5b61d9..d77e92ed 100644
 --- a/native/crates/livi-ui/ui/theme.slint

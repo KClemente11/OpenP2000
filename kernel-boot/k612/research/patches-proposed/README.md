@@ -16,9 +16,9 @@ git am /path/to/patches-proposed/openp2000-*.patch
 | 0001 | P2000 platform: ARK video layer, video player sink, key bridge, `platform/p2000` build |
 | 0002 | Audio: realtime outputs, call microphone, fixed codecs |
 | 0003 | Core and helper options, the P2000 config profile, Bluetooth reconnect pacing |
-| 0004 | Settings model: the P2000 tree, equalizer, call quality, kept settings, SSH, web interface, About |
-| 0005 | UI: design, Home, reverse view, knob navigation |
-| 0006 | The P2000 UI binary (`openp2000_simulator`) and its checks |
+| 0004 | Settings model: the P2000 tree, equalizer, kept settings, SSH, web interface (with Show Wi-Fi password), About; no Call quality page since r6 |
+| 0005 | UI: design, Home, reverse view, knob navigation, back chevrons on Media and CarPlay's page |
+| 0006 | The P2000 UI binary (`openp2000_simulator`) and its checks; Media buttons send the phone's media commands |
 | 0007 | NOTICE, README and docs |
 | 0008 | Raspberry Pi 5 install and trial scripts |
 | 0009 | OpenP2000 0.2.0: the version the About page shows by default |

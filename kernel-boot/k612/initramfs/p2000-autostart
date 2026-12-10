@@ -160,8 +160,6 @@ ui_start() {
 	(cd /tmp/openp2000-ui && LIVI_CORE_SOCKET=$ROOT/run/user/0/livi/core.sock \
 		OPENP2000_CAR_SETTINGS_FILE=$ROOT/var/lib/openp2000/car-settings.conf \
 		OPENP2000_CAR_SETTINGS_DEFAULT=$ROOT/etc/openp2000/car-settings.conf \
-		OPENP2000_CALL_AUDIO_FILE=$ROOT/var/lib/openp2000/call-audio.conf \
-		OPENP2000_CALL_AUDIO_DEFAULT=$ROOT/etc/openp2000/call-audio.conf \
 		OPENP2000_DSP_FILE=$ROOT/var/lib/openp2000/dsp-eq.conf \
 		OPENP2000_DSP_ENABLE=$ROOT/etc/openp2000/dsp-eq.enable \
 		OPENP2000_UI_SETTINGS_FILE=$ROOT/var/lib/openp2000/ui-settings.conf \

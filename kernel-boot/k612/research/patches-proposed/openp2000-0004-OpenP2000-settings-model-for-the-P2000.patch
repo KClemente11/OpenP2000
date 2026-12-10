@@ -5,30 +5,31 @@ Subject: [PATCH 4/9] OpenP2000: settings model for the P2000
 
 The P2000 settings tree (profile.rs), now also hiding upstream's new Screen,
 Date and time, FM, CD, AirPlay, pairing, cluster overlay and EQ profile rows;
-the Car Setting rows, the MCU DSP equalizer, call quality, kept settings,
-SSH access, web interface and About (Based on: LIVI by Lasse Heitgres).
+the Car Setting rows, the MCU DSP equalizer, kept settings, SSH access, web
+interface (with "Show Wi-Fi password", shown until the page is left) and About
+(Based on: LIVI by Lasse Heitgres). Echo cancellation has no settings page: the
+call helper keeps it on the light AECM profile (the heavier ones overloaded the
+single core in the car).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- .../livi-ui-model/src/settings/call_audio.rs  |  607 ++++++++
  .../livi-ui-model/src/settings/car_setting.rs |  622 ++++++++
- .../livi-ui-model/src/settings/custom/mod.rs  |    1 +
+ .../livi-ui-model/src/settings/custom/mod.rs  |    2 +
  .../src/settings/custom/system.rs             |  181 ++-
- .../livi-ui-model/src/settings/dsp_eq.rs      | 1256 +++++++++++++++++
+ .../livi-ui-model/src/settings/dsp_eq.rs      | 1251 +++++++++++++++++
  .../crates/livi-ui-model/src/settings/kept.rs |  445 ++++++
- .../crates/livi-ui-model/src/settings/mod.rs  |   18 +-
- .../crates/livi-ui-model/src/settings/node.rs |    4 +
- .../livi-ui-model/src/settings/profile.rs     |  748 ++++++++++
+ .../crates/livi-ui-model/src/settings/mod.rs  |   17 +-
+ .../crates/livi-ui-model/src/settings/node.rs |    7 +
+ .../livi-ui-model/src/settings/profile.rs     |  742 ++++++++++
  .../src/settings/schemas/audio.rs             |   15 +-
  .../livi-ui-model/src/settings/schemas/car.rs |   13 +-
  .../src/settings/schemas/system.rs            |   22 +-
  .../livi-ui-model/src/settings/sources.rs     |    1 +
  .../livi-ui-model/src/settings/ssh_access.rs  |  702 +++++++++
- .../livi-ui-model/src/settings/sysinfo.rs     |  406 ++++++
- .../crates/livi-ui-model/src/settings/view.rs |  127 +-
- .../livi-ui-model/src/settings/web_setting.rs |  579 ++++++++
- 17 files changed, 5713 insertions(+), 34 deletions(-)
- create mode 100644 native/crates/livi-ui-model/src/settings/call_audio.rs
+ .../livi-ui-model/src/settings/sysinfo.rs     |  412 ++++++
+ .../crates/livi-ui-model/src/settings/view.rs |  114 +-
+ .../livi-ui-model/src/settings/web_setting.rs |  714 ++++++++++
+ 16 files changed, 5226 insertions(+), 34 deletions(-)
  create mode 100644 native/crates/livi-ui-model/src/settings/car_setting.rs
  create mode 100644 native/crates/livi-ui-model/src/settings/dsp_eq.rs
  create mode 100644 native/crates/livi-ui-model/src/settings/kept.rs
@@ -37,619 +38,6 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 native/crates/livi-ui-model/src/settings/sysinfo.rs
  create mode 100644 native/crates/livi-ui-model/src/settings/web_setting.rs
 
-diff --git a/native/crates/livi-ui-model/src/settings/call_audio.rs b/native/crates/livi-ui-model/src/settings/call_audio.rs
-new file mode 100644
-index 00000000..e199f5d7
---- /dev/null
-+++ b/native/crates/livi-ui-model/src/settings/call_audio.rs
-@@ -0,0 +1,607 @@
-+// SPDX-FileCopyrightText: 2026 Yoni Gozman
-+// SPDX-License-Identifier: GPL-3.0-or-later
-+//
-+// OpenP2000 (fork only): the "Call quality" page of the P2000 head unit, how
-+// hands-free calls are processed (echo cancellation, noise suppression, voice
-+// level, microphone boost). Not LIVI core configuration. The values live in a
-+// small file that the call helper (`openp2000-call-aec`) reads whenever a call
-+// starts, so a change is used by the next call and CarPlay is not restarted:
-+//
-+//   /var/lib/openp2000/call-audio.conf   written here (kept in the NAND state)
-+//   /etc/openp2000/call-audio.conf       the root image's default
-+//
-+// `KEY=value` lines. The two files are read like the helper reads them: the
-+// defaults below, then the image's file, then the user's, key by key; a line
-+// that is not one of the listed values is ignored. "Reset to defaults" writes
-+// the file with no keys at all, so the image's defaults apply again.
-+//
-+// Paths can be moved for tests: OPENP2000_CALL_AUDIO_FILE and
-+// OPENP2000_CALL_AUDIO_DEFAULT (the same names the helper uses).
-+
-+use std::io::Write;
-+use std::path::{Path, PathBuf};
-+use std::sync::Mutex;
-+
-+use serde_json::{Value, json};
-+
-+use crate::settings::node::{Kind, Label, Node, number_choice};
-+use crate::settings::view::Change;
-+
-+pub const VAR_FILE: &str = "/var/lib/openp2000/call-audio.conf";
-+pub const ETC_FILE: &str = "/etc/openp2000/call-audio.conf";
-+/// The config object the page's rows read and write (never sent to core).
-+pub const CONFIG_KEY: &str = "callAudio";
-+pub const ROUTE: &str = "callAudio";
-+const RESET_KEY: &str = "reset";
-+
-+struct Item {
-+    /// Key of the file and of the helper.
-+    name: &'static str,
-+    /// Key under `config.callAudio`.
-+    key: &'static str,
-+    path: &'static str,
-+    label: &'static str,
-+    /// Title of the page that lists the choices: what the row does.
-+    title: &'static str,
-+    icon: &'static str,
-+    /// (label shown, value written to the file)
-+    choices: &'static [(&'static str, &'static str)],
-+    default: usize,
-+}
-+
-+const ITEMS: [Item; 7] = [
-+    Item {
-+        name: "ECHO_CANCELLER",
-+        key: "echoCanceller",
-+        path: "callAudio.echoCanceller",
-+        label: "Echo canceller",
-+        title: "Echo canceller: keeps the caller from hearing themselves",
-+        icon: "audioOutput",
-+        choices: &[
-+            ("Light (low CPU)", "aecm"),
-+            ("Better (more CPU)", "aec3"),
-+            ("Best (most CPU)", "aec3-full"),
-+            ("Off", "off"),
-+        ],
-+        default: 0,
-+    },
-+    Item {
-+        name: "ECHO_STRENGTH",
-+        key: "echoStrength",
-+        path: "callAudio.echoStrength",
-+        label: "Echo reduction",
-+        title: "Echo reduction: stronger removes more echo but may clip speech",
-+        icon: "fftDelay",
-+        choices: &[
-+            ("Gentle", "gentle"),
-+            ("Normal", "default"),
-+            ("Strong", "strong"),
-+        ],
-+        default: 1,
-+    },
-+    Item {
-+        name: "NOISE_SUPPRESSION",
-+        key: "noiseSuppression",
-+        path: "callAudio.noiseSuppression",
-+        label: "Noise suppression",
-+        title: "Noise suppression: reduces road and wind noise in your voice",
-+        icon: "audioOff",
-+        choices: &[
-+            ("Off", "off"),
-+            ("Low", "low"),
-+            ("Moderate", "moderate"),
-+            ("High", "high"),
-+            ("Very high", "very-high"),
-+        ],
-+        default: 3,
-+    },
-+    Item {
-+        name: "VOICE_LEVEL",
-+        key: "voiceLevel",
-+        path: "callAudio.voiceLevel",
-+        label: "Voice level",
-+        title: "Voice level: fixed boost, automatic (uses more CPU) or none",
-+        icon: "voiceAssistant",
-+        choices: &[
-+            ("Fixed boost", "fixed"),
-+            ("Automatic", "auto"),
-+            ("Off", "off"),
-+        ],
-+        default: 0,
-+    },
-+    Item {
-+        name: "MIC_BOOST_DB",
-+        key: "micBoost",
-+        path: "callAudio.micBoost",
-+        label: "Microphone boost",
-+        title: "Microphone boost: how much louder your voice is made (fixed boost)",
-+        icon: "audioInput",
-+        choices: &[
-+            ("0 dB", "0"),
-+            ("3 dB", "3"),
-+            ("6 dB", "6"),
-+            ("9 dB", "9"),
-+            ("12 dB", "12"),
-+            ("15 dB", "15"),
-+            ("18 dB", "18"),
-+            ("21 dB", "21"),
-+            ("24 dB", "24"),
-+        ],
-+        default: 4,
-+    },
-+    Item {
-+        name: "AUTO_BOOST_LIMIT_DB",
-+        key: "autoBoostLimit",
-+        path: "callAudio.autoBoostLimit",
-+        label: "Automatic boost limit",
-+        title: "Automatic boost limit: the most the automatic level may add",
-+        icon: "dabGain",
-+        choices: &[
-+            ("0 dB", "0"),
-+            ("3 dB", "3"),
-+            ("6 dB", "6"),
-+            ("9 dB", "9"),
-+            ("12 dB", "12"),
-+        ],
-+        default: 4,
-+    },
-+    Item {
-+        name: "HIGH_PASS",
-+        key: "highPass",
-+        path: "callAudio.highPass",
-+        label: "Low-frequency filter",
-+        title: "Low-frequency filter: removes engine rumble from your voice",
-+        icon: "samplingFrequency",
-+        choices: &[("On", "on"), ("Off", "off")],
-+        default: 0,
-+    },
-+];
-+
-+/// The choice index of each row, in `ITEMS` order.
-+pub type Values = [usize; 7];
-+
-+pub fn defaults() -> Values {
-+    ITEMS.map(|i| i.default)
-+}
-+
-+fn env_path(var: &str, default: &str) -> PathBuf {
-+    std::env::var_os(var)
-+        .filter(|v| !v.is_empty())
-+        .map_or_else(|| PathBuf::from(default), PathBuf::from)
-+}
-+
-+pub fn var_file() -> PathBuf {
-+    env_path("OPENP2000_CALL_AUDIO_FILE", VAR_FILE)
-+}
-+
-+fn etc_file() -> PathBuf {
-+    env_path("OPENP2000_CALL_AUDIO_DEFAULT", ETC_FILE)
-+}
-+
-+/// Applies the lines of `text` to `values`, as the helper reads them: a key
-+/// that is unknown or whose value is not listed is ignored, the rest counts.
-+pub fn apply_text(values: &mut Values, text: &str) {
-+    for line in text.split('\n') {
-+        let Some((name, value)) = line.split_once('=') else {
-+            continue;
-+        };
-+        let Some(i) = ITEMS.iter().position(|it| it.name == name) else {
-+            continue;
-+        };
-+        if let Some(c) = ITEMS[i].choices.iter().position(|c| c.1 == value) {
-+            values[i] = c;
-+        }
-+    }
-+}
-+
-+/// Defaults, then the image's file, then the user's.
-+pub fn load() -> Values {
-+    let mut out = defaults();
-+    for path in [etc_file(), var_file()] {
-+        if let Ok(text) = std::fs::read_to_string(path) {
-+            apply_text(&mut out, &text);
-+        }
-+    }
-+    out
-+}
-+
-+const HEADER: &str = "# Call quality, written by the OpenP2000 settings page.\n\
-+                      # Read by openp2000-call-aec when a call starts; a key that is missing keeps the image's default.\n";
-+
-+pub fn render(values: &Values) -> String {
-+    let mut text = String::from(HEADER);
-+    for (item, v) in ITEMS.iter().zip(values) {
-+        text += &format!("{}={}\n", item.name, item.choices[*v].1);
-+    }
-+    text
-+}
-+
-+/// Temporary file in the same directory, flushed, then renamed over the file.
-+pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
-+    if let Some(dir) = dir {
-+        std::fs::create_dir_all(dir)?;
-+    }
-+    let tmp = path.with_extension("conf.tmp");
-+    let result = (|| {
-+        let mut f = std::fs::File::create(&tmp)?;
-+        f.write_all(text.as_bytes())?;
-+        f.sync_all()?;
-+        std::fs::rename(&tmp, path)
-+    })();
-+    if result.is_err() {
-+        let _ = std::fs::remove_file(&tmp);
-+    }
-+    result
-+}
-+
-+pub fn page() -> Node {
-+    let mut rows: Vec<Node> = ITEMS
-+        .iter()
-+        .map(|item| {
-+            Node::select(
-+                Label::plain(item.label),
-+                item.path, // `callAudio.<key>`: filled by `with_values`, never core's config
-+                item.choices
-+                    .iter()
-+                    .enumerate()
-+                    .map(|(i, (text, _))| number_choice(text, i as f64))
-+                    .collect(),
-+            )
-+            .icon(item.icon)
-+            .display_value()
-+            .page(Label::plain(item.title))
-+        })
-+        .collect();
-+    rows.push(
-+        Node::select(
-+            Label::plain("Reset to defaults"),
-+            "callAudio.reset",
-+            vec![
-+                number_choice("Keep my settings", 0.0),
-+                number_choice("Reset to defaults", 1.0),
-+            ],
-+        )
-+        .icon("autoConnect")
-+        .page(Label::plain(
-+            "Reset all call quality settings to the defaults",
-+        )),
-+    );
-+    Node::route(ROUTE, Label::plain("Call quality"), rows).icon("phoneCalls")
-+}
-+
-+/// Whether the node is the page or one of its rows (what needs the values).
-+pub fn is_page(node: &Node) -> bool {
-+    match &node.kind {
-+        Kind::Route { route, .. } => *route == ROUTE,
-+        _ => node.path.starts_with("callAudio."),
-+    }
-+}
-+
-+/// `state` with the current values under `config.callAudio`.
-+pub fn with_values(state: &Value) -> Value {
-+    let mut out = state.clone();
-+    let mut object = serde_json::Map::new();
-+    for (item, v) in ITEMS.iter().zip(load()) {
-+        object.insert(item.key.to_string(), json!(v));
-+    }
-+    object.insert(RESET_KEY.to_string(), json!(0));
-+    if !out.is_object() {
-+        out = json!({});
-+    }
-+    if !out["config"].is_object() {
-+        out["config"] = json!({});
-+    }
-+    out["config"][CONFIG_KEY] = Value::Object(object);
-+    out
-+}
-+
-+#[derive(Debug, Clone, PartialEq, Default)]
-+pub enum Status {
-+    #[default]
-+    Idle,
-+    Saved,
-+    Failed(String),
-+}
-+
-+static STATUS: Mutex<Status> = Mutex::new(Status::Idle);
-+
-+pub fn status() -> Status {
-+    STATUS.lock().map(|s| s.clone()).unwrap_or_default()
-+}
-+
-+fn set_status(s: Status) {
-+    if let Ok(mut g) = STATUS.lock() {
-+        *g = s;
-+    }
-+}
-+
-+/// What the page's title says after a change; nothing before one.
-+pub fn title_note() -> Option<String> {
-+    match status() {
-+        Status::Idle => None,
-+        Status::Saved => Some("used from the next call".into()),
-+        Status::Failed(why) => Some(format!("not saved: {why}")),
-+    }
-+}
-+
-+/// Takes the page's changes out of `changes` (they are not core's) and saves
-+/// them. The rest goes on. Nothing is sent anywhere: the helper reads the
-+/// file when the next call starts.
-+pub fn take(changes: Vec<Change>) -> Vec<Change> {
-+    let mut values = load();
-+    let mut touched = false;
-+    let mut reset = false;
-+    let mut rest = Vec::new();
-+    for change in changes {
-+        let Change::Config(patch) = &change else {
-+            rest.push(change);
-+            continue;
-+        };
-+        let Some(ours) = patch.get(CONFIG_KEY).and_then(Value::as_object) else {
-+            rest.push(change);
-+            continue;
-+        };
-+        for (key, v) in ours {
-+            let v = v.as_u64().and_then(|v| usize::try_from(v).ok());
-+            if key == RESET_KEY && v == Some(1) {
-+                reset = true;
-+                continue;
-+            }
-+            match (ITEMS.iter().position(|it| it.key == key), v) {
-+                (Some(i), Some(v)) if v < ITEMS[i].choices.len() => {
-+                    values[i] = v;
-+                    touched = true;
-+                }
-+                _ => println!("[ui] call quality: ignored {key}={v:?}"),
-+            }
-+        }
-+    }
-+    if reset || touched {
-+        // Reset: a file without keys, so that the image's defaults apply again.
-+        let text = if reset {
-+            HEADER.to_string()
-+        } else {
-+            render(&values)
-+        };
-+        let path = var_file();
-+        match write_atomic(&path, &text) {
-+            Ok(()) => {
-+                println!(
-+                    "[ui] call quality: wrote {} ({})",
-+                    path.display(),
-+                    text.lines()
-+                        .filter(|l| !l.starts_with('#'))
-+                        .collect::<Vec<_>>()
-+                        .join(" ")
-+                );
-+                set_status(Status::Saved);
-+            }
-+            Err(e) => {
-+                println!("[ui] call quality: cannot write {}: {e}", path.display());
-+                set_status(Status::Failed(format!("cannot save: {e}")));
-+            }
-+        }
-+    }
-+    rest
-+}
-+
-+#[cfg(test)]
-+mod tests {
-+    use super::*;
-+
-+    #[test]
-+    fn the_defaults_are_the_shipped_behaviour() {
-+        // aecm, +12 dB, engine defaults otherwise: what openp2000-carplay used to pin
-+        let d = defaults();
-+        let shown: Vec<_> = ITEMS.iter().zip(d).map(|(i, v)| i.choices[v].1).collect();
-+        assert_eq!(
-+            shown,
-+            ["aecm", "default", "high", "fixed", "12", "12", "on"]
-+        );
-+    }
-+
-+    #[test]
-+    fn every_item_has_distinct_values_and_a_valid_default() {
-+        for item in &ITEMS {
-+            assert!(item.default < item.choices.len(), "{}", item.name);
-+            let mut v: Vec<_> = item.choices.iter().map(|c| c.1).collect();
-+            v.sort();
-+            v.dedup();
-+            assert_eq!(v.len(), item.choices.len(), "{}", item.name);
-+        }
-+        let mut names: Vec<_> = ITEMS
-+            .iter()
-+            .map(|i| i.name)
-+            .chain(ITEMS.iter().map(|i| i.key))
-+            .collect();
-+        names.sort();
-+        names.dedup();
-+        assert_eq!(names.len(), 14);
-+    }
-+
-+    #[test]
-+    fn the_values_are_the_ones_the_helper_accepts() {
-+        // the helper's lists (audio/aec3-spa/call-aec/openp2000-call-aec, take())
-+        let allowed: [(&str, &[&str]); 5] = [
-+            ("ECHO_CANCELLER", &["aecm", "aec3", "aec3-full", "off"]),
-+            ("ECHO_STRENGTH", &["gentle", "default", "strong"]),
-+            (
-+                "NOISE_SUPPRESSION",
-+                &["off", "low", "moderate", "high", "very-high"],
-+            ),
-+            ("VOICE_LEVEL", &["fixed", "auto", "off"]),
-+            ("HIGH_PASS", &["on", "off"]),
-+        ];
-+        for (name, list) in allowed {
-+            let item = ITEMS.iter().find(|i| i.name == name).unwrap();
-+            let got: Vec<_> = item.choices.iter().map(|c| c.1).collect();
-+            assert_eq!(got, list, "{name}");
-+        }
-+        let boost = ITEMS.iter().find(|i| i.name == "MIC_BOOST_DB").unwrap();
-+        assert!(
-+            boost
-+                .choices
-+                .iter()
-+                .all(|c| c.1.parse::<u32>().is_ok_and(|v| v <= 24))
-+        );
-+        let limit = ITEMS
-+            .iter()
-+            .find(|i| i.name == "AUTO_BOOST_LIMIT_DB")
-+            .unwrap();
-+        assert!(
-+            limit
-+                .choices
-+                .iter()
-+                .all(|c| c.1.parse::<u32>().is_ok_and(|v| v <= 12))
-+        );
-+    }
-+
-+    #[test]
-+    fn the_written_file_reads_back_and_has_no_spaces() {
-+        let v = [2, 2, 4, 1, 8, 3, 1];
-+        let text = render(&v);
-+        let mut back = defaults();
-+        apply_text(&mut back, &text);
-+        assert_eq!(back, v);
-+        assert!(text.contains("ECHO_CANCELLER=aec3-full\n") && text.contains("MIC_BOOST_DB=24\n"));
-+        assert!(
-+            text.lines()
-+                .filter(|l| !l.starts_with('#'))
-+                .all(|l| !l.contains(' '))
-+        );
-+    }
-+
-+    #[test]
-+    fn bad_lines_cost_only_themselves() {
-+        let mut v = defaults();
-+        apply_text(
-+            &mut v,
-+            "garbage\nECHO_CANCELLER=turbo\nMIC_BOOST_DB=25\nMIC_BOOST_DB=08\nHIGH_PASS=off \n\
-+             #VOICE_LEVEL=off\nUNKNOWN=1\nNOISE_SUPPRESSION=very-high\nECHO_STRENGTH=strong",
-+        );
-+        let mut want = defaults();
-+        want[2] = 4;
-+        want[1] = 2;
-+        assert_eq!(v, want);
-+    }
-+
-+    #[test]
-+    fn the_page_has_the_rows_and_a_reset() {
-+        let page = page();
-+        let labels: Vec<_> = page.children().iter().map(|c| c.label.text).collect();
-+        assert_eq!(
-+            labels,
-+            [
-+                "Echo canceller",
-+                "Echo reduction",
-+                "Noise suppression",
-+                "Voice level",
-+                "Microphone boost",
-+                "Automatic boost limit",
-+                "Low-frequency filter",
-+                "Reset to defaults"
-+            ]
-+        );
-+        assert!(is_page(&page) && page.children().iter().all(is_page));
-+    }
-+
-+    /// Env and files: one test only (the process environment is shared).
-+    #[test]
-+    fn a_choice_is_saved_atomically_and_reset_returns_to_the_image_defaults() {
-+        use crate::i18n::Strings;
-+        use crate::settings::{
-+            node::Kind,
-+            view::{Screen, Settings},
-+        };
-+
-+        let dir = std::env::temp_dir().join(format!("call-audio-test-{}", std::process::id()));
-+        let _ = std::fs::remove_dir_all(&dir);
-+        std::fs::create_dir_all(&dir).unwrap();
-+        let var = dir.join("state/var/call-audio.conf");
-+        std::fs::write(
-+            dir.join("etc.conf"),
-+            "ECHO_CANCELLER=aec3\nMIC_BOOST_DB=6\n",
-+        )
-+        .unwrap();
-+        unsafe {
-+            std::env::set_var("OPENP2000_CALL_AUDIO_FILE", &var);
-+            std::env::set_var("OPENP2000_CALL_AUDIO_DEFAULT", dir.join("etc.conf"));
-+        }
-+        let mut want = defaults();
-+        want[0] = 1;
-+        want[4] = 2;
-+        assert_eq!(load(), want, "the image's file before any change");
-+
-+        // a tree that holds only the page
-+        let root = Node::route("settings", Label::plain("Settings"), vec![page()]);
-+        let s = Settings::new(root);
-+        let stack = s
-+            .find(&[ROUTE, "callAudio.noiseSuppression"])
-+            .expect("the page");
-+        let state = json!({"config": {}});
-+        let Some(Screen::Select { options, .. }) = s.screen(&stack, &state, &Strings::default())
-+        else {
-+            panic!("a choice list");
-+        };
-+        assert_eq!(options.len(), 5);
-+        assert!(
-+            options[3].selected,
-+            "High is shown selected from the defaults"
-+        );
-+        let changes = s.pick(&stack, 4, &state, &Strings::default());
-+        assert_eq!(
-+            changes,
-+            vec![Change::Config(
-+                json!({"callAudio": {"noiseSuppression": 4}})
-+            )]
-+        );
-+        let other = Change::Act(livi_core_proto::message::Action::Quit);
-+        let rest = take(vec![changes[0].clone(), other.clone()]);
-+        assert_eq!(rest, vec![other], "only the page's change is taken");
-+        assert_eq!(status(), Status::Saved);
-+        let text = std::fs::read_to_string(&var).unwrap();
-+        want[2] = 4;
-+        assert_eq!(load(), want, "{text}");
-+        assert!(!var.with_extension("conf.tmp").exists());
-+        assert!(
-+            text.contains("NOISE_SUPPRESSION=very-high\n")
-+                && text.contains("ECHO_CANCELLER=aec3\n")
-+        );
-+
-+        // the value is shown selected after the save
-+        let Some(Screen::Select { options, .. }) = s.screen(&stack, &state, &Strings::default())
-+        else {
-+            panic!()
-+        };
-+        assert!(options[4].selected);
-+
-+        // a value out of range is ignored, nothing written
-+        let before = std::fs::read(&var).unwrap();
-+        take(vec![Change::Config(
-+            json!({"callAudio": {"micBoost": 9, "noSuchRow": 1}}),
-+        )]);
-+        assert_eq!(std::fs::read(&var).unwrap(), before);
-+
-+        // reset: a file without keys; the image's defaults apply again
-+        let reset = s.find(&[ROUTE, "callAudio.reset"]).unwrap();
-+        let changes = s.pick(&reset, 1, &state, &Strings::default());
-+        assert_eq!(
-+            changes,
-+            vec![Change::Config(json!({"callAudio": {"reset": 1}}))]
-+        );
-+        assert!(take(changes).is_empty());
-+        let text = std::fs::read_to_string(&var).unwrap();
-+        assert!(text.lines().all(|l| l.starts_with('#')), "{text}");
-+        want[2] = 3;
-+        assert_eq!(load(), want);
-+
-+        // an unwritable place is reported, not hidden
-+        unsafe { std::env::set_var("OPENP2000_CALL_AUDIO_FILE", dir.join("etc.conf/sub/x.conf")) };
-+        take(vec![Change::Config(json!({"callAudio": {"highPass": 1}}))]);
-+        assert!(matches!(status(), Status::Failed(_)));
-+        assert!(title_note().is_some_and(|n| n.starts_with("not saved")));
-+        assert!(matches!(page().kind, Kind::Route { .. }));
-+        let _ = std::fs::remove_dir_all(&dir);
-+    }
-+}
 diff --git a/native/crates/livi-ui-model/src/settings/car_setting.rs b/native/crates/livi-ui-model/src/settings/car_setting.rs
 new file mode 100644
 index 00000000..2274ebc5
@@ -1279,14 +667,15 @@ index 00000000..2274ebc5
 +    }
 +}
 diff --git a/native/crates/livi-ui-model/src/settings/custom/mod.rs b/native/crates/livi-ui-model/src/settings/custom/mod.rs
-index bfd75e64..bd5ee0a1 100644
+index bfd75e64..ce3d457d 100644
 --- a/native/crates/livi-ui-model/src/settings/custom/mod.rs
 +++ b/native/crates/livi-ui-model/src/settings/custom/mod.rs
-@@ -61,6 +61,7 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
+@@ -61,6 +61,8 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
          CustomPage::EqFilters => eq::filters(state, t),
          CustomPage::EqProfile => eq::profile(state, t),
          CustomPage::EqProfiles => eq::profiles(state, t),
 +        CustomPage::SshAccess => crate::settings::ssh_access::rows(),
++        CustomPage::WifiPassword => crate::settings::web_setting::wifi_rows(),
          _ => return None,
      })
  }
@@ -1526,10 +915,10 @@ index e0d76ade..5a67242b 100644
      #[test]
 diff --git a/native/crates/livi-ui-model/src/settings/dsp_eq.rs b/native/crates/livi-ui-model/src/settings/dsp_eq.rs
 new file mode 100644
-index 00000000..7d22ba66
+index 00000000..2128c0ea
 --- /dev/null
 +++ b/native/crates/livi-ui-model/src/settings/dsp_eq.rs
-@@ -0,0 +1,1256 @@
+@@ -0,0 +1,1251 @@
 +// SPDX-FileCopyrightText: 2026 Yoni Gozman
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +//
@@ -2634,7 +2023,7 @@ index 00000000..7d22ba66
 +    }
 +
 +    #[test]
-+    fn the_equalizer_page_stays_in_the_p2000_tree_under_audio_before_call_quality() {
++    fn the_equalizer_page_stays_in_the_p2000_tree_as_the_last_page_under_audio() {
 +        use crate::settings::profile::{Profile, apply_as};
 +        let mut raw = crate::settings::raw_schema();
 +        if let Kind::Route { children, .. } = &mut raw.kind
@@ -2655,13 +2044,8 @@ index 00000000..7d22ba66
 +            .iter()
 +            .find(|c| c.route_key() == Some("audio"))
 +            .unwrap();
-+        // Equalizer first, then the Call quality page (added by the profile).
-+        let n = audio.children().len();
-+        assert_eq!(&audio.children()[n - 2], &page());
-+        assert_eq!(
-+            audio.children()[n - 1].route_key(),
-+            Some(crate::settings::call_audio::ROUTE)
-+        );
++        // The Equalizer is the last page (the Call quality page of r5 is gone).
++        assert_eq!(audio.children().last(), Some(&page()));
 +    }
 +
 +    /// Env, files and a fake tool: one test only (the process environment is shared).
@@ -3238,14 +2622,13 @@ index 00000000..be10b699
 +    }
 +}
 diff --git a/native/crates/livi-ui-model/src/settings/mod.rs b/native/crates/livi-ui-model/src/settings/mod.rs
-index 1864c737..115b6088 100644
+index 1864c737..b9c23430 100644
 --- a/native/crates/livi-ui-model/src/settings/mod.rs
 +++ b/native/crates/livi-ui-model/src/settings/mod.rs
-@@ -3,14 +3,22 @@
+@@ -3,14 +3,21 @@
  // Additional terms: see NOTICE
  
  pub mod calibration;
-+pub mod call_audio;
 +pub mod car_setting;
  pub mod color;
  pub mod custom;
@@ -3264,7 +2647,7 @@ index 1864c737..115b6088 100644
  
  use node::{Label, Node};
  
-@@ -30,6 +38,10 @@ pub const STATE_READ: [&str; 12] = [
+@@ -30,6 +37,10 @@ pub const STATE_READ: [&str; 12] = [
  ];
  
  pub fn schema() -> Node {
@@ -3275,7 +2658,7 @@ index 1864c737..115b6088 100644
      Node::route(
          "settings",
          Label::new("settings.settingsTitle", "Settings"),
-@@ -101,7 +113,7 @@ mod tests {
+@@ -101,7 +112,7 @@ mod tests {
  
      #[test]
      fn every_icon_key_has_an_icon() {
@@ -3284,7 +2667,7 @@ index 1864c737..115b6088 100644
          let mut all = Vec::new();
          walk(&root, &mut all);
          let missing: Vec<_> = all
-@@ -115,7 +127,7 @@ mod tests {
+@@ -115,7 +126,7 @@ mod tests {
      #[test]
      fn every_label_key_is_translated() {
          let en = Strings::new("en");
@@ -3293,7 +2676,7 @@ index 1864c737..115b6088 100644
          let mut all = Vec::new();
          walk(&root, &mut all);
          let missing: Vec<_> = all
-@@ -129,7 +141,7 @@ mod tests {
+@@ -129,7 +140,7 @@ mod tests {
  
      #[test]
      fn every_route_and_custom_page_opens() {
@@ -3303,7 +2686,7 @@ index 1864c737..115b6088 100644
          walk(&root, &mut all);
          assert!(all.len() > 200);
 diff --git a/native/crates/livi-ui-model/src/settings/node.rs b/native/crates/livi-ui-model/src/settings/node.rs
-index a05951ac..cc9224ba 100644
+index a05951ac..db82ff46 100644
 --- a/native/crates/livi-ui-model/src/settings/node.rs
 +++ b/native/crates/livi-ui-model/src/settings/node.rs
 @@ -52,6 +52,8 @@ pub enum Condition {
@@ -3315,21 +2698,24 @@ index a05951ac..cc9224ba 100644
  }
  
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-@@ -135,6 +137,8 @@ pub enum CustomPage {
+@@ -135,6 +137,11 @@ pub enum CustomPage {
      SoftwareUpdate,
      Touch(Screen),
      WifiLinkInfo,
 +    /// OpenP2000 (fork only): SSH access on the P2000 (`settings::ssh_access`).
 +    SshAccess,
++    /// OpenP2000 (fork only): the Wi-Fi network and its password on
++    /// Settings > System > Web interface, shown on request (`settings::web_setting`).
++    WifiPassword,
  }
  
  #[derive(Debug, Clone, PartialEq)]
 diff --git a/native/crates/livi-ui-model/src/settings/profile.rs b/native/crates/livi-ui-model/src/settings/profile.rs
 new file mode 100644
-index 00000000..c9070aeb
+index 00000000..302ab75b
 --- /dev/null
 +++ b/native/crates/livi-ui-model/src/settings/profile.rs
-@@ -0,0 +1,748 @@
+@@ -0,0 +1,742 @@
 +// SPDX-FileCopyrightText: 2026 Yoni Gozman
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +//
@@ -3355,7 +2741,8 @@ index 00000000..c9070aeb
 +// The tree the unit shows (2026-12-09, research/settings-simplify-and-persist.md
 +// in the P2000 tree): Devices; CarPlay (auto connect, phone appearance, four
 +// volumes); Car (camera on reverse gear, then the six rows of the stock Car
-+// Setting page); Audio (Equalizer, Call quality); System (About, Web interface, SSH access, Restart).
++// Setting page); Audio (Equalizer, where the unit has it); System (About, Web interface, SSH access,
++// Restart). The Call quality page of r5 is gone: echo cancellation is fixed to the light profile.
 +//
 +// Everything else stays where it is. A hidden row's configuration key is
 +// untouched: core still reads its value, only the page to change it is gone.
@@ -3577,13 +2964,6 @@ index 00000000..c9070aeb
 +                children.insert(0, node);
 +            }
 +        }
-+        // The Call quality page (OpenP2000's own, not in LIVI's tree): last in
-+        // Audio, after the Equalizer where that page exists.
-+        if let Some(audio) = children.iter_mut().find(|c| c.route_key() == Some("audio"))
-+            && let Kind::Route { children, .. } = &mut audio.kind
-+        {
-+            children.push(crate::settings::call_audio::page());
-+        }
 +        if profile.developer && !developer.is_empty() {
 +            children.push(
 +                Node::route(DEVELOPER_ROUTE, Label::plain("Developer"), developer)
@@ -3670,10 +3050,10 @@ index 00000000..c9070aeb
 +    kept
 +}
 +
-+/// Top-level pages that get rows after `sift`: MOVE's targets, and Audio
-+/// (the Call quality page).
++/// Top-level pages that get rows after `sift`: MOVE's targets. (Audio is
++/// kept only where it holds the Equalizer.)
 +fn filled_later(at: &str) -> bool {
-+    at == "audio" || MOVE.iter().any(|(_, to)| *to == at)
++    MOVE.iter().any(|(_, to)| *to == at)
 +}
 +
 +/// A page moved as a whole keeps only what is not dropped on it.
@@ -3746,7 +3126,7 @@ index 00000000..c9070aeb
 +    }
 +
 +    /// The rows the P2000 shows (the approved design of 2026-12-09), in tree
-+    /// order; the unit's own pages (Car's MCU rows, Equalizer, Call quality,
++    /// order; the unit's own pages (Car's MCU rows, Equalizer,
 +    /// Web interface, SSH access) are checked by their own tests.
 +    const VISIBLE: &[&str] = &[
 +        "devices:bluetoothPairedDevices",
@@ -3838,21 +3218,24 @@ index 00000000..c9070aeb
 +            .filter(|a| !a.starts_with("audio/dspEq"))
 +            .filter(|a| !a.starts_with("system/webInterface"))
 +            .collect();
-+        let (own, shown): (Vec<_>, Vec<_>) =
-+            shown.into_iter().partition(|a| a.starts_with("audio/callAudio:"));
 +        assert_eq!(shown, VISIBLE);
-+        assert_eq!(own.len(), 8, "Call quality: seven settings and Reset to defaults");
-+        let top: Vec<_> = tree.children().iter().filter_map(Node::route_key).collect();
++        assert!(
++            all_rows(&tree).iter().all(|(a, _)| !a.contains("callAudio")),
++            "no Call quality page (echo cancellation is fixed to the light profile)"
++        );
++        let mut top: Vec<_> = tree.children().iter().filter_map(Node::route_key).collect();
++        // Audio holds only the Equalizer, which is there only where the unit's DSP tool is
++        // (the dsp_eq test points its paths at a fake one while this runs): without it the
++        // page is empty and gone.
++        if let Some(audio) = tree.children().iter().find(|c| c.route_key() == Some("audio")) {
++            let pages: Vec<_> = audio.children().iter().filter_map(Node::route_key).collect();
++            assert_eq!(pages, [crate::settings::dsp_eq::ROUTE], "Audio holds the Equalizer only");
++            top.retain(|r| *r != "audio");
++        }
 +        assert_eq!(
 +            top,
-+            ["devices", "carplay", "car", "audio", "system"],
-+            "General, Video and Appearance are empty and gone; no Developer page without the flag"
-+        );
-+        let audio = tree.children().iter().find(|c| c.route_key() == Some("audio")).unwrap();
-+        assert_eq!(
-+            audio.children().last().and_then(Node::route_key),
-+            Some(crate::settings::call_audio::ROUTE),
-+            "Call quality is the last page under Audio"
++            ["devices", "carplay", "car", "system"],
++            "General, Video, Appearance and an empty Audio are gone; no Developer page without the flag"
 +        );
 +    }
 +
@@ -4043,9 +3426,6 @@ index 00000000..c9070aeb
 +                continue;
 +            }
 +            assert!(!node.path.is_empty(), "{at} has no config key");
-+            if at.starts_with("audio/callAudio:") {
-+                continue; // OpenP2000's own page, not a row of LIVI's tree
-+            }
 +            let was = origin(&at);
 +            assert!(
 +                raw.iter().any(|(a, p)| *a == was && *p == node.path),
@@ -4919,10 +4299,10 @@ index 00000000..1bcd181e
 +}
 diff --git a/native/crates/livi-ui-model/src/settings/sysinfo.rs b/native/crates/livi-ui-model/src/settings/sysinfo.rs
 new file mode 100644
-index 00000000..d7afbccd
+index 00000000..d44bbaf2
 --- /dev/null
 +++ b/native/crates/livi-ui-model/src/settings/sysinfo.rs
-@@ -0,0 +1,406 @@
+@@ -0,0 +1,412 @@
 +// SPDX-FileCopyrightText: 2026 Yoni Gozman
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Additional terms: see NOTICE
@@ -5092,6 +4472,18 @@ index 00000000..d7afbccd
 +/// the process, whose command line names the file); only the `ssid=` line is
 +/// ever kept. The passphrase in the same file is not read into the page.
 +fn hostapd_conf(root: &Path) -> Option<String> {
++    hostapd_conf_text(root).map(|t| {
++        t.lines()
++            .filter(|l| l.starts_with("ssid="))
++            .collect::<Vec<_>>()
++            .join("\n")
++    })
++}
++
++/// The whole hostapd configuration (passphrase included): only for
++/// Settings > System > Web interface's "Show Wi-Fi password"
++/// (`web_setting::wifi_credentials`), never for About.
++pub(crate) fn hostapd_conf_text(root: &Path) -> Option<String> {
 +    let from_process = text(root, "/var/run/hostapd.pid", 32)
 +        .and_then(|p| p.trim().parse::<u32>().ok())
 +        .and_then(|pid| std::fs::read(at(root, &format!("/proc/{pid}/cmdline"))).ok())
@@ -5108,12 +4500,6 @@ index 00000000..d7afbccd
 +            "/tmp/hostapd-essential.conf".into(),
 +        ])
 +        .find_map(|p| text(root, &p, 16384).filter(|t| parse_ssid(t).is_some()))
-+        .map(|t| {
-+            t.lines()
-+                .filter(|l| l.starts_with("ssid="))
-+                .collect::<Vec<_>>()
-+                .join("\n")
-+        })
 +}
 +
 +// ---- parsers (pure) ----------------------------------------------------------
@@ -5330,21 +4716,20 @@ index 00000000..d7afbccd
 +    }
 +}
 diff --git a/native/crates/livi-ui-model/src/settings/view.rs b/native/crates/livi-ui-model/src/settings/view.rs
-index 9b0fb7fa..9e91ddf7 100644
+index 9b0fb7fa..35b76dce 100644
 --- a/native/crates/livi-ui-model/src/settings/view.rs
 +++ b/native/crates/livi-ui-model/src/settings/view.rs
-@@ -8,6 +8,10 @@ use serde_json::Value;
+@@ -8,6 +8,9 @@ use serde_json::Value;
  use crate::i18n::Strings;
  use crate::icons::settings_icon;
  use crate::settings::calibration;
-+use crate::settings::call_audio;
 +use crate::settings::car_setting;
 +use crate::settings::dsp_eq;
 +use crate::settings::web_setting;
  use crate::settings::custom::{self, rows as custom_rows};
  use crate::settings::mask;
  use crate::settings::node::{
-@@ -118,6 +122,15 @@ pub enum Local {
+@@ -118,6 +121,15 @@ pub enum Local {
      CalibrateTouch(usize),
  }
  
@@ -5360,7 +4745,7 @@ index 9b0fb7fa..9e91ddf7 100644
  #[derive(Debug, Clone, PartialEq, Default)]
  pub struct Facts {
      pub name: String,
-@@ -128,6 +141,16 @@ pub struct Facts {
+@@ -128,6 +140,16 @@ pub struct Facts {
      pub version: String,
      pub sha: String,
      pub run: String,
@@ -5377,7 +4762,7 @@ index 9b0fb7fa..9e91ddf7 100644
  }
  
  impl Row {
-@@ -194,6 +217,12 @@ pub enum Screen {
+@@ -194,6 +216,12 @@ pub enum Screen {
          title: String,
          wheels: Vec<custom::clock::Wheel>,
      },
@@ -5390,7 +4775,7 @@ index 9b0fb7fa..9e91ddf7 100644
  }
  
  #[derive(Debug, Clone, PartialEq)]
-@@ -256,14 +285,14 @@ fn offline_label(t: &Strings, o: &Offer) -> String {
+@@ -256,14 +284,14 @@ fn offline_label(t: &Strings, o: &Offer) -> String {
  
  pub fn default_color(path: &str) -> &'static str {
      match path {
@@ -5413,20 +4798,16 @@ index 9b0fb7fa..9e91ddf7 100644
      }
  }
  
-@@ -503,6 +532,36 @@ impl Settings {
+@@ -503,6 +531,32 @@ impl Settings {
      pub fn screen(&self, stack: &[usize], state: &Value, t: &Strings) -> Option<Screen> {
          let node = self.node(stack)?;
          let title = label(t, node.page_title.as_ref().unwrap_or(&node.label));
 +        let car_setting = car_setting::is_page(node);
-+        let call_audio = call_audio::is_page(node);
 +        let equalizer = dsp_eq::is_page(node);
 +        let web_setting = web_setting::is_page(node);
 +        let shown;
 +        let state = if car_setting {
 +            shown = car_setting::with_values(state);
-+            &shown
-+        } else if call_audio {
-+            shown = call_audio::with_values(state);
 +            &shown
 +        } else if equalizer {
 +            shown = dsp_eq::with_values(state);
@@ -5450,7 +4831,7 @@ index 9b0fb7fa..9e91ddf7 100644
          let config = &state["config"];
          let raw = get(config, &at(node.path, config));
          if let Some((pattern, knobs)) =
-@@ -514,7 +573,7 @@ impl Settings {
+@@ -514,7 +568,7 @@ impl Settings {
                  knobs,
              });
          }
@@ -5459,7 +4840,7 @@ index 9b0fb7fa..9e91ddf7 100644
              Kind::Route { children, .. } => {
                  let chain = self.chain(stack);
                  Screen::List {
-@@ -597,7 +656,28 @@ impl Settings {
+@@ -597,7 +651,23 @@ impl Settings {
                  wheels: custom::clock::wheels(*part, custom::clock::now()),
              },
              _ => return None,
@@ -5467,11 +4848,6 @@ index 9b0fb7fa..9e91ddf7 100644
 +        };
 +        if let (Screen::List { title, .. }, true) = (&mut screen, car_setting)
 +            && let Some(note) = car_setting::title_note()
-+        {
-+            *title = format!("{title} - {note}");
-+        }
-+        if let (Screen::List { title, .. }, true) = (&mut screen, call_audio)
-+            && let Some(note) = call_audio::title_note()
 +        {
 +            *title = format!("{title} - {note}");
 +        }
@@ -5489,7 +4865,7 @@ index 9b0fb7fa..9e91ddf7 100644
      }
  
      pub fn find(&self, keys: &[&str]) -> Option<Vec<usize>> {
-@@ -622,6 +702,12 @@ impl Settings {
+@@ -622,6 +692,12 @@ impl Settings {
                      false
                  }
                  Kind::Slider => c.page_title.is_some(),
@@ -5502,7 +4878,7 @@ index 9b0fb7fa..9e91ddf7 100644
                  _ => true,
              })
      }
-@@ -634,6 +720,14 @@ impl Settings {
+@@ -634,6 +710,14 @@ impl Settings {
  
      pub fn toggle(&self, stack: &[usize], index: usize, state: &Value) -> Option<Change> {
          let node = self.node(stack)?.children().get(index)?;
@@ -5517,16 +4893,13 @@ index 9b0fb7fa..9e91ddf7 100644
          matches!(node.kind, Kind::Checkbox | Kind::Toggle).then(|| {
              let path = at(node.path, &state["config"]);
              let now = get(&state["config"], &path).as_bool().unwrap_or(false);
-@@ -656,6 +750,19 @@ impl Settings {
+@@ -656,6 +740,16 @@ impl Settings {
          let Some(node) = self.node(stack) else {
              return Vec::new();
          };
 +        let shown;
 +        let state = if car_setting::is_page(node) {
 +            shown = car_setting::with_values(state);
-+            &shown
-+        } else if call_audio::is_page(node) {
-+            shown = call_audio::with_values(state);
 +            &shown
 +        } else if dsp_eq::is_page(node) {
 +            shown = dsp_eq::with_values(state);
@@ -5539,10 +4912,10 @@ index 9b0fb7fa..9e91ddf7 100644
              on_pick,
 diff --git a/native/crates/livi-ui-model/src/settings/web_setting.rs b/native/crates/livi-ui-model/src/settings/web_setting.rs
 new file mode 100644
-index 00000000..20861bc1
+index 00000000..caefae41
 --- /dev/null
 +++ b/native/crates/livi-ui-model/src/settings/web_setting.rs
-@@ -0,0 +1,579 @@
+@@ -0,0 +1,714 @@
 +// SPDX-FileCopyrightText: 2026 Yoni Gozman
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +//
@@ -5569,6 +4942,14 @@ index 00000000..20861bc1
 +// beside the pairing code, so a failed start at boot (nobody ran the script
 +// from here) shows as well.
 +//
++// "Show Wi-Fi password" (`wifi_rows`): to open the page a phone must join the
++// unit's own access point, whose passphrase is made per unit and is in no image.
++// The row shows the network name and the passphrase when it is pushed, read at
++// that moment from the access point's own configuration (the file hostapd runs
++// with, `/carry/hostapd.conf` or `/tmp/hostapd-essential.conf`, as About reads
++// the network name), until the page is left (`forget_wifi`). Neither is kept,
++// logged or written anywhere.
++//
 +// The page exists only where the server and its control script do
 +// (`available()`); on the desktop and in the simulator it is not part of the
 +// schema. Paths can be moved for tests: OPENP2000_WEBUI_FILE, OPENP2000_WEBUI_CTL,
@@ -5582,8 +4963,9 @@ index 00000000..20861bc1
 +
 +use serde_json::{Value, json};
 +
-+use crate::settings::node::{Kind, Label, Node};
-+use crate::settings::view::Change;
++use crate::settings::custom::{info, mono};
++use crate::settings::node::{CustomPage, Kind, Label, Node};
++use crate::settings::view::{Change, Row, RowKind};
 +
 +/// The unit's host name and the access point's address, in one place for the
 +/// OpenP2000 -> OpenP2000 rename (the server's own names are in the root image).
@@ -5714,6 +5096,13 @@ index 00000000..20861bc1
 +        Label::plain("Web interface"),
 +        vec![
 +            Node::toggle(Label::plain("Web interface"), "webUi.enabled").icon("connections"),
++            // right under the switch: the network and passphrase appear just below the
++            // button, where the focus stays
++            Node::new(
++                Kind::Custom(CustomPage::WifiPassword),
++                Label::plain("Wi-Fi password"),
++                "webUi.wifi",
++            ),
 +            info_row("Status", "webUi.status", "webUi.statusText"),
 +            info_row("Address", "webUi.address", "webUi.addressText"),
 +            info_row("Or by number", "webUi.number", "webUi.numberText"),
@@ -5936,6 +5325,10 @@ index 00000000..20861bc1
 +            rest.push(change);
 +            continue;
 +        };
++        if let Some(show) = ours.get(REVEAL_KEY).and_then(Value::as_bool) {
++            set_wifi_shown(show);
++            continue;
++        }
 +        match ours.get("enabled").and_then(Value::as_bool) {
 +            Some(on) => want = Some(on),
 +            None => println!("[ui] web interface: ignored {ours:?}"),
@@ -5957,9 +5350,119 @@ index 00000000..20861bc1
 +    rest
 +}
 +
++// ---- Show Wi-Fi password ---------------------------------------------------
++
++const REVEAL_KEY: &str = "revealWifi";
++static WIFI_SHOWN: Mutex<bool> = Mutex::new(false);
++
++/// Whether the network name and passphrase are on screen now.
++pub fn wifi_shown() -> bool {
++    WIFI_SHOWN.lock().map(|g| *g).unwrap_or(false)
++}
++
++fn set_wifi_shown(on: bool) {
++    if let Ok(mut g) = WIFI_SHOWN.lock() {
++        *g = on;
++    }
++    // no secret in the log: only that the rows were shown or hidden
++    println!("[ui] web interface: Wi-Fi password {}", if on { "shown" } else { "hidden" });
++}
++
++/// The page was left: the passphrase is hidden again (shown only on request).
++pub fn forget_wifi() {
++    if let Ok(mut g) = WIFI_SHOWN.lock() {
++        *g = false;
++    }
++}
++
++/// The access point's network name and passphrase (`wpa_passphrase=`), from
++/// the configuration hostapd runs with; `None` where there is none.
++pub fn wifi_credentials() -> Option<(String, String)> {
++    let conf = crate::settings::sysinfo::hostapd_conf_text(&crate::settings::sysinfo::root())?;
++    parse_wifi(&conf)
++}
++
++/// `ssid=` and `wpa_passphrase=` of a hostapd configuration (both needed).
++pub fn parse_wifi(conf: &str) -> Option<(String, String)> {
++    let ssid = crate::settings::sysinfo::parse_ssid(conf)?;
++    let pass = conf
++        .lines()
++        .find_map(|l| l.strip_prefix("wpa_passphrase="))
++        .map(|p| p.trim_end_matches('\r').to_string())
++        .filter(|p| !p.is_empty())?;
++    Some((ssid, pass))
++}
++
++fn reveal_button(label: &str, text: &str, show: bool) -> Row {
++    Row {
++        kind: RowKind::Button,
++        label: label.into(),
++        button: text.into(),
++        outlined: true,
++        enabled: true,
++        change: Some(Change::Config(json!({ CONFIG_KEY: { REVEAL_KEY: show } }))),
++        ..Row::default()
++    }
++}
++
++/// The rows of `CustomPage::WifiPassword`: a button, and after a push the
++/// same button (now to hide them) with the network name and its passphrase
++/// below it.
++pub fn wifi_rows() -> Vec<Row> {
++    if !wifi_shown() {
++        return vec![reveal_button("Show Wi-Fi password", "Show", true)];
++    }
++    let mut rows = vec![reveal_button("Hide Wi-Fi password", "Hide", false)];
++    match wifi_credentials() {
++        Some((ssid, pass)) => {
++            rows.push(mono("Wi-Fi network".into(), ssid));
++            rows.push(mono("Wi-Fi password".into(), pass));
++        }
++        None => rows.push(info("Wi-Fi password".into(), None, "Not found on this unit".into())),
++    }
++    rows
++}
++
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
++
++    #[test]
++    fn the_wifi_password_is_read_only_with_its_network_name() {
++        let conf = "interface=wlan0\nssid=OpenP2000-TEST\nignore_broadcast_ssid=0\nwpa=2\nwpa_passphrase=fake-pass-1234\r\n";
++        assert_eq!(
++            parse_wifi(conf),
++            Some(("OpenP2000-TEST".into(), "fake-pass-1234".into()))
++        );
++        assert_eq!(parse_wifi("ssid=x\nwpa_psk=00ff\n"), None, "a raw key is not a passphrase");
++        assert_eq!(parse_wifi("wpa_passphrase=abc\n"), None, "no network name");
++        assert_eq!(parse_wifi("ssid=x\nwpa_passphrase=\n"), None);
++    }
++
++    #[test]
++    fn the_wifi_rows_show_the_password_only_after_a_push_until_the_page_is_left() {
++        forget_wifi();
++        let rows = wifi_rows();
++        assert_eq!(rows.len(), 1);
++        assert_eq!((rows[0].label.as_str(), rows[0].button.as_str()), ("Show Wi-Fi password", "Show"));
++        let push = rows[0].change.clone().unwrap();
++        let other = Change::Act(livi_core_proto::message::Action::Quit);
++        let rest = take(vec![push, other.clone()], || {});
++        assert_eq!(rest, vec![other], "only the page's change is taken");
++        assert!(wifi_shown());
++        let rows = wifi_rows();
++        assert_eq!(rows[0].button, "Hide", "the button stays first");
++        // (no access point configuration in the test environment, or the test machine's own)
++        assert!(rows.len() == 2 || rows.len() == 3, "{rows:?}");
++        forget_wifi();
++        assert!(!wifi_shown());
++        assert_eq!(wifi_rows().len(), 1, "hidden again once the page is left");
++        // the Hide button hides
++        take(vec![Change::Config(json!({ CONFIG_KEY: { REVEAL_KEY: true } }))], || {});
++        let hide = wifi_rows()[0].change.clone().unwrap();
++        take(vec![hide], || {});
++        assert!(!wifi_shown());
++    }
 +
 +    #[test]
 +    fn the_file_format_is_what_the_root_reads() {
@@ -5977,9 +5480,13 @@ index 00000000..20861bc1
 +    fn the_page_has_a_switch_and_two_read_only_rows() {
 +        let page = page();
 +        let labels: Vec<_> = page.children().iter().map(|c| c.label.text).collect();
-+        assert_eq!(labels, ["Web interface", "Status", "Address", "Or by number", "Pairing code"]);
++        assert_eq!(
++            labels,
++            ["Web interface", "Wi-Fi password", "Status", "Address", "Or by number", "Pairing code"]
++        );
 +        assert!(matches!(page.children()[0].kind, Kind::Toggle));
-+        for row in &page.children()[1..] {
++        assert!(matches!(page.children()[1].kind, Kind::Custom(CustomPage::WifiPassword)));
++        for row in &page.children()[2..] {
 +            assert!(matches!(
 +                &row.kind,
 +                Kind::Select {
@@ -6074,7 +5581,8 @@ index 00000000..20861bc1
 +        else {
 +            panic!("a list");
 +        };
-+        assert_eq!(rows.len(), 5);
++        assert_eq!(rows.len(), 6);
++        assert_eq!(rows[1].label, "Show Wi-Fi password", "hidden until pushed");
 +        assert_eq!(start_error(), None);
 +        assert_eq!(texts(true, pairing_code().as_deref(), start_error().as_deref()).status, "On");
 +

@@ -24,7 +24,7 @@ Nothing was sent to the unit, and nothing in this note has been tried on the car
 | --- | --- |
 | `livi-gst-host` renamed `livi-output` (`LIVI_OUTPUT_BIN`) | The `arkfb-sink` feature is on `livi-output`. Core also reads the old `LIVI_GST_HOST_BIN`, and `build.sh app` still copies the binary as `livi-gst-host`, so installed start scripts keep working |
 | `livi-runtime` renamed `livi-helper-stack`; helper main loop moved to `livi-helper/src/in_process.rs` | `LIVI_BT_PAGE_AT_ONCE` pacing ported onto upstream's new `Paging` reconnect loop; `LIVI_BT_POWER_FIRST` in `bt.rs` |
-| Upstream dropped the `LIVI_CP_WIRED` and `LIVI_AA_USB` switches | Put back in `in_process.rs` (the P2000 start script sets both to 0) |
+| Upstream dropped the `LIVI_CP_WIRED` and `LIVI_AA_USB` switches | Put back in `in_process.rs` (the P2000 start script set both to 0; since r6 `LIVI_CP_WIRED=1`, see the end of this note) |
 | `livi-ui` is a library now (`main.rs` calls `livi_ui::main()`) | The crate is gated on its `desktop` feature, so the P2000 UI (`--no-default-features`, example `openp2000_simulator`) still builds |
 | Core client: `Client::state()` removed, `mirror()` instead | `openp2000-keys` and the simulator's core link use `mirror().json` |
 | Audio: a rate servo, a software equalizer, `paced` streams, and all audio threads raised to `SCHED_FIFO` 10 | The fork's realtime model is kept (sync in sink, warm outputs, bound, its own priority option). The servo runs only where the sink caps are fixed S16 stereo and the stream does not sync in the sink. Upstream's software EQ runs only on S16 stereo pads. New `LIVI_AUDIO_PROMOTE_THREADS=0` turns the blanket promotion off; the P2000 start script now sets it (the unit has one core, and the fork's own measured priority settings stay in charge) |
@@ -121,3 +121,27 @@ authored with the GitHub noreply address.
   (`/vendor-root` in `build.sh`, `vendor-linker.sh`), as before the rebase. This is unchanged here and is
   worth its own look.
 - The media page now has upstream's layout; the owner has not reviewed it.
+
+## r6 UI fixes after the r5 car test (2026-12-10, later)
+
+Fork tip `57f4556b` (was `ffb2794d`), still nine topic commits on `6f08c8c8`; the changes are folded
+into 0004, 0005 and 0006. All offline: nothing below has been tried on the car.
+
+- Call quality page removed (UI and settings model). `audio/aec3-spa/call-aec/openp2000-call-aec`
+  always uses the AECM profile (the r5 page's "Light (low CPU)", which the owner calls Low); it
+  ignores `ECHO_CANCELLER` values other than `aecm`, `OPENP2000_CALL_AEC_PROFILE`, and the r5
+  user file `/var/lib/openp2000/call-audio.conf` (still kept by the installer, no longer read).
+  The other call settings come from the image's `/etc/openp2000/call-audio.conf` only.
+- Settings lists: the simulator binary now sets upstream's `focus-rows`, so the list scrolls with
+  the knob and every row of About (and any long page) is reachable. Before, `focus-rows` was empty
+  after the rebase and nothing scrolled.
+- Media page: knob stops Back, previous, play/pause, next (the cover is not a stop); push or touch
+  sends `Action::PhoneMedia` to core, the path LIVI's own media page uses on a unit without a
+  radio, which core passes to the active CarPlay session. Whether the phone obeys is not verified.
+- Back chevron as the first stop on the Media page and on CarPlay's page while no phone streams
+  (switches off by default in upstream's slint). Settings pages already had it.
+- Settings > System > Web interface: "Show Wi-Fi password" shows the access point's network name
+  and passphrase (read from the hostapd configuration the UI already reads the SSID from) until
+  the page is left. No QR code: no QR encoder in the workspace's dependencies.
+- Start script: `LIVI_CP_WIRED=1`. The kernel needs `CONFIG_TUN` for LIVI's userspace NCM bridge
+  (`/dev/net/tun`); added to `inner.sh` and `verify.sh`, kernel not rebuilt.

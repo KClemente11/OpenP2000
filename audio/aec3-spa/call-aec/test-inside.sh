@@ -120,27 +120,25 @@ OPENP2000_CALL_AEC_CONF=/tmp/broken.conf OPENP2000_CALL_AEC_WAIT_DS=100 openp200
 check "start returns 1 when the canceller exits by itself" $? 1
 check "  and no pid or ready file" "$(files)" 0
 
-OPENP2000_CALL_AEC_PROFILE=turbo openp2000-call-aec start 2>/dev/null
-check "start returns 1 for an unknown profile" $? 1
-check "  and leaves no canceller" "$(cancellers)" 0
 OPENP2000_CALL_AEC_GAIN_DB=99 openp2000-call-aec start 2>/dev/null
 check "start returns 1 for a gain above 24" $? 1
 check "  and leaves no canceller" "$(cancellers)" 0
-OPENP2000_CALL_AEC_PROFILE=aecm OPENP2000_CALL_AEC_GAIN_DB=3 openp2000-call-aec start
-check "start with profile aecm and 3 dB returns 0" $? 0
+OPENP2000_CALL_AEC_PROFILE=proven OPENP2000_CALL_AEC_GAIN_DB=3 openp2000-call-aec start
+check "start with 3 dB returns 0 (the profile variable is ignored)" $? 0
 check "  the canceller's config says aecm and 3 dB" "$(grep -c 'p2000.profile = aecm .*p2000.fixed_gain_db = 3 ' "$conf")" 1
 check "  with one canceller" "$(cancellers)" 1
 openp2000-call-aec stop
 openp2000-call-aec start
 check "a normal start returns 0" $? 0
 check "  the default profile is aecm (the settings defaults)" "$(grep -c 'p2000.profile = aecm .*p2000.fixed_gain_db = 12 ' "$conf")" 1
-# every value the Call quality page can write must be accepted by the engine (a rejected key makes the module exit)
+# every value the image's settings file may hold must be accepted by the engine (a rejected key makes the module exit);
+# the canceller is always aecm (r6), whatever ECHO_CANCELLER says
 for set in 'ECHO_CANCELLER=aec3 ECHO_STRENGTH=strong NOISE_SUPPRESSION=very-high VOICE_LEVEL=auto AUTO_BOOST_LIMIT_DB=9 HIGH_PASS=off' \
            'ECHO_CANCELLER=aec3-full ECHO_STRENGTH=gentle NOISE_SUPPRESSION=off VOICE_LEVEL=off' \
            'ECHO_CANCELLER=off NOISE_SUPPRESSION=low MIC_BOOST_DB=24' \
            'ECHO_CANCELLER=aecm ECHO_STRENGTH=gentle NOISE_SUPPRESSION=moderate VOICE_LEVEL=fixed MIC_BOOST_DB=0'; do
     printf '%s\n' $set > /tmp/call-audio.conf
-    OPENP2000_CALL_AUDIO_FILE=/tmp/call-audio.conf openp2000-call-aec start
+    OPENP2000_CALL_AUDIO_DEFAULT=/tmp/call-audio.conf openp2000-call-aec start
     check "settings file '$set': start returns 0" $? 0
     check "  with one canceller" "$(cancellers)" 1
     echo "  engine: $(grep -h 'canceller=' "$XDG_RUNTIME_DIR/openp2000-call-aec.log" | tail -n 1 | cut -c1-160)"

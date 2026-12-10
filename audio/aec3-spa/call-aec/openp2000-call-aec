@@ -9,12 +9,14 @@
 # The canceller is a PipeWire client process (pipewire -c call-aec.conf); it uses CPU only
 # while it exists, so it is started for a phone call and killed when the call ends.
 #
-# Settings: the "Call quality" page of the UI writes /var/lib/openp2000/call-audio.conf;
-# /etc/openp2000/call-audio.conf is the image's default. Both are read at every `start`
-# (the next call uses a change, CarPlay is not restarted). Format: KEY=value lines, no
-# spaces, `#` comments. A key that is missing, unknown or has a value that is not listed
-# keeps its default; the other keys of the file still count.
-#   ECHO_CANCELLER      aecm (default: light) | aec3 (better, more CPU) | aec3-full (best, most CPU) | off
+# Settings: /etc/openp2000/call-audio.conf, the image's file, read at every `start`.
+# Format: KEY=value lines, no spaces, `#` comments. A key that is missing, unknown or has a
+# value that is not listed keeps its default; the other keys of the file still count.
+# The echo canceller is fixed to the light AECM profile (r6): the heavier profiles (aec3,
+# aec3-full) overloaded the single core in the car and delayed the call audio. The UI's
+# "Call quality" page that wrote /var/lib/openp2000/call-audio.conf in r5 is gone, and that
+# file is no longer read, so a kept r5 file that names another profile changes nothing.
+#   ECHO_CANCELLER      aecm only (any other value, off included, is ignored)
 #   ECHO_STRENGTH       gentle | default | strong
 #   NOISE_SUPPRESSION   off | low | moderate | high (default) | very-high
 #   VOICE_LEVEL         fixed (default: MIC_BOOST_DB) | auto (up to AUTO_BOOST_LIMIT_DB) | off
@@ -23,10 +25,10 @@
 #   HIGH_PASS           on (default) | off
 #
 # Environment (all optional; livi-core passes its own to the helper, so they can be
-# lines of /etc/openp2000/carplay.env). The first two win over the settings files:
-#   OPENP2000_CALL_AEC_PROFILE  fast | aecm | proven: the engine profile, instead of ECHO_CANCELLER
+# lines of /etc/openp2000/carplay.env):
 #   OPENP2000_CALL_AEC_GAIN_DB  0..24: fixed gain after the canceller, instead of VOICE_LEVEL/MIC_BOOST_DB
-#   OPENP2000_CALL_AUDIO_FILE, _DEFAULT: the two settings files (tests)
+#   OPENP2000_CALL_AUDIO_DEFAULT: the settings file (tests)
+#   OPENP2000_CALL_AEC_PROFILE and OPENP2000_CALL_AUDIO_FILE are no longer read (r6).
 #   OPENP2000_CALL_AEC_CONF, _SOURCE, _WAIT_DS: config template, source name, wait
 #
 # `start` never leaves a canceller behind unless it returns 0:
@@ -38,8 +40,7 @@
 #     with SIGKILL) the guard kills the canceller that `start` could not.
 set -u
 template=${OPENP2000_CALL_AEC_CONF:-/etc/openp2000/call-aec.conf}
-profile=${OPENP2000_CALL_AEC_PROFILE:-}
-settings_var=${OPENP2000_CALL_AUDIO_FILE:-/var/lib/openp2000/call-audio.conf}
+profile=aecm                                       # fixed (see above)
 settings_etc=${OPENP2000_CALL_AUDIO_DEFAULT:-/etc/openp2000/call-audio.conf}
 gain_db=${OPENP2000_CALL_AEC_GAIN_DB:-}
 source=${OPENP2000_CALL_AEC_SOURCE:-p2000_mic}
@@ -92,7 +93,7 @@ fail() {  # $1 = message; kills the canceller, then leaves with 1
     forget "$pid"
     exit 1
 }
-# Settings: defaults, then the image's file, then the user's. One bad line costs only itself.
+# Settings: defaults, then the image's file. One bad line costs only itself.
 set_defaults() {
     ECHO_CANCELLER=aecm ECHO_STRENGTH=default NOISE_SUPPRESSION=high VOICE_LEVEL=fixed
     MIC_BOOST_DB=12 AUTO_BOOST_LIMIT_DB=12 HIGH_PASS=on
@@ -103,7 +104,7 @@ num_in() {  # $1 = value, $2 = max: a plain decimal number 0..max
 }
 take() {  # $1 = KEY, $2 = value: keeps it if it is one of the listed values
     case "$1=$2" in
-        ECHO_CANCELLER=aecm|ECHO_CANCELLER=aec3|ECHO_CANCELLER=aec3-full|ECHO_CANCELLER=off) ECHO_CANCELLER=$2 ;;
+        ECHO_CANCELLER=aecm) ECHO_CANCELLER=$2 ;;
         ECHO_STRENGTH=gentle|ECHO_STRENGTH=default|ECHO_STRENGTH=strong) ECHO_STRENGTH=$2 ;;
         NOISE_SUPPRESSION=off|NOISE_SUPPRESSION=low|NOISE_SUPPRESSION=moderate|NOISE_SUPPRESSION=high|NOISE_SUPPRESSION=very-high) NOISE_SUPPRESSION=$2 ;;
         VOICE_LEVEL=fixed|VOICE_LEVEL=auto|VOICE_LEVEL=off) VOICE_LEVEL=$2 ;;
@@ -123,23 +124,13 @@ read_settings() {  # $1 = file
 load_settings() {
     set_defaults
     read_settings "$settings_etc"
-    read_settings "$settings_var"
 }
 make_conf() {  # template + settings -> $conf; returns 1 with a message if it cannot
     load_settings
     extra=""
-    if [ -n "$profile" ]; then
-        case "$profile" in fast|aecm|proven) ;; *) echo "openp2000-call-aec: unknown profile '$profile' (fast, aecm, proven)" >&2; return 1 ;; esac
-    else
-        case "$ECHO_CANCELLER" in aec3) profile=fast ;; aec3-full) profile=proven ;; *) profile=aecm ;; esac
-        [ "$ECHO_CANCELLER" = off ] && extra="$extra p2000.x.aec = off"
-    fi
-    if [ "$profile" = aecm ]; then   # AECM aggressiveness 0..4; the engine's own default is 3
-        case "$ECHO_STRENGTH" in gentle) m=2 ;; strong) m=4 ;; *) m=3 ;; esac
-        extra="$extra p2000.x.aecm_mode = $m"
-    else
-        extra="$extra p2000.echo_preset = $ECHO_STRENGTH"
-    fi
+    # AECM aggressiveness 0..4; the engine's own default is 3
+    case "$ECHO_STRENGTH" in gentle) m=2 ;; strong) m=4 ;; *) m=3 ;; esac
+    extra="$extra p2000.x.aecm_mode = $m"
     case "$NOISE_SUPPRESSION" in
         off) extra="$extra p2000.x.ns = false" ;;
         low) extra="$extra p2000.noise_level = 0" ;;

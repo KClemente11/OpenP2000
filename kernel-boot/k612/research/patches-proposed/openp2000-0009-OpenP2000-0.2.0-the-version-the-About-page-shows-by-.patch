@@ -11,10 +11,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 4 insertions(+), 4 deletions(-)
 
 diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
-index 869600e9..643501cd 100644
+index 770a1d14..8637ea0f 100644
 --- a/native/crates/livi-ui/examples/openp2000_simulator.rs
 +++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
-@@ -2073,7 +2073,7 @@ fn reverse_checks(
+@@ -2113,7 +2113,7 @@ fn reverse_checks(
  
  /// What Settings > System > About says about this build: LIVI's credits and
  /// version from the crate, OpenP2000's own version (`OPENP2000_VERSION`, default
@@ -23,7 +23,7 @@ index 869600e9..643501cd 100644
  /// (`OPENP2000_BUILD_SHA`, `OPENP2000_BUILD_DATE`; "dev" and a dash without), and
  /// the placeholder source address (`OPENP2000_SOURCE_URL`, see `view.rs`).
  fn about_facts() -> livi_ui_model::settings::view::Facts {
-@@ -2087,7 +2087,7 @@ fn about_facts() -> livi_ui_model::settings::view::Facts {
+@@ -2127,7 +2127,7 @@ fn about_facts() -> livi_ui_model::settings::view::Facts {
          version: env!("CARGO_PKG_VERSION").into(),
          sha: option_env!("OPENP2000_BUILD_SHA").unwrap_or("dev").into(),
          build_date: option_env!("OPENP2000_BUILD_DATE").unwrap_or_default().into(),
@@ -32,7 +32,7 @@ index 869600e9..643501cd 100644
          openp2000_copyright: match year.filter(|y| *y > "2026") {
              Some(y) => format!("© 2026–{y} Yoni Gozman (OpenP2000)"),
              None => "© 2026 Yoni Gozman (OpenP2000)".into(),
-@@ -2159,7 +2159,7 @@ fn about_checks(
+@@ -2200,7 +2200,7 @@ fn about_checks(
      assert_eq!(value("Wi-Fi network").as_deref(), Some("OpenP2000-CIC"));
      assert_eq!(value("Uptime").as_deref(), Some("2 h 5 min"));
      assert!(c.borrow().rows.iter().any(|r| r.value.contains("Lasse Heitgres")), "the LIVI credit stays");
