@@ -16,8 +16,9 @@ yourself ([BUILDING.md](BUILDING.md)).
 | Label | Meaning |
 | --- | --- |
 | **Confirmed on the car** | Ran on my unit in my car, and I or the unit's log reported the result. |
-| **Built, not yet confirmed on the car** | Part of a build, passes its offline tests, but not yet seen working on the unit. The latest build ("r4") has booted on the car; these parts are in it. |
+| **Built, not yet confirmed on the car** | Part of a build, passes its offline tests, but not yet seen working on the unit. The latest build ("r5") has booted on the car; these parts are in it. |
 | **Offline/simulator only** | Never on the unit. |
+| **Partly working** | Runs on the car, but part of it does not work yet (see the notes). |
 | **Not working** | Does not work, or is switched off and was never tried. |
 
 ## Features
@@ -37,8 +38,11 @@ yourself ([BUILDING.md](BUILDING.md)).
 | Recovery of the original kernel from a USB stick | Confirmed on the car | Run once on the unit. |
 | Graphic equalizer | Confirmed on the car | 16 bands, sent to the original MCU, which drives the unit's audio DSP. Depends on the DSP option being fitted. |
 | SSH access page | Confirmed on the car | Off by default. Switch on or off and generate a password on the unit's screen. See [SSH.md](SSH.md). |
-| Web interface | Confirmed on the car | A switch in Settings starts a small web server on the unit's own Wi-Fi, with a pairing code. The address is `http://openp2000.local` or `http://192.168.43.1`: plain http only, `https://` does not connect. Its test signal (pink noise) and its equalizer (Apply, Undo, Reset, shared with the screen) are confirmed on the car. Measuring with the phone's microphone needs https and does not work. |
-| Call quality settings page | Built, not yet confirmed on the car | Chooses the echo cancellation profile. |
+| Web interface | Confirmed on the car | A switch in Settings starts a small web server on the unit's own Wi-Fi, with a pairing code. The address is `http://openp2000.local` or `http://192.168.43.1`: plain http only, `https://` does not connect. Its test signal (pink noise) and its equalizer (Apply, Undo, Reset, shared with the screen) are confirmed on the car. Measuring with the phone's microphone needs https and does not work. Per-band editing and the left/right sweep auto-tune (measured through the unit) are confirmed on build r5; the result is saved and shared with the screen. |
+| Call quality settings page | Confirmed on the car | Chooses the echo cancellation profile. Tested on build r5: every profile works, but anything above Low overloads the CPU and delays the call audio, while Low works well. The next build fixes the profile at Low and removes the page. |
+| UI and CarPlay on upstream LIVI 10.7.0 (OpenP2000 0.2.0) | Confirmed on the car | Build r5: boot, About, CarPlay after a cold start, music, Siri, calls, knob, night mode, reverse view, kept settings and pairing, equalizer and SSH all checked again after the rebase. |
+| Media page | Partly working | Upstream LIVI's new layout. The knob reaches only the previous and pause buttons, they do nothing yet, and the page has no back chevron. Fix in progress. |
+| About page | Partly working | Shows its rows, but scrolls slowly with the knob and the rows below the first screen cannot be reached. Fix in progress. |
 | Per-unit Wi-Fi passphrase | Built, not yet confirmed on the car | Each unit makes its own access point passphrase at first start. The images carry none. |
 | Boot logo shown by U-Boot | Offline/simulator only | The tool and the picture exist. The logo partition (mtd8) has not been flashed; the unit still shows the original logo first. |
 | Over-the-air updates | Offline/simulator only | A signed add-on package format (Ed25519, Monocypher) with an update tool, tested in QEMU with simulated NAND including power cuts. No signing key is deployed and nothing has run on the unit. |
@@ -78,7 +82,7 @@ yourself ([BUILDING.md](BUILDING.md)).
 
 - Every platform other than BMW CIC (see [COMPATIBILITY.md](COMPATIBILITY.md)).
 - Cars with touchscreens and other hardware revisions.
-- The parts of the "r4" build marked "Built, not yet confirmed on the car".
+- The parts of the "r5" build marked "Built, not yet confirmed on the car".
 - The full recovery of the original system (kernel and root). Only the
   kernel-only recovery was run on the unit.
 - A power loss during a flash.

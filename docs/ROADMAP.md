@@ -4,7 +4,10 @@ No dates and no promises. Roughly in order:
 
 ## Next
 
-- Confirm on the car: call quality page, per-unit Wi-Fi passphrase.
+- Fix echo cancellation at the Low profile and remove the Call quality page;
+  wire the media page buttons, make every About row reachable, and give every
+  page but the main menu a back chevron.
+- Confirm on the car: per-unit Wi-Fi passphrase.
 - Faster start-up: clearly under the original firmware's 30 s to the first
   CarPlay picture.
 - Make the Wi-Fi access point come up reliably after every cold start.

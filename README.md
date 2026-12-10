@@ -83,7 +83,8 @@ never run on a unit.
 | SSH, off by default, switched on from the screen | Confirmed on the car |
 | Web interface at `http://openp2000.local` (plain http) | Confirmed on the car |
 | 5 GHz Wi-Fi access point on the mainline `rtw88` driver | Confirmed on the car (20 MHz; 80 MHz not yet) |
-| Call quality settings page, per-unit Wi-Fi passphrase | Built |
+| UI and CarPlay on upstream LIVI 10.7.0 | Confirmed on the car (media buttons and About scrolling still to fix) |
+| Per-unit Wi-Fi passphrase | Built |
 | U-Boot boot logo, signed over-the-air updates | Offline |
 | Android Auto, wired CarPlay, touch input | Not working |
 

@@ -25,10 +25,16 @@ Confirmed on the car:
   signal and equalizer (Apply, Undo, Reset, shared with the screen).
 - SSH access page (on/off, password made on the unit).
 - All six MCU reverse settings on the Car page, with the CIC defaults.
+- Build r5 (UI and CarPlay rebased onto upstream LIVI 10.7.0, OpenP2000
+  0.2.0): everything above checked again after the rebase; the Call quality
+  page works (every profile above Low overloads the CPU and delays call
+  audio); the web equalizer's per-band editing and left/right auto-tune work
+  and are shared with the screen. Known faults: the media page buttons do
+  nothing and only two are reachable, and the About page's lower rows cannot
+  be reached.
 
 Built, booted on the car, not yet confirmed working there:
 
-- Call quality settings page.
 - Per-unit Wi-Fi access point passphrase.
 - CarPlay settings (auto connect, phone appearance, volumes, camera on
   reverse gear) kept across power-offs: installed with the simpler settings
@@ -37,15 +43,6 @@ Built, booted on the car, not yet confirmed working there:
 
 Offline only:
 
-- Web equalizer: per-band editing (gain, frequency, Q) and an auto-tune that
-  plays a sweep on the left speakers, the right, then both, measured from a
-  phone recording or with one click through the unit's microphone; shows the
-  left/right level and arrival difference
-  (`kernel-boot/k612/research/webui/README.md` 6.5). Tested against the mock
-  unit only; which microphone the unit records from is not confirmed.
-- The UI and CarPlay stack rebased onto upstream LIVI 10.7.0 (OpenP2000 0.2.0;
-  `kernel-boot/k612/research/livi-upstream-rebase-20261210.md`): build r5 of the
-  kernel and NAND root, built and checked offline, not installed on the car.
 - U-Boot boot logo replacement (not flashed).
 - Over-the-air update tool and signed package format (no signing key
   deployed, not run on a unit).
