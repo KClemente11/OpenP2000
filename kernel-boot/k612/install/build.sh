@@ -53,8 +53,8 @@ WT=$(cd "$K612/../.." && pwd)
 SPIKE_OUT="$K612/../build/k612"
 OUT="$SPIKE_OUT/install"
 IMAGE=p2000-k419:0.3		# gcc 12 arm-linux-gnueabihf, as kernel-boot/k612/build.sh
-SRC=p2000-k612-src
-SCRATCH=p2000-k612-install-scratch
+SRC=${K612_SRC_VOLUME:-p2000-k612-src}	# release/build-release.sh uses volumes of its own
+SCRATCH=${K612_INSTALL_SCRATCH:-p2000-k612-install-scratch}
 # The spike image (zImage + ark1668-p2000-spike.dtb) the variant is derived
 # from: the same one perf/build.sh pins.
 BASE=e0a195b919516ab3f1d5266bfc43434cbf404ed34dd37632001df119853c4c43

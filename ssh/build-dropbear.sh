@@ -26,31 +26,38 @@ if [ "${1:-}" != --inside ]; then
     fetch_source https://deb.debian.org/debian/pool/main/m/musl/musl_1.2.6.orig.tar.gz \
         "$dropbear_source/musl-1.2.6.tar.gz"
     python3 "$dropbear_repo/ssh/verify_dropbear.py" --sources-only
-    if dropbear_base_id=$(docker image inspect --format '{{.Id}}' p2000-launcher-qt474:0.1 2>/dev/null); then
-        # The earlier compiler image is here: the build the pinned hashes came from.
+    # The tool image: by default from ssh/Dockerfile.toolchain (Debian bookworm, pinned by digest
+    # and snapshot; DROPBEAR_IMAGE_READY=1 when it was just built from it, as
+    # release/build-release.sh does). DROPBEAR_TOOLCHAIN=legacy uses the earlier local compiler
+    # image p2000-launcher-qt474:0.1 (Dockerfile.dropbear; the build the old pinned hashes came from).
+    case "${DROPBEAR_TOOLCHAIN:-toolchain}" in
+    legacy)
+        dropbear_base_id=$(docker image inspect --format '{{.Id}}' p2000-launcher-qt474:0.1) ||
+            { echo 'DROPBEAR_TOOLCHAIN=legacy needs the local image p2000-launcher-qt474:0.1' >&2; exit 1; }
         if [ "$dropbear_base_id" != sha256:eb8b897cd6e91d95df324783d20067f68fc310f61729e53fb015eec84982bff0 ]; then
             echo 'Refusing an unreviewed ARM compiler image; update the provenance contract deliberately.' >&2
             exit 1
         fi
         docker build --network none -t p2000-dropbear-musl:1.2.6 \
             -f "$dropbear_repo/ssh/Dockerfile.dropbear" "$dropbear_repo/ssh"
-        dropbear_images='p2000-launcher-qt474:0.1 p2000-dropbear-musl:1.2.6 p2000-emulation:0.1'
-    else
-        # A fresh checkout: build the toolchain from a public base instead. This
-        # downloads the base image and compiler packages. See ssh/README.md.
-        echo 'p2000-launcher-qt474:0.1 is absent; building the toolchain from ssh/Dockerfile.toolchain (untested recipe).' >&2
-        echo 'The binaries may differ from the pinned hashes; ssh/README.md says what to record.' >&2
-        docker build -t p2000-dropbear-musl:1.2.6 \
+        dropbear_images='p2000-launcher-qt474:0.1 p2000-dropbear-musl:1.2.6'
+        ;;
+    toolchain)
+        [ -n "${DROPBEAR_IMAGE_READY:-}" ] || docker build -t p2000-dropbear-musl:1.2.6 \
             -f "$dropbear_repo/ssh/Dockerfile.toolchain" "$dropbear_repo/ssh"
-        dropbear_images='p2000-dropbear-musl:1.2.6 p2000-emulation:0.1'
-    fi
+        dropbear_images='p2000-dropbear-musl:1.2.6'
+        ;;
+    *) echo 'DROPBEAR_TOOLCHAIN is toolchain (default) or legacy' >&2; exit 1 ;;
+    esac
     # shellcheck disable=SC2086
     docker image inspect $dropbear_images > "$dropbear_build/toolchain-images.json"
     docker run --rm --network none -v "$dropbear_repo:/work" -w /work \
         p2000-dropbear-musl:1.2.6 sh ssh/build-dropbear.sh --inside
-    docker run --rm --network none -v "$dropbear_build:/ssh" \
-        --entrypoint /bin/sh p2000-emulation:0.1 -c \
-        'qemu-arm-static /ssh/openpty-probe > /ssh/openpty-runtime.txt 2>&1'
+    # The PTY probe runs on ARM Linux under qemu-user (Docker's binfmt emulation), in the
+    # pinned Debian trixie armhf base the root images use.
+    docker run --rm --network none --platform linux/arm/v7 -v "$dropbear_build:/ssh" \
+        "${DROPBEAR_PROBE_IMAGE:-debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2}" \
+        sh -c '/ssh/openpty-probe > /ssh/openpty-runtime.txt 2>&1'
     exec python3 "$dropbear_repo/ssh/verify_dropbear.py"
 fi
 

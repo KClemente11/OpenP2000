@@ -4,13 +4,20 @@
 # Runs inside the build container. /src is the source volume, /k419 this
 # directory (read-only), /out the output directory.
 set -eu
+# FETCH_ONLY=1 (release/build-release.sh): only the pinned commit's LCD driver files that
+# kernel-boot/k612/inner.sh reads, into a volume of its own; no 4.19 build.
 if [ ! -d /src/repo ]; then
   git clone -q --filter=blob:none --sparse "$REPO" /src/repo
-  git -C /src/repo sparse-checkout set linux
+  if [ "${FETCH_ONLY:-0}" = 1 ]; then
+    git -C /src/repo sparse-checkout set linux/drivers/video/fbdev/arkmicro linux/include/linux/soc/arkmicro
+  else
+    git -C /src/repo sparse-checkout set linux
+  fi
 fi
 cd /src/repo
 [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { git fetch -q --depth 1 origin "$COMMIT"; git checkout -q "$COMMIT"; }
 [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "source is not at $COMMIT" >&2; exit 1; }
+[ "${FETCH_ONLY:-0}" = 0 ] || { echo "k419 source volume at $COMMIT (fetch only)"; exit 0; }
 # Start from the pinned commit's files, then apply our patches (k419/patches).
 git checkout -q -- linux
 for p in /k419/patches/*.patch; do git apply "$p"; done

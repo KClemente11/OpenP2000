@@ -7,8 +7,8 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT="$HERE/../build/k419"
-IMAGE=p2000-k419:0.2
-VOLUME=p2000-k419-src
+IMAGE=p2000-k419:0.3	# kernel-boot/k419/Dockerfile
+VOLUME=${K419_SRC_VOLUME:-p2000-k419-src}
 REPO=https://github.com/yogihybo/linux-arkmicro.git
 COMMIT=fee2b89efd2ad51269e32789dc004aad5cfc3eca
 mkdir -p "$OUT"

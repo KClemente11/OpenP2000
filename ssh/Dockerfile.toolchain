@@ -1,58 +1,46 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Yoni Gozman
 #
-# UNTESTED. This recipe was written from a read-only inspection of the earlier
-# toolchain image and has not been built. The first person to build it should
-# expect to adjust it, and should record the result as ssh/README.md describes.
+# The tool image p2000-dropbear-musl:1.2.6 from public, pinned parts: the ARM hard-float GNU
+# cross compiler of Debian bookworm (arm-linux-gnueabihf-gcc 12.2.0, binutils 2.40) and
+# musl 1.2.6, built static-only with that compiler into /opt/p2000-musl and used through its
+# musl-gcc wrapper. No target GNU libc is linked. ssh/build-dropbear.sh, ssh/owner/build.sh
+# and kernel-boot/k612/webui/build-armv7.sh use it; release/build-release.sh builds it.
 #
-# It builds the tool image p2000-dropbear-musl:1.2.6 from a public base, for a
-# checkout that does not have the earlier compiler image
-# (p2000-launcher-qt474:0.1, whose Dockerfile is no longer in this repository).
-# ssh/build-dropbear.sh uses it only when that earlier image is absent.
+# Pinned: the base by digest (debian:bookworm-20261104, the same base and snapshot as
+# kernel-boot/k419/Dockerfile), every package by the snapshot.debian.org time DEBIAN_SNAPSHOT,
+# and the musl archive by SHA-256 (ssh/build-dropbear.sh downloads it into ssh/build/sources/).
 #
-# What the earlier image held, and this recipe repeats:
-#   - Ubuntu 22.04 (jammy) userland;
-#   - the distribution's ARM hard-float GNU cross compiler, installed with apt:
-#     arm-linux-gnueabihf-gcc 11.4.0 and GNU binutils 2.38;
-#   - musl 1.2.6, built static-only with that compiler into /opt/p2000-musl and
-#     used through its musl-gcc wrapper. No target GNU libc is linked.
-# The earlier image also carried Qt 4.7.4, ALSA and speexdsp, which the
-# Dropbear build never used; they are left out.
+# History: the earlier tool image (01eb21b3..., built on the local image p2000-launcher-qt474:0.1
+# whose Dockerfile is not in this repository) used Ubuntu 22.04's GCC 11.4.0 and binutils 2.38.
+# Ubuntu keeps no snapshot of its arm64 archive and has since replaced those package versions,
+# so that image cannot be rebuilt; this recipe replaced it on 2026-12-12. It gives other, equally
+# valid binaries (same sources and options, audited the same way by verify_dropbear.py); their
+# hashes are recorded in ssh/README.md and as the defaults of kernel-boot/k612/rootfs-nand/build.sh.
 #
-# Unlike Dockerfile.dropbear, this build needs the network: it pulls the base
-# image and the apt packages. The musl source is still the local, hash-checked
-# archive that ssh/build-dropbear.sh downloads into ssh/build/sources/.
-#
-# The base digest is the multi-architecture ubuntu:22.04 index of 2026-06-29.
-# The package versions are those read from the earlier image. Ubuntu removes
-# superseded package versions from its archive, so apt may report that a pinned
-# version is not found. Then pass the current jammy version, for example
-#   docker build --build-arg BINUTILS_ARM_VERSION=<version> ...
-# or an empty value to take whatever jammy offers, and record what was used.
-FROM ubuntu@sha256:0e0a0fc6d18feda9db1590da249ac93e8d5abfea8f4c3c0c849ce512b5ef8982
-ARG GCC_ARM_VERSION=4:11.2.0-1ubuntu1
-ARG GCC11_ARM_VERSION=11.4.0-1ubuntu1~22.04.3cross1
-ARG BINUTILS_ARM_VERSION=2.38-4ubuntu2.12
+#   docker build -t p2000-dropbear-musl:1.2.6 -f ssh/Dockerfile.toolchain ssh
+FROM debian:bookworm-20261104@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8
+ARG DEBIAN_SNAPSHOT=20261119T094900Z
+RUN printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian/%s\nSuites: bookworm bookworm-updates\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\nTypes: deb\nURIs: http://snapshot.debian.org/archive/debian-security/%s\nSuites: bookworm-security\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n' \
+      "$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" > /etc/apt/sources.list.d/debian.sources \
+    && printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "8";\nAcquire::http::Timeout "60";\n' > /etc/apt/apt.conf.d/80snapshot \
+    && echo "$DEBIAN_SNAPSHOT" > /etc/debian-snapshot
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        "gcc-arm-linux-gnueabihf${GCC_ARM_VERSION:+=$GCC_ARM_VERSION}" \
-        "gcc-11-arm-linux-gnueabihf${GCC11_ARM_VERSION:+=$GCC11_ARM_VERSION}" \
-        "binutils-arm-linux-gnueabihf${BINUTILS_ARM_VERSION:+=$BINUTILS_ARM_VERSION}" \
-        gcc libc6-dev make bzip2 \
+        gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf gcc libc6-dev make bzip2 file \
     && rm -rf /var/lib/apt/lists/* \
     && arm-linux-gnueabihf-gcc --version \
     && arm-linux-gnueabihf-ld --version
-# From here on the steps are those of Dockerfile.dropbear.
 COPY build/sources/musl-1.2.6.tar.gz /tmp/musl.tar.gz
 RUN echo 'd585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a  /tmp/musl.tar.gz' | sha256sum -c - \
     && mkdir /tmp/musl-src \
     && tar -xzf /tmp/musl.tar.gz -C /tmp/musl-src --strip-components=1
 WORKDIR /tmp/musl-src
 RUN CC=arm-linux-gnueabihf-gcc CROSS_COMPILE=arm-linux-gnueabihf- \
-    ./configure --target=arm-linux-musleabihf --prefix=/opt/p2000-musl \
+    ./configure --target=arm-linux-musleabihf --prefix=/opt/p2000-musl --enable-wrapper=gcc \
       --disable-shared CFLAGS='-Os -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard' \
-    && make -j4 && make install \
+    && make -j4 && make install && test -x /opt/p2000-musl/bin/musl-gcc \
     && cp COPYRIGHT /opt/p2000-musl/COPYRIGHT \
     && rm -rf /tmp/musl-src /tmp/musl.tar.gz
 WORKDIR /work

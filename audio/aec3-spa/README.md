@@ -112,13 +112,17 @@ Toolchain [V]: Debian trixie `g++-arm-linux-gnueabihf 4:14.2.0-1` (gcc 14.2.0-19
 version script exporting only `spa_handle_factory_enum`. Since the second pass Meson gets `-Db_ndebug=true`
 (drops `-D_GLIBCXX_ASSERTIONS=1`, section 5.4). `AEC3_SPA_FLAVOR=unsafe-math sh build.sh` additionally builds
 `libspa-aec-p2000.unsafe-math.so` (section 5.4; for an A/B on the unit, not the default).
-The apt packages of the builder image are not hash-pinned (versions are recorded in `build/toolchain-packages.txt`).
+The builder image takes its apt packages from a snapshot.debian.org time (`DEBIAN_SNAPSHOT` in the `Dockerfile`); the versions are recorded in `build/toolchain-packages.txt`.
 
 ### Binary [V]
 
 - `libspa-aec-p2000.so` stripped: **329,108 bytes**. SHA-256 of this build
-  `28d8e65fd892ae7620b81d20eed88f22185eddecc4f0507fa444b70725359b25` (not claimed reproducible; the first
+  `28d8e65fd892ae7620b81d20eed88f22185eddecc4f0507fa444b70725359b25` (not reproducible; the first
   version, the one loaded on the unit on 2026-11-23, was `ae406ee9...89cc`, 329,112 bytes).
+- 2026-12-12: from the committed sources the build gives
+  `29c550c29148e86716afb00df9f8b1bf042c67e7e48b75fc3a8e208a424d8cfe`, also 329,108 bytes, the same with the
+  earlier builder image and with the snapshot-pinned `Dockerfile` (packages identical). That is the pin in
+  `kernel-boot/k612/rootfs/build.sh` now, which `release/build-release.sh` checks. Built, not confirmed on the car.
   `libspa-aec-p2000.unsafe-math.so`: 394,644 bytes, `e3d02576971b39d6503ed59052a436ccb561de7c3e93951c5c883e19405e800c`.
 - ELF: ARM EABI5 hard-float, `Tag_CPU_arch v7`, `Tag_FP_arch VFPv4`, `Tag_Advanced_SIMD_arch NEONv1 with Fused-MAC`.
 - NEEDED: `libstdc++.so.6`, `libm.so.6`, `libgcc_s.so.1`, `libc.so.6`; SONAME `libspa-aec-p2000.so`.

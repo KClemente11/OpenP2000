@@ -70,6 +70,8 @@
 #         (research/rootfs-gstreamer-trim.md), so the file must name v4l2slh264dec, and every
 #         plugin file it names must be in the trimmed root (checked). A plugin whose size or
 #         time differs is rescanned by GStreamer itself and the result kept in RAM, as today.
+#         OPENP2000_VERSION=<version> and OPENP2000_BUILD_SHA=<commit> (default none) are recorded
+#         as version= and build_sha= in /etc/p2000-root-nand (release/build-release.sh sets both).
 #         The image must leave the last 160 PEBs of mtd6 free for p2000-addon: at most
 #         ROOT_CAP_PEBS=688 PEBs, checked by check-ubi.py --max-pebs 688.
 # Output (kernel-boot/build/k612/rootfs-nand/):
@@ -121,8 +123,10 @@ STOCK_ZIP=${STOCK_ZIP:-none}
 CARRY_FILES=${CARRY_FILES:-1}
 case $CARRY_FILES in 0 | 1) ;; *) echo "CARRY_FILES is 0 or 1" >&2; exit 1 ;; esac
 DROPBEAR=${DROPBEAR:-}
-# ssh/owner/build.sh's Dropbear 2026.94 (owner patch), the build the unit has run since 2026-11
-DROPBEAR_SHA256=${DROPBEAR_SHA256:-f254f80cfb9174f7ba92fdae40824696d89a9ac3e1cb47ab9b76f5e9edb6798a}
+# ssh/owner/build.sh's Dropbear 2026.94 (owner patch) built with ssh/Dockerfile.toolchain (Debian
+# bookworm snapshot, 2026-12-12; reproducible). The build the unit has run since 2026-11, from the
+# older Ubuntu toolchain image (DROPBEAR_TOOLCHAIN=legacy), is f254f80c...; same sources and patch.
+DROPBEAR_SHA256=${DROPBEAR_SHA256:-e09fa9fb98d26610427e529e01bb5acc777661e89855fde1f61b30bdee4ab326}
 AP_TEMPLATE=${AP_TEMPLATE:-$HERE/ap/hostapd.conf}
 AP_DHCP=${AP_DHCP:-$HERE/ap/udhcpd.conf}
 AP_PASSPHRASE_FILE=${AP_PASSPHRASE_FILE:-none}
@@ -155,7 +159,12 @@ OTA_VERFILE=etc/openp2000/ota-version
 ROOT_CAP_PEBS=688
 TOOLS=p2000-k419:0.3            # mksquashfs/unsquashfs 4.5.1 (zstd), python3, readelf, ubireader
 UBITOOLS=p2000-rootfs-tools:0.1 # ubinize (mtd-utils 2.1.4), ubireader 0.8.13
-ARMBASE=debian:trixie-slim      # armhf, only to run the image's own ldconfig/iconvconfig
+# armhf, only to run the image's own ldconfig/iconvconfig (debian:trixie-20261104-slim, pinned)
+ARMBASE=debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+OPENP2000_VERSION=${OPENP2000_VERSION:-}
+OPENP2000_BUILD_SHA=${OPENP2000_BUILD_SHA:-}
+printf '%s' "$OPENP2000_VERSION" | grep -qx '[0-9A-Za-z.+~-]*' || { echo "OPENP2000_VERSION has unexpected characters" >&2; exit 1; }
+printf '%s' "$OPENP2000_BUILD_SHA" | grep -qx '[0-9a-f]*' || { echo "OPENP2000_BUILD_SHA is not hex" >&2; exit 1; }
 TAG=p2000-rootfs-nand-$$
 VOL=$TAG-work
 
@@ -231,6 +240,7 @@ docker run --rm -v "$VOL":/w -v "$(dirname "$SRC_SQSH")":/src:ro -v "$(mnt_of "$
 	-e CARRY_FILES="$CARRY_FILES" -e STOCK_DIR="$STOCK_DIR" -e DROPBEAR_SUM="$dropbear_sum" -e AP_PASS="$ap_pass" \
 	-e DSP_EQ="$DSP_EQ" -e DSP_FLAG="$DSP_FLAG" -e MCU_READY="$MCU_READY" -e MCU_FLAG="$MCU_FLAG" -e STATE_FLASH="$STATE_FLASH" -e STATE_FLAG="$STATE_FLAG" \
 	-e OTA_PUBKEY="$OTA_PUBKEY" -e OTA_VERSION="$OTA_VERSION" -e OTA_KEYFILE="$OTA_KEYFILE" -e OTA_VERFILE="$OTA_VERFILE" \
+	-e OPENP2000_VERSION="$OPENP2000_VERSION" -e OPENP2000_BUILD_SHA="$OPENP2000_BUILD_SHA" \
 	"$TOOLS" sh -ec '
 	unsquashfs -no-progress -d /w/root /src/$SRC >/dev/null
 	python3 -I -c "import struct,sys; print(struct.unpack(\"<I\", open(sys.argv[1],\"rb\").read()[8:12])[0])" /src/$SRC > /w/mkfs-time
@@ -339,7 +349,8 @@ docker run --rm -v "$VOL":/w -v "$(dirname "$SRC_SQSH")":/src:ro -v "$(mnt_of "$
 		echo "GST_REGISTRY: /$GST_REGFILE added ($n plugin files, all in the root; sha256 $GST_REG_SUM)"
 	fi
 	echo "p2000 NAND root: Debian trixie armhf, trimmed (rootfs-nand)" > /w/root/etc/p2000-root
-	{ echo variant=nand; echo source_sha256=$SRC_SHA256; echo modules_sqsh_sha256=$KMOD_SHA256; echo kmod_tar_sha256=$KTAR_SHA256
+	{ echo variant=nand; [ -z "$OPENP2000_VERSION" ] || echo version=$OPENP2000_VERSION
+	  [ -z "$OPENP2000_BUILD_SHA" ] || echo build_sha=$OPENP2000_BUILD_SHA; echo source_sha256=$SRC_SHA256; echo modules_sqsh_sha256=$KMOD_SHA256; echo kmod_tar_sha256=$KTAR_SHA256
 	  echo kernel_ids=$(ls $K | tr "\n" " ")
 	  [ "$CARRY_FILES" = 0 ] || { echo stock_dir=$STOCK_DIR; echo dropbear_sha256=$DROPBEAR_SUM; echo ap_passphrase=$AP_PASS; }
 	  echo mcu_ready=$MCU_READY; [ "$DSP_EQ" = 0 ] || echo dsp_eq=1; [ "$STATE_FLASH" = 0 ] || echo state_flash=1
@@ -462,6 +473,7 @@ img_bytes=$(wc -c < "$OUT/rootfs.img" | tr -d ' ')
 img_pebs=$((img_bytes / PEB))
 {
 	echo "built $(date -u +%Y-%m-%dT%H:%M:%SZ) by kernel-boot/k612/rootfs-nand/build.sh"
+	[ -z "$OPENP2000_VERSION" ] || echo "version           OpenP2000 $OPENP2000_VERSION${OPENP2000_BUILD_SHA:+ (commit $OPENP2000_BUILD_SHA)}"
 	echo "source            $SRC_SQSH sha256 $SRC_SHA256"
 	echo "modules           $KMOD_SQSH sha256 $kmod_sum"
 	echo "kmod tar          $KMOD_TAR sha256 $ktar_sum"

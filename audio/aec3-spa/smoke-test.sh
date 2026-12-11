@@ -13,7 +13,7 @@ mkdir -p "$build/smoke"
 python3 -I "$here/gen_signals.py" "$build/smoke"
 run() {  # label library key=value...
     label=$1; lib=$2; shift 2
-    rtk proxy docker run --rm --platform linux/arm/v7 --network none -v "$build:/b:ro" \
+    docker run --rm --platform linux/arm/v7 --network none -v "$build:/b:ro" \
         -v "$build/smoke:/s" debian:trixie-slim \
         /b/spa-aec-smoke "/b/$lib" /s/far.f32 /s/mic.f32 "/s/out-$label.f32" "$@"
     python3 -I "$here/analyze.py" "$build/smoke" "$build/smoke/out-$label.f32" "$label $*" | tee "$build/smoke/result-$label.txt"

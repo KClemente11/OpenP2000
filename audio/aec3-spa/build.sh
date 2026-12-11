@@ -11,7 +11,7 @@
 # that already holds them, e.g. an earlier build directory).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-repo=$(rtk proxy git -C "$here" rev-parse --show-toplevel)
+repo=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null || (cd "$here/../.." && pwd))
 build="$here/build"
 archives=${AEC3_ARCHIVES:-"$build/src"}
 mkdir -p "$build/src"
@@ -20,18 +20,19 @@ for f in webrtc-audio-processing-2.1.tar.xz abseil-cpp-20240722.0.tar.gz abseil-
     [ "$archives/$f" -ef "$build/src/$f" ] || cp "$archives/$f" "$build/src/$f"
 done
 # Hash verification + extraction (existing, unmodified helper; takes the target directory).
-rtk proxy python3 -I -c "
+python3 -I -c "
 import sys; sys.path.insert(0, '$repo/audio/aec3-spa')
 from pathlib import Path; import prepare
 print(prepare.prepare(Path('$build/src')))"
-rtk proxy docker build -q -t p2000-aec3-spa-builder:0.1 -f "$here/Dockerfile" "$here"
-rtk proxy docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+# AEC3_SPA_IMAGE_READY=1: the image was just built from this Dockerfile (release/build-release.sh)
+[ -n "${AEC3_SPA_IMAGE_READY:-}" ] || docker build -q -t p2000-aec3-spa-builder:0.1 -f "$here/Dockerfile" "$here"
+docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
     -v "$repo:/repo:ro" -v "$build/src:/output" p2000-aec3-spa-builder:0.1 \
     sh /repo/audio/aec3-spa/build-inside.sh
 cp "$build/src/libspa-aec-p2000.stripped.so" "$build/libspa-aec-p2000.so"
 # Optional second library for an A/B on the unit: AEC3_SPA_FLAVOR=unsafe-math sh build.sh
 if [ "${AEC3_SPA_FLAVOR:-}" = unsafe-math ]; then
-    rtk proxy docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+    docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
         -e AEC3_SPA_FLAVOR=unsafe-math -v "$repo:/repo:ro" -v "$build/src:/output" p2000-aec3-spa-builder:0.1 \
         sh /repo/audio/aec3-spa/build-inside.sh
     cp "$build/src/libspa-aec-p2000.unsafe-math.stripped.so" "$build/libspa-aec-p2000.unsafe-math.so"

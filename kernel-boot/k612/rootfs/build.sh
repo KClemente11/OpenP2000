@@ -19,11 +19,14 @@
 # /opt/openp2000/MANIFEST.sha256. The image builds without them. TO PUT NEW BINARIES IN:
 # rebuild them in the fork, then run this script again (that is the only step).
 #
-# Packages come from the Debian archive at build time, so the image is not
-# bit-reproducible; packages.txt records the exact versions that went in, and
-# packages-source.txt (also in the image, /usr/share/doc/openp2000/
-# debian-packages.txt) the source package and source version of each: keep both
-# with every image that is given to someone else (SOURCE.md).
+# Packages come from snapshot.debian.org at the fixed time DEBIAN_SNAPSHOT (below), on the
+# base image pinned by digest, so two builds install the same versions; DEBIAN_SNAPSHOT=none
+# uses the live archive instead (versions of the build day). packages.txt records the exact
+# versions that went in, and packages-source.txt (also in the image, /usr/share/doc/openp2000/
+# debian-packages.txt) the source package and source version of each: keep both with every
+# image that is given to someone else (SOURCE.md). SOURCE_DATE_EPOCH, when set, stamps every
+# file of the squashfs and its creation time with that time (and is passed to the package
+# scripts), so that equal inputs give a more nearly equal image; release/build-release.sh sets it.
 #
 # The image is trimmed after installation (trim.sh, run in the same container):
 # GStreamer plugin files outside GST_KEEP_PLUGINS are deleted, then every
@@ -34,7 +37,15 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT="$HERE/../../build/k612/rootfs"
-BASE=debian:trixie-slim
+# debian:trixie-20261104-slim (the base of every stick root since 2026-11), the armhf image is picked from the index
+BASE=${ROOTFS_BASE:-debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2}
+# snapshot.debian.org time of the packages (the reference root d6c4ed38... was built from the live
+# archive on 2026-11-24 about 22:00 UTC). Change it deliberately, then review rootfs-nand's
+# trim-nand.list and removed-files.txt against the new root.
+DEBIAN_SNAPSHOT=${DEBIAN_SNAPSHOT:-20261124T220000Z}
+case $DEBIAN_SNAPSHOT in none | [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;; *) echo "DEBIAN_SNAPSHOT is none or YYYYMMDDTHHMMSSZ" >&2; exit 1 ;; esac
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-}
+case $SOURCE_DATE_EPOCH in "" | *[!0-9]*) SOURCE_DATE_EPOCH= ;; esac
 TOOLS=p2000-k419:0.3	# has mksquashfs 4.5 (-tar)
 NAME=p2000-rootfs-build-$$
 PKGS="gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
@@ -114,7 +125,10 @@ fi
 # the three files out.
 AEC_DIR=$HERE/../../../audio/aec3-spa
 AEC_PLUGIN=${AEC_PLUGIN:-$AEC_DIR/build/libspa-aec-p2000.so}
-AEC_PLUGIN_SHA256=${AEC_PLUGIN_SHA256:-28d8e65fd892ae7620b81d20eed88f22185eddecc4f0507fa444b70725359b25}
+# 29c550c2... (2026-12-12): the same 329,108-byte build from the committed sources, reproduced with
+# the old and the snapshot-pinned builder image; the earlier pin 28d8e65f... (the build loaded on the
+# unit) was not reproducible from them. Built, not confirmed on the car.
+AEC_PLUGIN_SHA256=${AEC_PLUGIN_SHA256:-29c550c29148e86716afb00df9f8b1bf042c67e7e48b75fc3a8e208a424d8cfe}
 if [ "${AEC_CALL:-1}" != 0 ]; then
   [ -f "$AEC_PLUGIN" ] || { echo "call echo canceller plugin missing: $AEC_PLUGIN (run sh audio/aec3-spa/build.sh, or AEC_CALL=0 to leave it out)" >&2; exit 1; }
   aec_sum=$(shasum -a 256 "$AEC_PLUGIN" | cut -d' ' -f1)
@@ -164,8 +178,15 @@ done
 docker image inspect "$TOOLS" >/dev/null 2>&1 || { echo "build $TOOLS first (kernel-boot/k419/build.sh)" >&2; exit 1; }
 trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
 docker run --platform linux/arm/v7 --name "$NAME" -v "$HERE":/p2000-rootfs:ro "$@" \
-  -e GST_KEEP_PLUGINS="$(echo $GST_KEEP_PLUGINS)" -e DROP_PATHS="$(set -f; echo $DROP_PATHS)" "$BASE" sh -ec "
+  -e GST_KEEP_PLUGINS="$(echo $GST_KEEP_PLUGINS)" -e DROP_PATHS="$(set -f; echo $DROP_PATHS)" \
+  -e DEBIAN_SNAPSHOT="$DEBIAN_SNAPSHOT" -e P2000_SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" "$BASE" sh -ec "
   export DEBIAN_FRONTEND=noninteractive
+  [ -z \"\$P2000_SOURCE_DATE_EPOCH\" ] || export SOURCE_DATE_EPOCH=\$P2000_SOURCE_DATE_EPOCH
+  if [ \"\$DEBIAN_SNAPSHOT\" != none ]; then
+    printf 'Types: deb\\nURIs: http://snapshot.debian.org/archive/debian/%s\\nSuites: trixie trixie-updates\\nComponents: main\\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\\n\\nTypes: deb\\nURIs: http://snapshot.debian.org/archive/debian-security/%s\\nSuites: trixie-security\\nComponents: main\\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\\n' \\
+      \$DEBIAN_SNAPSHOT \$DEBIAN_SNAPSHOT > /etc/apt/sources.list.d/debian.sources
+    printf 'Acquire::Check-Valid-Until \\042false\\042;\\nAcquire::Retries \\0428\\042;\\nAcquire::http::Timeout \\04260\\042;\\n' > /etc/apt/apt.conf.d/80snapshot
+  fi
   apt-get update -q
   apt-get install -y -q --no-install-recommends $(echo $PKGS)
   # the slim FFmpeg libraries and libgstlibav.so go in before trim.sh (it needs the plugin file to keep it)
@@ -204,17 +225,20 @@ docker run --platform linux/arm/v7 --name "$NAME" -v "$HERE":/p2000-rootfs:ro "$
   mkdir -p /usr/share/doc/openp2000
   dpkg-query -W -f='\${binary:Package} \${Version} \${source:Package} \${source:Version}\n' > /usr/share/doc/openp2000/debian-packages.txt
   cp /usr/share/doc/openp2000/debian-packages.txt /packages-source.txt
+  echo \$DEBIAN_SNAPSHOT > /usr/share/doc/openp2000/debian-snapshot.txt
   for f in THIRD-PARTY-NOTICES.md SOURCE.md LICENSING.md; do
     [ ! -f /p2000-notices/\$f ] || install -m 0644 -o root -g root /p2000-notices/\$f /usr/share/doc/openp2000/\$f
   done
-  chmod 0644 /usr/share/doc/openp2000/debian-packages.txt
+  chmod 0644 /usr/share/doc/openp2000/debian-packages.txt /usr/share/doc/openp2000/debian-snapshot.txt
 " > "$OUT/build.log" 2>&1 || { tail -n 30 "$OUT/build.log" >&2; exit 1; }
 docker cp "$NAME:/packages.txt" "$OUT/packages.txt"
 docker cp "$NAME:/packages-source.txt" "$OUT/packages-source.txt"
 rm -f "$OUT/p2000-root.sqsh"
 # /.dockerenv and the container's own resolver files do not belong in the image.
-docker export "$NAME" | docker run --rm -i -e SQSH_COMP="$SQSH_COMP" -e SQSH_BLOCK="$SQSH_BLOCK" -v "$OUT":/out "$TOOLS" sh -ec '
-  mksquashfs - /out/p2000-root.sqsh -tar $SQSH_COMP -b $SQSH_BLOCK -noappend -no-progress -all-root \
+echo "$DEBIAN_SNAPSHOT" > "$OUT/debian-snapshot.txt"
+docker export "$NAME" | docker run --rm -i -e SQSH_COMP="$SQSH_COMP" -e SQSH_BLOCK="$SQSH_BLOCK" -e T="$SOURCE_DATE_EPOCH" -v "$OUT":/out "$TOOLS" sh -ec '
+  times=; [ -z "$T" ] || times="-mkfs-time $T -all-time $T"
+  mksquashfs - /out/p2000-root.sqsh -tar $SQSH_COMP -b $SQSH_BLOCK -noappend -no-progress -all-root $times \
     -e .dockerenv -e packages.txt -e packages-source.txt -e p2000-notices -e p2000-rootfs -e p2000-bins -e p2000-ffslim.tar -e p2000-ui -e p2000-webui -e p2000-testsignal -e p2000-aec-plugin.so -e p2000-call-aec > /out/mksquashfs.log 2>&1 || { tail -n 20 /out/mksquashfs.log >&2; exit 1; }
   unsquashfs -s /out/p2000-root.sqsh | grep -E "Filesystem size|Compression|Number of inodes"'
 (cd "$OUT" && shasum -a 256 p2000-root.sqsh > p2000-root.sqsh.sha256 && cat p2000-root.sqsh.sha256 && ls -l p2000-root.sqsh)

@@ -26,7 +26,11 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT="$HERE/../../../build/k612/ffmpeg-slim"
-BASE=debian:trixie-slim
+# the stick root's base and package snapshot (rootfs/build.sh), so that the -dev packages are the
+# image's GStreamer; DEBIAN_SNAPSHOT=none uses the live archive
+BASE=${ROOTFS_BASE:-debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2}
+DEBIAN_SNAPSHOT=${DEBIAN_SNAPSHOT:-$(sed -n 's/^DEBIAN_SNAPSHOT=${DEBIAN_SNAPSHOT:-\([0-9TZ]*\)}$/\1/p' "$HERE/../build.sh")}
+[ -n "$DEBIAN_SNAPSHOT" ] || { echo "no DEBIAN_SNAPSHOT (rootfs/build.sh)" >&2; exit 1; }
 FFMPEG_VER=7.1.1
 FFMPEG_SHA=733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
 GSTLIBAV_VER=1.26.2
@@ -38,10 +42,17 @@ CPUFLAGS="-mcpu=cortex-a5 -mfpu=neon-vfpv4 -mfloat-abi=hard"
 mkdir -p "$OUT"
 NAME=p2000-ffmpeg-slim-$$
 trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
-docker run --platform linux/arm/v7 --name "$NAME" -v "$HERE":/ffs:ro \
+# FFSLIM_DL=<directory> (optional): already downloaded archives (checked against the hashes all the same)
+DL=${FFSLIM_DL:-$OUT/empty-dl}; mkdir -p "$DL"
+docker run --platform linux/arm/v7 --name "$NAME" -v "$HERE":/ffs:ro -v "$DL":/dl:ro \
 	-e FFMPEG_VER=$FFMPEG_VER -e FFMPEG_SHA=$FFMPEG_SHA -e GSTLIBAV_VER=$GSTLIBAV_VER -e GSTLIBAV_SHA=$GSTLIBAV_SHA \
-	-e AAC_DECODERS="$AAC_DECODERS" -e CPUFLAGS="$CPUFLAGS" "$BASE" sh -ec '
+	-e AAC_DECODERS="$AAC_DECODERS" -e CPUFLAGS="$CPUFLAGS" -e DEBIAN_SNAPSHOT="$DEBIAN_SNAPSHOT" "$BASE" sh -ec '
 	export DEBIAN_FRONTEND=noninteractive
+	if [ "$DEBIAN_SNAPSHOT" != none ]; then
+		printf "Types: deb\nURIs: http://snapshot.debian.org/archive/debian/%s\nSuites: trixie trixie-updates\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n\nTypes: deb\nURIs: http://snapshot.debian.org/archive/debian-security/%s\nSuites: trixie-security\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n" \
+			$DEBIAN_SNAPSHOT $DEBIAN_SNAPSHOT > /etc/apt/sources.list.d/debian.sources
+		printf "Acquire::Check-Valid-Until \"false\";\nAcquire::Retries \"8\";\nAcquire::http::Timeout \"60\";\n" > /etc/apt/apt.conf.d/80snapshot
+	fi
 	apt-get update -q
 	# build tools; the -dev packages must be the same GStreamer as the image (1.26.x)
 	apt-get install -y -q --no-install-recommends build-essential meson ninja-build pkg-config curl ca-certificates xz-utils python3 \
@@ -49,8 +60,8 @@ docker run --platform linux/arm/v7 --name "$NAME" -v "$HERE":/ffs:ro \
 	echo "build GStreamer: $(pkg-config --modversion gstreamer-1.0 gstreamer-audio-1.0)"
 	MA=$(gcc -print-multiarch)
 	mkdir -p /src /out/stage && cd /src
-	curl -fsSLO https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VER.tar.xz
-	curl -fsSLO https://gstreamer.freedesktop.org/src/gst-libav/gst-libav-$GSTLIBAV_VER.tar.xz
+	if [ -f /dl/ffmpeg-$FFMPEG_VER.tar.xz ]; then cp /dl/ffmpeg-$FFMPEG_VER.tar.xz .; else curl -fsSLO https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VER.tar.xz; fi
+	if [ -f /dl/gst-libav-$GSTLIBAV_VER.tar.xz ]; then cp /dl/gst-libav-$GSTLIBAV_VER.tar.xz .; else curl -fsSLO https://gstreamer.freedesktop.org/src/gst-libav/gst-libav-$GSTLIBAV_VER.tar.xz; fi
 	echo "$FFMPEG_SHA  ffmpeg-$FFMPEG_VER.tar.xz
 $GSTLIBAV_SHA  gst-libav-$GSTLIBAV_VER.tar.xz" | sha256sum -c -
 	tar -xf ffmpeg-$FFMPEG_VER.tar.xz && tar -xf gst-libav-$GSTLIBAV_VER.tar.xz

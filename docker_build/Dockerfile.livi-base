@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# The base of the LIVI fork's builder. The fork's platform/p2000/Dockerfile (patch
+# openp2000-0001) starts `FROM opennbt-ui-verify:local`, a name that was only ever a local
+# image; this file defines it from public parts, reconstructed from that image's history
+# (f10de281..., 2026-10-30): Debian trixie, the build tools and the -dev packages the Rust
+# crates link against (GStreamer, OpenSSL, udev, xkbcommon, libinput, libseat, GBM, Wayland,
+# fontconfig), and rustup 1.29.2 with no toolchain. The toolchain (beta-2026-10-18) is
+# installed into the build cache by release/build-release.sh (the fork's build mounts its own
+# /cargo and /rustup over the image's), so rustup-init is also kept at /usr/local/bin.
+#
+# Pinned: the base by digest (debian:trixie-20261104), every Debian package by the
+# snapshot.debian.org time DEBIAN_SNAPSHOT (the reference builder mrlivi-builder:0.1 was made
+# 2026-11-05 00:28 UTC; the fork's Dockerfile installs its packages with this image's APT
+# sources, so it gets the same snapshot), rustup-init by SHA-256.
+#
+#   docker build -t opennbt-ui-verify:local -f docker_build/Dockerfile.livi-base docker_build
+FROM debian:trixie-20261104@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+ARG DEBIAN_SNAPSHOT=20261105T002800Z
+ARG TARGETARCH
+RUN printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian/%s\nSuites: trixie trixie-updates\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n\nTypes: deb\nURIs: http://snapshot.debian.org/archive/debian-security/%s\nSuites: trixie-security\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' \
+      "$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" > /etc/apt/sources.list.d/debian.sources \
+    && printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "8";\nAcquire::http::Timeout "60";\n' > /etc/apt/apt.conf.d/80snapshot \
+    && echo "$DEBIAN_SNAPSHOT" > /etc/debian-snapshot
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      build-essential pkg-config ca-certificates curl git cmake libssl-dev libudev-dev \
+      libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+      libxkbcommon-dev libinput-dev libseat-dev libgbm-dev libwayland-dev libfontconfig1-dev \
+    && rm -rf /var/lib/apt/lists/*
+ENV CARGO_HOME=/cargo RUSTUP_HOME=/rustup PATH=/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ARG RUSTUP_VERSION=1.29.2
+ARG RUSTUP_SHA256_arm64=a9c168dbea81a84671c6b7a5c1795cb0eb699020110d107ddfca427bd797e697
+ARG RUSTUP_SHA256_amd64=5be191e8c70a5007074254cb74d78dbfdd25cd5a61c27de7b8e5410122ec24f4
+RUN case "$TARGETARCH" in \
+      arm64) t=aarch64-unknown-linux-gnu sum=$RUSTUP_SHA256_arm64 ;; \
+      amd64) t=x86_64-unknown-linux-gnu sum=$RUSTUP_SHA256_amd64 ;; \
+      *) echo "no rustup-init pin for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL --retry 5 -o /usr/local/bin/rustup-init "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$t/rustup-init" \
+    && echo "$sum  /usr/local/bin/rustup-init" | sha256sum -c - \
+    && chmod 0755 /usr/local/bin/rustup-init \
+    && rustup-init -y --profile minimal --default-toolchain none --no-modify-path
+WORKDIR /src/native
