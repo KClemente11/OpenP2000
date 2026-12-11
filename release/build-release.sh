@@ -291,8 +291,10 @@ run nand-root env -u AP_PASSPHRASE_FILE -u OTA_PUBKEY -u OTA_VERSION -u STOCK_ZI
 	OUT="$NO" SRC_SQSH="$ROOT" SRC_SHA256="$(sha "$ROOT")" \
 	KMOD_SQSH="$B/install/p2000-modules.sqsh" KMOD_TAR="$B/install/nand/p2000-kmod-nand.tar" \
 	DROPBEAR="$DROPBEAR" CARRY_FILES=1 AP_PASSPHRASE_FILE=none GST_REGISTRY=none \
-	MCU_READY=1 STATE_FLASH=1 DSP_EQ=1 CHECK_INSIDE=1 \
+	MCU_READY=1 STATE_FLASH=1 DSP_EQ=1 CHECK_INSIDE=1 OPENP2000_BINS="$LA/openp2000-app" \
 	OPENP2000_VERSION="$FULL" OPENP2000_BUILD_SHA="$COMMIT" sh "$K/rootfs-nand/build.sh"
+# check-inside compared the image's LIVI binaries with this build's (OPENP2000_BINS above)
+[ "$(grep -c 'equals the local build' "$NO/check-inside.txt")" = 4 ] || die "check-inside did not find this build's 4 LIVI binaries in the NAND root"
 grep -q '^ap_passphrase=none$' "$NO/build-info.txt" 2>/dev/null || grep -q 'passphrase: none in the image' "$NO/build-info.txt" ||
 	die "the NAND root build did not record 'no passphrase'"
 # wired CarPlay stays off in the shipped launcher

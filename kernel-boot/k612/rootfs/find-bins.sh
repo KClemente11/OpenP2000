@@ -11,7 +11,7 @@ if [ -n "${OPENP2000_BINS:-}" ]; then
 	[ -d "$OPENP2000_BINS" ] && (cd "$OPENP2000_BINS" && pwd)
 	exit 0
 fi
-for d in "$(git -C "$HERE" rev-parse --show-toplevel)" "$(cd "$(git -C "$HERE" rev-parse --git-common-dir)/.." && pwd)"; do
+for d in "$(git -C "$HERE" rev-parse --show-toplevel)" "$(dirname "$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)")"; do
 	if [ -f "$d/.local/mrlivi-build/artifacts/openp2000-app/livi-core" ]; then
 		(cd "$d/.local/mrlivi-build/artifacts/openp2000-app" && pwd)
 		exit 0

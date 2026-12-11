@@ -169,7 +169,7 @@ TAG=p2000-rootfs-nand-$$
 VOL=$TAG-work
 
 top=$(git -C "$HERE" rev-parse --show-toplevel)
-common=$(cd "$(git -C "$HERE" rev-parse --git-common-dir)/.." && pwd)
+common=$(dirname "$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)")
 [ "$STOCK_ZIP" = none ] || [ -f "$STOCK_ZIP" ] || { echo "STOCK_ZIP $STOCK_ZIP not found (it is optional: leave it unset)" >&2; exit 1; }
 dropbear_sum=none ap_pass=none
 if [ "$CARRY_FILES" = 1 ]; then
