@@ -96,7 +96,8 @@ $GSTLIBAV_SHA  gst-libav-$GSTLIBAV_VER.tar.xz" | sha256sum -c -
 	echo "--- payload"; find . -type f -o -type l | sort | xargs ls -l
 	echo "--- NEEDED"; for f in usr/lib/$MA/libav*.so.*.* usr/lib/$MA/gstreamer-1.0/libgstlibav.so; do echo $f; readelf -d $f | sed -n "s/.*(NEEDED).*\[\(.*\)\]/    \1/p"; done
 	readelf -A usr/lib/$MA/libavcodec.so.*.*.* | grep -E "Tag_CPU_name|Tag_FP_arch|Tag_Advanced_SIMD_arch" || true
-	tar -C /out/stage --owner=0 --group=0 --numeric-owner --sort=name -cf /out/ffmpeg-slim.tar .
+	# fixed times: the same bytes on every build (the root build sets its own times anyway)
+	tar -C /out/stage --owner=0 --group=0 --numeric-owner --sort=name --mtime=@0 -cf /out/ffmpeg-slim.tar .
 	cp /src/ffmpeg-$FFMPEG_VER/config.h /out/ffmpeg-config.h
 	( cd /out/stage; find . -type f | sort | xargs sha256sum ) > /out/MANIFEST.txt
 	printf "%s  ffmpeg-%s.tar.xz\n%s  gst-libav-%s.tar.xz\n" $FFMPEG_SHA $FFMPEG_VER $GSTLIBAV_SHA $GSTLIBAV_VER > /out/SOURCES.sha256

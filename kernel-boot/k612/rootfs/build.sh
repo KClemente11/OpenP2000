@@ -208,6 +208,12 @@ docker run --platform linux/arm/v7 --name "$NAME" -v "$HERE":/p2000-rootfs:ro "$
   mkdir -p /run /tmp
   apt-get clean
   rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/*.log /var/log/apt /root/.cache /usr/share/man/* /usr/share/locale/* /usr/share/info/*
+  # Reproducible root, no shared id: the dbus package wrote a random machine id at install time
+  # (the same on every unit, another on every build). An empty /etc/machine-id makes
+  # openp2000-services create one at boot (dbus-uuidgen --ensure, then the /var/lib/dbus link).
+  # ldconfig's aux-cache records inode numbers and times and is not used at run time.
+  : > /etc/machine-id
+  rm -f /var/lib/dbus/machine-id /var/cache/ldconfig/aux-cache
   # Licence notices stay in the image: every package's /usr/share/doc/<package>/copyright
   # (the licence texts they point to are in /usr/share/common-licenses, from base-files) and
   # the doc-directory symlinks some packages use to share one. Everything else under
