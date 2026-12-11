@@ -57,7 +57,7 @@ SRC=p2000-k612-src
 SCRATCH=p2000-k612-install-scratch
 # The spike image (zImage + ark1668-p2000-spike.dtb) the variant is derived
 # from: the same one perf/build.sh pins.
-BASE=38cf5bb05cc9a20089a168210f47fa992de9d63ce50b9fdd6e19dbf7dabf8bd6
+BASE=e0a195b919516ab3f1d5266bfc43434cbf404ed34dd37632001df119853c4c43
 docker volume inspect "$SRC" >/dev/null 2>&1 || { echo "run kernel-boot/k612/build.sh first ($SRC missing)" >&2; exit 1; }
 [ "$(shasum -a 256 "$SPIKE_OUT/zImage-spike" | cut -d' ' -f1)" = "$BASE" ] ||
   { echo "kernel-boot/build/k612/zImage-spike is not $BASE; update BASE deliberately" >&2; exit 1; }

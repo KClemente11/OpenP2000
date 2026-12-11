@@ -18,9 +18,10 @@
 
 ## OpenP2000 r6 (built 2026-12-10; offline only, NOT run on the unit)
 
-> After r6, main switched wired CarPlay off again (`LIVI_CP_WIRED=0`, no `CONFIG_TUN`, `BASE` back to
-> `38cf5bb0…`); the wired work is on the branch `feature/wired-carplay`. The next build from main is
-> wireless only and uses the r5 kernel base.
+> After r6, main switched wired CarPlay off again (`LIVI_CP_WIRED=0`, no `CONFIG_TUN`); the wired work
+> is on the branch `feature/wired-carplay`. `k612/build.sh` on main (2026-12-12): VERIFIED, new
+> `zImage-spike` `e0a195b9…` (r5's `38cf5bb0…` without TUN, plus the later `musb_ark` start-up string
+> and comment changes); `install/build.sh` pins it. The next build from main is wireless only.
 
 The UI fixes from the r5 car test (`c9b246e`: the AECM-only call echo canceller, knob media controls,
 back chevrons, the "Show Wi-Fi password" row) and wired CarPlay (`LIVI_CP_WIRED=1`, `CONFIG_TUN=y` in the
