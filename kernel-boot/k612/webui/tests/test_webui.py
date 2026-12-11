@@ -602,8 +602,11 @@ class Variants(unittest.TestCase):
         try:
             def cpu_ticks():
                 out = subprocess.run(["ps", "-o", "time=,rss=", "-p", str(u.proc.pid)], capture_output=True, text=True).stdout.split()
-                m, s = out[0].split(":")
-                return float(m) * 60 + float(s), int(out[1])
+                # macOS prints M:SS.ss, procps [[DD-]HH:]MM:SS
+                secs = 0.0
+                for part in out[0].split("-")[-1].split(":"):
+                    secs = secs * 60 + float(part)
+                return secs, int(out[1])
             t0, _ = cpu_ticks()
             time.sleep(3)
             t1, rss = cpu_ticks()

@@ -70,6 +70,9 @@ svc start web --if-enabled > "$T/out" 2>&1
 alive_pid && ok "running (pid $(cat "$T/run/web.pid"))" || bad "not running: $(cat "$T/out") $(cat "$T/webui.log" 2> /dev/null)"
 pid=$(cat "$T/run/web.pid" 2> /dev/null)
 ni=$(ps -o ni= -p "$pid" 2> /dev/null | tr -d ' ')
+# Linux procps prints '-' for a SCHED_IDLE process (the server sets that too): read the nice
+# value from /proc there (field 19 of stat, counted after the command name)
+[ "$ni" != - ] || [ ! -r "/proc/$pid/stat" ] || ni=$(sed 's/.*) //' "/proc/$pid/stat" | cut -d' ' -f17)
 # no nice command at the start (the initramfs BusyBox has none: test-webui-outside.sh); the server lowers itself
 if [ $REAL = 1 ]; then [ "${ni:-0}" = 19 ] && ok "nice $ni, set by the server itself" || bad "nice is '$ni'"; fi
 code=$(cat "$T/run/webui/pair-code" 2> /dev/null)
