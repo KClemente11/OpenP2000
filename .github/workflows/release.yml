@@ -1,0 +1,179 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+#
+# Tests, then the release build (release/build-release.sh, see docs/BUILDING.md), then the
+# GitHub release:
+#   - VERSION (+ "-<release/STAGE>") has no tag v<version> yet: tag this commit and publish the
+#     release "OpenP2000 <version>" (a pre-release while release/STAGE is set).
+#   - The tag exists already: update the rolling pre-release "main-latest" (its tag moves to
+#     this commit, its assets are replaced). A versioned release is never changed or deleted.
+# Nothing here touches a unit. Third-party actions are pinned by commit.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tools the shell suites use
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends busybox cpio patch xxd file procps zstd
+      - name: Python unit tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Web interface (host build, server and test-signal tests)
+        run: make -C kernel-boot/k612/webui test
+      - name: Offline shell suites (init, autostart, NAND root, Wi-Fi, boot log, services, settings)
+        run: |
+          K=$PWD/kernel-boot/k612
+          fail=0
+          for t in "install/init-test.sh $K" "install/bootlog-test.sh $K" "install/wifi-test.sh $K" \
+                   "install/nand-test.sh $K" "install/autostart-test.sh $K" "initramfs/autostart-test.sh $K/initramfs" \
+                   rootfs/test-webui-service.sh rootfs/test-carplay-config.sh rootfs/test-webui-outside.sh; do
+            set -- $t
+            echo "::group::$1"
+            if sh "$K/$1" ${2:+"$2"}; then echo "::endgroup::"; else echo "::endgroup::"; echo "::error::$1 failed"; fail=1; fi
+          done
+          echo "::group::call-aec settings"
+          sh audio/aec3-spa/call-aec/test-settings.sh || fail=1
+          echo "::endgroup::"
+          exit $fail
+
+  build:
+    needs: tests
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm
+      - name: Disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
+          df -h / /var/lib/docker 2>/dev/null || df -h /
+      - name: Download cache (archives, Rust toolchain and crates, LIVI upstream commit)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: release/cache
+          key: release-cache-${{ hashFiles('kernel-boot/k612/build.sh', 'kernel-boot/k612/rootfs/ffmpeg-slim/build.sh', 'ssh/build-dropbear.sh', 'audio/aec3-spa/source.json', 'release/build-release.sh', 'kernel-boot/k612/research/patches-proposed/openp2000-0*.patch') }}
+          restore-keys: release-cache-
+      - name: Build the release
+        run: sh release/build-release.sh
+      - name: Build records
+        if: always()
+        run: |
+          mkdir -p release/records
+          cp -r release/work/logs release/work/times.txt release/work/images.txt release/work/gates.txt release/records/ 2>/dev/null || true
+          cp release/work/rootfs-nand/build-info.txt release/work/rootfs-nand/check-ubi.txt release/work/rootfs-nand/check-inside.txt \
+            release/work/rootfs-nand/removed-files.txt release/records/ 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-out
+          path: release/out/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release-records
+          path: release/records/
+          retention-days: 30
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-out
+          path: out
+      - name: Version
+        id: v
+        run: |
+          version=$(tr -d ' \r\n' < VERSION)
+          stage=$(tr -d ' \r\n' < release/STAGE 2>/dev/null || true)
+          full=$version${stage:+-$stage}
+          grep -q "^OpenP2000 $full\$" out/BUILDINFO || { echo "::error::out/BUILDINFO is not version $full"; exit 1; }
+          grep -q "^commit  *$GITHUB_SHA " out/BUILDINFO || { echo "::error::out/BUILDINFO is not commit $GITHUB_SHA"; exit 1; }
+          (cd out && sha256sum -c SHA256SUMS)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "stage=$stage" >> "$GITHUB_OUTPUT"
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$full" >/dev/null; then
+            echo "kind=rolling" >> "$GITHUB_OUTPUT"
+          else
+            echo "kind=versioned" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Versioned release v${{ steps.v.outputs.full }}
+        if: steps.v.outputs.kind == 'versioned'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          STAGE: ${{ steps.v.outputs.stage }}
+          FULL: ${{ steps.v.outputs.full }}
+        run: |
+          {
+            python3 release/changelog-section.py "$VERSION"
+            echo
+            echo "Install: [docs/INSTALL.md](https://github.com/$GH_REPO/blob/v$FULL/docs/INSTALL.md)." \
+                 "Build record: BUILDINFO. Source: the two source archives below."
+            echo
+            echo '```'
+            cat out/SHA256SUMS
+            echo '```'
+          } > notes.md
+          pre=
+          [ -z "$STAGE" ] || pre=--prerelease
+          gh release create "v$FULL" --target "$GITHUB_SHA" --title "OpenP2000 $FULL" --notes-file notes.md $pre out/*
+      - name: Rolling pre-release main-latest
+        if: steps.v.outputs.kind == 'rolling'
+        run: |
+          tag=main-latest
+          {
+            echo "The latest build of main, commit $GITHUB_SHA. Alpha and untested:" \
+                 "built by CI, not run on a unit. Use a versioned release unless you are testing."
+            echo
+            python3 release/changelog-section.py Unreleased
+            echo
+            echo '```'
+            cat out/SHA256SUMS
+            echo '```'
+          } > notes.md
+          git tag -f "$tag" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$tag"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "OpenP2000 latest build of main (alpha, untested)" --notes-file notes.md --prerelease --latest=false
+            gh release upload "$tag" out/* --clobber
+            # assets of an earlier version that this build does not have
+            gh release view "$tag" --json assets -q '.assets[].name' | while read -r a; do
+              [ -e "out/$a" ] || gh release delete-asset "$tag" "$a" -y
+            done
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "OpenP2000 latest build of main (alpha, untested)" \
+              --notes-file notes.md --prerelease --latest=false out/*
+          fi
