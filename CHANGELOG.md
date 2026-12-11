@@ -1,10 +1,34 @@
 # Changelog
 
-## OpenP2000 (unreleased)
+Versions follow `VERSION`. To release: write what changed under
+"Unreleased", run `python3 release/bump-version.py patch|minor|major`, commit
+and push to main. CI then builds the release images and publishes the
+release with that version's section as its notes. Every other push to main
+refreshes the rolling "latest build of main" pre-release.
 
-The project is now OpenP2000: its own operating system for P2000 MMI head
-units, with no vendor software. Nothing is released yet; there are no images
-to download. Tested on one unit in a right-hand-drive BMW with CIC.
+All releases are alpha for now: `release/STAGE` holds `alpha`, so version
+0.3.0 is published as `v0.3.0-alpha`, marked as a pre-release on GitHub, and
+the About page shows `0.3.0-alpha`. An empty `release/STAGE` ends that.
+
+## Unreleased
+
+Nothing yet.
+
+## 0.3.0 (2026-12-12)
+
+The first public release (alpha) of OpenP2000: its own operating system for P2000 MMI
+head units, with no vendor software. Tested on one unit in a right-hand-drive
+BMW with CIC. Install with [docs/INSTALL.md](docs/INSTALL.md).
+
+The release images are built by CI from this repository, including a freshly
+built Debian root. The features below were confirmed on the car with images
+built the same way on the maintainer's computer (builds r5 and r6); the exact
+CI-built image of a release has not itself been run on the car unless its
+notes say so.
+
+Release images have the MCU ready command, the car settings and pairing kept
+in the guarded state partition, and the equalizer's DSP frames switched on.
+Wired CarPlay is off.
 
 Confirmed on the car:
 

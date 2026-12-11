@@ -44,16 +44,17 @@
 #         compared field by field. Nothing is copied out of it.
 #         DSP_EQ=1 (default 0) adds an empty /etc/openp2000/dsp-eq.enable (root:root 0644): the
 #         Equalizer page and openp2000-dsp may then send the DSP frames 11/51, 11/70, 11/71 to the MCU
-#         (approved by the user for the unit 2026-12-08; research/dsp-eq/README.md). Default image: none (checked).
+#         (approved by the user for the unit 2026-12-08, confirmed on the car; on in every release image since
+#         0.3.0, see release/build-release.sh; research/dsp-eq/README.md). Default image: none (checked).
 #         MCU_READY=1 (default 0) adds an empty /etc/openp2000/mcu-ready.enable (root:root 0644):
 #         the install autostart then sends the MCU ready frame without a stick file (a stick's
-#         p2000-mcu-ready.off still vetoes it). Approved by the user for the unit only; the
-#         default image never has the file (checked).
+#         p2000-mcu-ready.off still vetoes it). Confirmed on the car; on in every release image since
+#         0.3.0 (release/build-release.sh). The default image never has the file (checked).
 #         STATE_FLASH=1 (default 0) adds an empty /etc/openp2000/state-flash.enable (root:root
 #         0644): the NAND init then switches NAND writing on for the p2000-state partition
 #         and keeps Bluetooth bonds etc. there (research/persistent-state.md; a stick's
-#         p2000-state-flash.off still vetoes it). Only after the user approves NAND writes;
-#         the default image never has the file (checked).
+#         p2000-state-flash.off still vetoes it). Confirmed on the car; on in every release image
+#         since 0.3.0 (release/build-release.sh). The default image never has the file (checked).
 #         OTA_PUBKEY=<64 hex digits | file holding them> (default none) adds
 #         /etc/openp2000/ota-pubkey.ed25519 (root:root 0644): the owner's addon signing key
 #         (ota/make-package.py keygen/pubkey; the PUBLIC key only). Without it the NAND init

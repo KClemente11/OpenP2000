@@ -13,6 +13,15 @@ start is [RECOVERY.md](RECOVERY.md); the known risks are listed in
 - The boot logo partition (mtd8), only if you run the separate logo stick.
   That has not been done on a unit.
 
+## What OpenP2000 sends to the MCU
+
+Release images send the vehicle MCU three kinds of messages, all confirmed
+on the car: the original firmware's ready command at each start, the car
+settings from the Car page, and the equalizer frames for the audio DSP (only
+useful with the DSP option fitted). They never send the MCU firmware or an
+MCU update. An empty file `p2000-mcu-ready.off` on a USB stick present at
+start stops the ready command for that start.
+
 ## What OpenP2000 never writes
 
 - The boot loaders: Nboot and Stepldr (mtd0) and both copies of U-Boot
