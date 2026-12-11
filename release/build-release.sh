@@ -349,7 +349,8 @@ fw() { echo "$(sha "$B/dl/$1")  $1"; }
 	for f in rtw8821c_fw-20261019.bin rtl8761b_fw-20261019.bin rtl8761b_config-20261019.bin wireless-regdb-2026.09.03.tar.xz; do echo "  $(fw "$f")"; done
 	echo "dropbear, musl      $(pin "$S/ssh/build-dropbear.sh" dropbear_sha)  dropbear-2026.94.tar.bz2"
 	echo "                    $(pin "$S/ssh/build-dropbear.sh" musl_sha)  musl-1.2.6.tar.gz"
-	echo "echo canceller      $(cat "$WORK/aec-sources.txt" | awk '{print "\n  " $3 "  " $2}')"
+	echo "echo canceller      (audio/aec3-spa/source.json):"
+	awk '{print "  " $3 "  " $2}' "$WORK/aec-sources.txt"
 	echo "ffmpeg-slim         $(pin "$FFS" FFMPEG_SHA)  ffmpeg-$(pin "$FFS" FFMPEG_VER).tar.xz"
 	echo "                    $(pin "$FFS" GSTLIBAV_SHA)  gst-libav-$(pin "$FFS" GSTLIBAV_VER).tar.xz"
 	echo "debian root         base $(pin "$K/rootfs/build.sh" BASE)"
