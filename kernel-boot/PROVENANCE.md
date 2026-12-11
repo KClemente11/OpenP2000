@@ -53,6 +53,25 @@ header.
 | `modules/p2000_latency.c` | Written new | Yoni Gozman | GPL-2.0-only |
 | `../src/kboot_main.c`, `kboot_stub.S`, `Makefile` (`kernel-boot/src/`) | Written new: a module for the stock Linux 3.4 that starts another kernel | Yoni Gozman | GPL-2.0-only |
 
+### The sound I2S driver and the SDK's BD37033 files
+
+Of the originals ported here, `sound/soc/arkmicro/ark1668_i2s.c` has the
+least explicit licence. Its header gives only an author, Jack Tang, with an
+address at ASTRI (the Hong Kong Applied Science and Technology Research
+Institute). It has no copyright line and no licence text. Its only licence
+statement is `MODULE_LICENSE("GPL")`. I treat it as GPL for three reasons:
+that declaration, its publication inside a GPL-2.0 kernel tree, and the fact
+that it is a loadable module built against the kernel's GPL-only interfaces.
+If ASTRI or ArkMicro says otherwise, I will remove the port (`src/sound-arkmicro/ark1668_i2s.c`)
+and write the I2S driver new from the register descriptions.
+
+The same SDK directory has `BD37033.h`, the header for a ROHM BD37033 sound
+processor. It says "Proprietary and Confidential Information", property of
+ASTRI. Its driver, `BD37033.c`, has no header and declares
+`MODULE_LICENSE("GPL")`. OpenP2000 uses neither file. No file here includes or copies them. `k612/tools/bd37033ctl.c` is written new: it uses the
+chip's register numbers, which are facts about the chip, and the start-up
+sequence observed in the stock kernel. It is not part of a release image.
+
 ## Device trees
 
 | File | Origin | Licence |
