@@ -167,6 +167,7 @@ step images "build images from the committed Dockerfiles"
 # build_image TAG DOCKERFILE CONTEXT [PARENT_TAG]
 build_image() {
 	tag=$1 file=$2 ctx=$3 parent=${4:-}
+	rel=${file#"$WORK"/}; rel=${rel#src/}	# repository path, or livi/... for the fork's
 	name=$(echo "$tag" | tr ':/' '--')
 	key=$( { cat "$file"; [ -z "$parent" ] || grep "^$parent " "$WORK/images.txt" | cut -d' ' -f3; } | sha_in | cut -c1-16)
 	arc=
@@ -175,13 +176,13 @@ build_image() {
 		echo "   $tag: loading $(basename "$arc")"
 		run "image-$name" sh -c 'gzip -dc "$1" | docker load' sh "$arc"
 	else
-		echo "   $tag: building ${file#"$S"/}"
+		echo "   $tag: building $rel"
 		run "image-$name" docker build --progress=plain -t "$tag" -f "$file" "$ctx"
 		[ -z "$arc" ] || run "image-$name-save" sh -c 'docker save "$1" | gzip -1 > "$2.part" && mv "$2.part" "$2"' sh "$tag" "$arc"
 	fi
 	id=$(img_id "$tag"); [ -n "$id" ] || die "no image $tag after the build"
 	docker tag "$id" "$tag"	# (Docker Desktop: a re-tag by ID makes `docker image inspect` find it)
-	echo "$tag $id key=$key ${file#"$S"/}" >> "$WORK/images.txt"
+	echo "$tag $id key=$key $rel" >> "$WORK/images.txt"
 	[ -z "$arc" ] || echo "$(basename "$arc")" >> "$WORK/image-cache-used.txt"
 }
 build_image p2000-k419:0.3 "$S/kernel-boot/k419/Dockerfile" "$S/kernel-boot/k419"
