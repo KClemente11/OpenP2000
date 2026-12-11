@@ -44,6 +44,12 @@ interface running against a mock unit on my Mac, not from the car. More in
 > law. See [LICENSE](LICENSE) for the full terms, and read
 > [docs/SAFETY.md](docs/SAFETY.md) before you install.
 
+## Install
+
+Releases are on the [Releases page](https://github.com/gozmanyoni/OpenP2000/releases).
+All of them are alpha. Follow [docs/INSTALL.md](docs/INSTALL.md): BMW CIC
+only, and keep the original vendor update package before you start.
+
 ## Independent project
 
 OpenP2000 has no affiliation with, sponsorship from or endorsement by BMW,
@@ -104,6 +110,7 @@ none of those has been tried. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)
 | [docs/STATUS.md](docs/STATUS.md) | Every feature and its status, known gaps and risks. |
 | [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | Car platforms and what is known about each. |
 | [docs/SAFETY.md](docs/SAFETY.md) | What is written to the unit and what never is, flashing, driving, security. Read before installing. |
+| [docs/INSTALL.md](docs/INSTALL.md) | Installing a release from a USB stick, first start, updating. |
 | [docs/BUILDING.md](docs/BUILDING.md) | Building, installing, tests, repository layout. |
 | [docs/RECOVERY.md](docs/RECOVERY.md) | What to do when the unit does not start; going back to the original system. |
 | [docs/HARDWARE.md](docs/HARDWARE.md) | What is inside the unit. |

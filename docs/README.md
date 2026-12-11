@@ -20,6 +20,7 @@ tested unit is my Box-P2000, in my right-hand-drive BMW with CIC.
 | [Screenshots](SCREENSHOTS.md) | The UI and the web interface. |
 | [Linux 6.12 and the OpenP2000 system](KERNEL_612.md) | What runs on the unit, the dated results from each session on the unit, the plan and the open points. It is a log: later sections supersede earlier ones. |
 | [Linux 4.19](KERNEL_419.md) | The earlier stage: the 4.19 diagnostic kernel and why 6.12 was chosen. |
+| [Install guide](INSTALL.md) | Installing a release from a USB stick: what you need, checking the download, flashing, the first start, updating. |
 | [Recovery guide](RECOVERY.md) | What to do when the unit does not start, how to re-install OpenP2000 and how to go back to the original system; what was run on the car and what was not. |
 | [SSH access](SSH.md) | The SSH access page, the Dropbear build, operator keys and host key pinning. |
 | [Installer stick](../kernel-boot/k612/install/README-stick.md) | How to install on a unit and how to go back to the original system. |
