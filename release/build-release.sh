@@ -254,7 +254,10 @@ for d in target artifacts stickroot sysroot; do
 done
 run livi-populate docker run --rm -v "$L":/src -v "$LB/cargo":/cargo -v "$LB/rustup":/rustup \
 	-e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e TC="$RUST_TOOLCHAIN" -e RC="$RUSTC_COMMIT" -w /src mrlivi-builder:0.1 sh -ec '
-	[ -x /cargo/bin/rustup ] || rustup-init -y --profile minimal --default-toolchain none --no-modify-path
+	# rustup itself: the sha256-checked 1.29.2 of the image, never a self-update
+	rustup --version 2>/dev/null | grep -q "^rustup 1\.29\.2 " || rustup-init -y --profile minimal --default-toolchain none --no-modify-path
+	rustup set auto-self-update disable
+	rustup --version 2>/dev/null | grep "^rustup "
 	rustup toolchain install "$TC" --profile minimal -c clippy,rustfmt -t armv7-unknown-linux-gnueabihf,armv7-unknown-linux-musleabihf
 	rustc +"$TC" -vV
 	rustc +"$TC" -vV | grep -qx "commit-hash: $RC" || { echo "rustc $TC is not commit $RC" >&2; exit 1; }
