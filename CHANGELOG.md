@@ -55,9 +55,9 @@ Offline only:
 - Restoring the complete original system (kernel and root) from a stick
   (never run on the unit).
 
-Not working: Android Auto (switched off, never tried), wired CarPlay (switched on in build r6
-with the kernel's TUN device; an iPhone on the USB port did not start CarPlay, cause not yet
-known).
+Not working: Android Auto (switched off, never tried), wired CarPlay (tried in build r6, where
+a plugged-in phone made the screen flicker and the USB link dropped; switched off again on main,
+work on the branch `feature/wired-carplay`).
 
 Documentation and licensing:
 

@@ -221,7 +221,7 @@ for b in livi-core openp2000-keys; do pgrep -x $b > /dev/null && ok "$b running 
 sleep 1
 for v in HOME=/root XDG_RUNTIME_DIR=/run/user/0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus LIVI_HELPER_BIN=/tmp/fakeapp/livi-helperd \
 	LIVI_GST_HOST_BIN=/tmp/fakeapp/livi-gst-host LIVI_NO_COMPOSITOR=1 LIVI_NO_UI=1 LIVI_GST_SINK=arkfb LIVI_ARKFB_DEVICE=/dev/fb4 \
-	LIVI_AA_WIRELESS=0 LIVI_CP_WIRED=1 LIVI_AA_USB=0 GST_DEBUG=2 LIVI_AUDIO_REALTIME_SINK_ARGS=buffer-time=200000; do
+	LIVI_AA_WIRELESS=0 LIVI_CP_WIRED=0 LIVI_AA_USB=0 GST_DEBUG=2 LIVI_AUDIO_REALTIME_SINK_ARGS=buffer-time=200000; do
 	grep -qx "$v" /tmp/fake-livi-core.env && ok "core environment $v" || bad "core environment lacks $v"
 done
 grep -q 'ignoring a line' /tmp/cp-start.out && ok "env file: malformed line ignored" || bad "env file: malformed line not reported"

@@ -56,3 +56,9 @@ only one transport starts a session (and a repeated offer does not switch
 screens). Until then the next build should switch wired CarPlay off again
 (`LIVI_CP_WIRED=0`); the TUN kernel option can stay, it costs nothing when
 unused.
+
+Follow-up (2026-12-12): a userspace fix (fork branch `openp2000/wired-fix`,
+commit 162212ad: Bluetooth waits for the cable, at most 3 starts per session,
+bulk-only NCM) was swapped into the running r6 over SSH, in RAM only. Wired
+CarPlay still did not work. Main switched wired CarPlay and `CONFIG_TUN` off
+again; the work continues on the branch `feature/wired-carplay`.

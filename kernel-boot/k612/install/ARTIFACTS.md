@@ -18,6 +18,10 @@
 
 ## OpenP2000 r6 (built 2026-12-10; offline only, NOT run on the unit)
 
+> After r6, main switched wired CarPlay off again (`LIVI_CP_WIRED=0`, no `CONFIG_TUN`, `BASE` back to
+> `38cf5bb0…`); the wired work is on the branch `feature/wired-carplay`. The next build from main is
+> wireless only and uses the r5 kernel base.
+
 The UI fixes from the r5 car test (`c9b246e`: the AECM-only call echo canceller, knob media controls,
 back chevrons, the "Show Wi-Fi password" row) and wired CarPlay (`LIVI_CP_WIRED=1`, `CONFIG_TUN=y` in the
 kernel). Chain as r5 (worktree at `c9b246e`; the ignored `kernel-boot/build/` holds the pinned stick root,

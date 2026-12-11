@@ -22,12 +22,9 @@
 # Calls use the echo canceller (openp2000-call-aec, fixed to the light aecm profile since r6:
 # the heavier ones overloaded the single core in the car; +12 dB: eighth unit session,
 # docs/KERNEL_612.md); LIVI_CALL_MIC_HELPER= (empty) in carplay.env turns it off.
-# Wired CarPlay is on (LIVI_CP_WIRED=1, since r6): livi-helperd polls /sys/bus/usb for an
-# iPhone on the external USB port (usb0, the stick port, host mode), switches it to its
-# CarPlay configuration and runs usbmux and NCM in userspace (nusb on /dev/bus/usb, a TAP
-# device from /dev/net/tun: needs CONFIG_TUN, kernel-boot/k612/inner.sh). Pair records go to
-# /var/lib/lockdown (kept only with the flash state on). LIVI_CP_WIRED=0 in carplay.env
-# turns it off. Not yet tried in the car.
+# Wired CarPlay is off (LIVI_CP_WIRED=0): tried in build r6, it fought the wireless session
+# and the USB link dropped (k612/research/wired-carplay-r6-20261211.md). The work continues
+# on the branch feature/wired-carplay.
 # Idempotent: what already runs is left alone. Optional environment for core from
 # /etc/openp2000/carplay.env (NAME=value lines; see carplay.env.example). Logs: /tmp/livi-core.log,
 # /tmp/openp2000-keys.log (the previous run's as .1). `status` and `logs` mask IP and MAC
@@ -146,7 +143,7 @@ start() {
 			env HOME=/root USER=root XDG_RUNTIME_DIR=$RT DBUS_SESSION_BUS_ADDRESS=unix:path=$RT/bus \
 				LIVI_HELPER_BIN="$APP/livi-helperd" LIVI_GST_HOST_BIN="$APP/livi-gst-host" \
 				LIVI_NO_COMPOSITOR=1 LIVI_NO_UI=1 LIVI_GST_SINK=arkfb LIVI_ARKFB_DEVICE=/dev/fb4 \
-				LIVI_AA_WIRELESS=0 LIVI_CP_WIRED=1 LIVI_AA_USB=0 LIVI_DONGLE=0 LIVI_UPLINK_OPUS_ARGS=complexity=2 LIVI_AUDIO_PREWARM_OPUS_RATES=24000,16000 LIVI_AUDIO_REALTIME_SINK_ARGS=sync=false \
+				LIVI_AA_WIRELESS=0 LIVI_CP_WIRED=0 LIVI_AA_USB=0 LIVI_DONGLE=0 LIVI_UPLINK_OPUS_ARGS=complexity=2 LIVI_AUDIO_PREWARM_OPUS_RATES=24000,16000 LIVI_AUDIO_REALTIME_SINK_ARGS=sync=false \
 				LIVI_AUDIO_AAC_DECODER=avdec_aac LIVI_AUDIO_SINK_CAPS=audio/x-raw \
 				LIVI_CALL_MIC_HELPER=/usr/local/sbin/openp2000-call-aec LIVI_CALL_MIC_DEVICE=p2000_mic LIVI_CALL_MIC_WAIT_MS=4000 \
 				LIVI_HELPER_FIRST=1 LIVI_WIFI_AP_EXTERNAL=1 LIVI_BT_PAGE_AT_ONCE=1 LIVI_LOG_UPTIME=1 \
