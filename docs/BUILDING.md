@@ -30,6 +30,97 @@ The history of the port, with dated results from the unit, is in
 If you pass a built image on to anyone, [SOURCE.md](../SOURCE.md) says what
 source and records you have to keep with it.
 
+## Release build
+
+One command builds a release from a clean checkout, with Docker (with ARM
+emulation for armhf containers: Docker Desktop has it; on Linux install
+`qemu-user-static`/binfmt), `git`, `curl`, `make` and `python3`, and the
+public internet:
+
+```sh
+sh release/build-release.sh
+```
+
+It builds the committed `HEAD` (uncommitted changes are not built) in a fresh
+clone under `release/work/` and writes `release/out/`:
+
+| File | What it is |
+| --- | --- |
+| `zImage` | The NAND install kernel with the MCU port gated (`zImage-install-nand-mcutx`) |
+| `rootfs.img` | The NAND root, a UBI image for mtd6 |
+| `update` | Exactly `kernel\r\nfilesystem\r\n`, the tokens the unit's updater reads |
+| `openp2000-<version>-src.tar.gz` | `git archive` of this repository at the built commit |
+| `openp2000-livi-<version>-src.tar.gz` | The patched LIVI tree the UI and CarPlay binaries come from |
+| `packages.txt`, `packages-source.txt` | The Debian packages in the root, binary and source versions |
+| `BUILDINFO` | Version, commits, every pinned input, build image ids, output hashes, gate results |
+| `SHA256SUMS` | Of all the files above |
+
+The version is `VERSION`, plus `-<stage>` while `release/STAGE` is not empty
+(for example `0.3.0-alpha`). It goes into the About page and into the root's
+`/etc/p2000-root-nand`.
+
+What the script does, in order: builds every build image from its committed
+Dockerfile (bases pinned by digest, Debian packages by a snapshot.debian.org
+time); the kernel (`kernel-boot/k612/build.sh`, whose `zImage-spike` must equal
+the `BASE` pinned in `install/build.sh`, then `MCU_TX=1 NAND=1
+install/build.sh`); Dropbear, the web interface, the echo canceller (checked
+against its pin) and the slim FFmpeg; a first Debian root; the LIVI fork
+(upstream `f-io/LIVI` at the commit in
+`kernel-boot/k612/research/patches-proposed/README.md` plus the
+`openp2000-*.patch` series, applied with `git am`) against that root; the root
+again with the LIVI binaries; the NAND root (`rootfs-nand/build.sh`) with
+`MCU_READY=1 STATE_FLASH=1 DSP_EQ=1`, no access point passphrase, no GStreamer
+registry and wired CarPlay off; then the install-root gates of `make-stick.sh`
+(`release/check-payload.py`: kernel size and id, `check-ubi.py --max-pebs
+688`, the `update` file). Any failed check stops the build; nothing is weakened
+to get an image out. Per-step times are in `release/work/times.txt`, logs in
+`release/work/logs/`.
+
+`release/cache/` keeps downloads only (source archives, the Rust toolchain and
+crates, the LIVI upstream commit); every image and output is rebuilt each run.
+The build images are tagged with the names the scripts use
+(`p2000-k419:0.3`, `mrlivi-builder:0.1`, ...), replacing local images of those
+names. Nothing here touches a unit.
+
+To make a stick from a release, see [INSTALL.md](INSTALL.md).
+
+### What CI does
+
+`.github/workflows/release.yml` runs on every push to `main` and by hand:
+
+1. **tests** (`ubuntu-latest`): the Python unit tests, `make -C
+   kernel-boot/k612/webui test`, and the offline shell suites that need no
+   build image (install `init`, `bootlog`, `wifi`, `nand`, `autostart`; the
+   initramfs `autostart`; the root's web service, web outside the root and
+   CarPlay config tests; the call-audio settings test). Left out: the QEMU
+   NAND-simulator tests (`install/nandsim-test.sh`, `nand/state-nandsim-test.sh`,
+   `ota/addon-nandsim-test.sh`, `rootfs-nand/nandsim-test.sh`; each builds a
+   test kernel), `ota/ota-host-test.sh` and `install/ssh-access-test.sh`
+   (need the `p2000-k419` image and a kernel source volume), the call-aec
+   PipeWire tests (armhf PipeWire under emulation), and
+   `nand/write-path-test.sh` (needs flash dumps from a unit).
+2. **build** (`ubuntu-24.04-arm`, the same architecture as an Apple Silicon
+   Mac): `sh release/build-release.sh`, then uploads `release/out/` and the
+   build records as workflow artifacts.
+3. **publish** (`main` only): if the tag `v<version>` does not exist, it tags
+   the commit and publishes the release "OpenP2000 <version>" with the
+   CHANGELOG section of `VERSION`, the checksums and the files above; a
+   pre-release while `release/STAGE` is set. If the tag exists, it updates the
+   rolling pre-release `main-latest` (tag moved to the commit, assets
+   replaced, notes from the Unreleased section). A versioned release is never
+   changed or deleted.
+
+### Release flow
+
+- Work goes to `main` with a line under "Unreleased" in `CHANGELOG.md`. Each
+  push refreshes `main-latest`: built, not run on a unit.
+- To release, run `python3 release/bump-version.py patch|minor|major|X.Y.Z` (it moves the
+  Unreleased notes under the new version) and set `release/STAGE` (`alpha`,
+  `beta`, or empty for a final release). The push publishes `vX.Y.Z[-stage]`.
+- Releases carry "built, not confirmed on the car" in `BUILDINFO`. Which build
+  ran on the car is recorded in the release notes and in
+  [kernel-boot/k612/install/ARTIFACTS.md](../kernel-boot/k612/install/ARTIFACTS.md).
+
 ## Tests
 
 ```sh
@@ -53,7 +144,8 @@ images. The web interface can be run on a computer against a mock unit with
 | [`audio/aec3-spa/`](../audio/aec3-spa/README.md) | Call echo cancellation as a PipeWire module. |
 | [`ssh/`](../ssh/README.md) | Dropbear build and operator key setup. |
 | `scripts/`, `ghidra_scripts/` | Analysis tools: MCU package decoders, kernel image inspection, Ghidra export scripts. They work on files you supply. |
-| `docker_build/` | Container definitions for the root file system tools and emulation. |
+| `docker_build/` | Container definitions for the root file system tools, emulation and the LIVI build base. |
+| `release/` | Version stage, the release build (`build-release.sh`), its payload check, version bump and changelog tools. |
 | `tests/` | Python tests for the scripts. |
 
 Build output, credentials and vendor firmware are ignored by Git and are
