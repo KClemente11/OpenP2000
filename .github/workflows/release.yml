@@ -63,14 +63,22 @@ jobs:
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm
-      - name: Disk space
+      - name: Host tools and disk space
         run: |
+          # zstd: release/check-payload.py runs check-ubi.py, which needs it below Python 3.14
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends zstd
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
           df -h / /var/lib/docker 2>/dev/null || df -h /
       - name: Download cache (archives, Rust toolchain and crates, LIVI upstream commit)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: release/cache
+          path: |
+            release/cache
+            !release/cache/livi-build/target
+            !release/cache/livi-build/artifacts
+            !release/cache/livi-build/stickroot
+            !release/cache/livi-build/sysroot
           key: release-cache-${{ hashFiles('kernel-boot/k612/build.sh', 'kernel-boot/k612/rootfs/ffmpeg-slim/build.sh', 'ssh/build-dropbear.sh', 'audio/aec3-spa/source.json', 'release/build-release.sh', 'kernel-boot/k612/research/patches-proposed/openp2000-0*.patch') }}
           restore-keys: release-cache-
       - name: Build the release

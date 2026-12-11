@@ -41,6 +41,9 @@
 #   RELEASE_IMAGE_CACHE=<dir>  keep `docker save` archives of the build images there, keyed by
 #        their Dockerfile, and load them instead of building (CI uses this; off by default).
 # Nothing here touches a unit.
+# (The whole script is one { ... } block: the shell reads all of it before it starts, so an edit
+# to this file during a build does not change the running build.)
+{
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && git rev-parse --show-toplevel)
@@ -387,3 +390,5 @@ cat "$OUT/SHA256SUMS"
 echo
 cat "$WORK/times.txt"
 echo "OpenP2000 $FULL: release/out/ ($PEBS of 688 PEBs; built, not confirmed on the car)"
+exit 0
+}
