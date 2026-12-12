@@ -25,6 +25,12 @@ in [STATUS.md](STATUS.md).
 
 ## Does it fit your car
 
+- **P2000 only. Never install on a P3000 (green case)**: it is different
+  hardware, and the install would very likely leave it unable to start.
+  OpenP2000 is tested on the grey P2000 (the revision with the OEM
+  microphone input); the older blue P2000 is untested. Check the table in
+  [COMPATIBILITY.md](COMPATIBILITY.md#which-unit-you-have) first, and do not
+  install if you are unsure which unit you have.
 - **BMW CIC only at the moment.** Other platforms of the P2000 family are
   untested and may not work at all; see [COMPATIBILITY.md](COMPATIBILITY.md).
 - The unit must start the original system normally today: the install relies

@@ -1,5 +1,27 @@
 # Compatibility
 
+## Which unit you have
+
+Check this first. The units look alike and are sold under similar names,
+but they are not the same hardware. **The colour of the unit's case** is the
+quickest way to tell them apart.
+
+| Case | Unit | OpenP2000 status |
+| --- | --- | --- |
+| **Grey** plastic | P2000, the latest revision: built-in DSP and a connection for the car's own (OEM) microphone. Sold by Mr12Volt, among others. | **Tested.** The only unit OpenP2000 has run on, in one right-hand-drive BMW with CIC. |
+| **Blue** | P2000, an older revision | **Untested.** It takes the same vendor updates as the grey unit, so it will probably work, but nobody has tried it. Earlier revisions may lack the DSP, and the car's microphone input is a grey-unit feature. |
+| **Black** plastic, or **blue metal** | P2000, early revisions (as owners describe the order: blue metal, black plastic, blue plastic, grey plastic) | **Untested and unknown.** I have no information on whether these take the same updates. |
+| **Green** | **P3000**, the successor | **Do not install.** Different hardware. OpenP2000 is built for the P2000 only; installing it on a P3000 would very likely leave the unit unable to start. |
+
+If you are not sure which unit you have, **do not install**. Ask in an
+issue first, with a photo of the case and the model name on its label (leave
+out the serial number).
+
+OpenP2000 has no connection to Mr12Volt or any other seller; the name only
+identifies the unit.
+
+## Car platforms
+
 **BMW CIC only at the moment.** The vendor sells the same P2000 family for
 several car platforms. The table lists every platform for which the vendor
 publishes an MCU firmware package, with what I know about it.

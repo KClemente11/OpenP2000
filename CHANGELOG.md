@@ -17,8 +17,13 @@ Nothing yet.
 ## 0.3.0 (2026-12-12)
 
 The first public release (alpha) of OpenP2000: its own operating system for P2000 MMI
-head units, with no vendor software. Tested on one unit in a right-hand-drive
-BMW with CIC. Install with [docs/INSTALL.md](docs/INSTALL.md).
+head units, containing no vendor software (the README says exactly what that
+covers). Tested on one unit, a grey-case P2000, in a right-hand-drive BMW with
+CIC. Install with [docs/INSTALL.md](docs/INSTALL.md).
+
+**P2000 only. Never install on a P3000 (green case)**: it is different hardware
+and would very likely be left unable to start. The older blue P2000 is
+untested. See [Which unit you have](https://github.com/gozmanyoni/OpenP2000/blob/main/docs/COMPATIBILITY.md#which-unit-you-have).
 
 The release images are built by CI from this repository, including a freshly
 built Debian root. The features below were confirmed on the car with images

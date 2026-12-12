@@ -50,6 +50,12 @@ Releases are on the [Releases page](https://github.com/gozmanyoni/OpenP2000/rele
 All of them are alpha. Follow [docs/INSTALL.md](docs/INSTALL.md): BMW CIC
 only, and keep the original vendor update package before you start.
 
+> [!CAUTION]
+> **P2000 only. Never install OpenP2000 on a P3000 (green case).** It is
+> different hardware and would very likely be left unable to start. Tested on
+> the grey P2000 only; the older blue P2000 is untested. See
+> [Which unit you have](docs/COMPATIBILITY.md#which-unit-you-have).
+
 ## Independent project
 
 OpenP2000 has no affiliation with, sponsorship from or endorsement by BMW,

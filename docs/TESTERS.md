@@ -8,7 +8,8 @@ welcome here. I am looking in particular for:
   ([COMPATIBILITY.md](COMPATIBILITY.md));
 - owners of units in cars with a touchscreen;
 - owners of a CIC unit with another MCU firmware version or hardware
-  revision;
+  revision, in particular the older blue P2000 (never a P3000: see
+  [Which unit you have](COMPATIBILITY.md#which-unit-you-have));
 - anyone with a spare unit that can sit on a bench and be flashed often.
 
 ## Before you start
@@ -23,7 +24,7 @@ describes, before you install anything.
 ## A useful test report
 
 - the car, the head unit platform, and left- or right-hand drive;
-- the unit's model and the MCU version it reports;
+- the unit's model, the colour of its case, and the MCU version it reports;
 - knob or touchscreen, and whether the DSP option is fitted, if you know;
 - which commit you built and how you installed it;
 - what worked, what failed, and what you saw on the screen, step by step;
