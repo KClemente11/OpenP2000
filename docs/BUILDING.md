@@ -100,7 +100,9 @@ To make a stick from a release, see [INSTALL.md](INSTALL.md).
    kernel-boot/k612/webui test`, and the offline shell suites that need no
    build image (install `init`, `bootlog`, `wifi`, `nand`, `autostart`; the
    initramfs `autostart`; the root's web service, web outside the root and
-   CarPlay config tests; the call-audio settings test). Left out: the QEMU
+   CarPlay config tests; the call-audio settings test). A shell suite that
+   fails is run once more; passing on the second try counts, with a warning
+   on the run's page that names the suite (a timing flake to fix). Left out: the QEMU
    NAND-simulator tests (`install/nandsim-test.sh`, `nand/state-nandsim-test.sh`,
    `ota/addon-nandsim-test.sh`, `rootfs-nand/nandsim-test.sh`; each builds a
    test kernel), `ota/ota-host-test.sh` and `install/ssh-access-test.sh`

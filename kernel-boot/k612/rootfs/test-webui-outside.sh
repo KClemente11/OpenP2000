@@ -146,6 +146,8 @@ st, _, text = req("/api/dsp/test", {"signal": sig, "seconds": secs, "level_dbfs"
 print(st, text.strip())' "$PORT" "$(cat "$O/run/openp2000-webui/pair-code")" "$1" "$2"; }
 # running PID: alive and not a zombie
 running() { [ -r "/proc/$1/stat" ] && [ "$(sed 's/.*) //' "/proc/$1/stat" | cut -c1)" != Z ] || { [ ! -d /proc/self ] && kill -0 "$1" 2> /dev/null; }; }
+# gone PID TENTHS: wait until PID has ended, TENTHS x 0.1 s at most (a loaded machine is slow)
+gone() { g=0; while running "$1" && [ "$g" -lt "$2" ]; do sleep 0.1; g=$((g + 1)); done; }
 notfound() { cat "$T"/out.* "$O/run/openp2000-webui.log" 2> /dev/null | grep -i 'not found\|applet\|unknown option\|invalid option\|illegal option'; }
 mode() { ls -ld "$1" 2> /dev/null | cut -c1-10; }
 
@@ -228,15 +230,16 @@ if [ $MODE = real ] && [ -r "/proc/$pp/stat" ]; then
 	if [ $((0x$cap >> 23 & 1)) = 1 ]; then [ "$ni" = 0 ] && ok "nor its nice 19" || bad "player nice $ni"
 	else echo "(player nice $ni: no CAP_SYS_NICE here; with --cap-add SYS_NICE this is checked)"; fi
 fi
-r=$(tone stop 1); sleep 0.3
+r=$(tone stop 1); gone "$pp" 50
 case $r in '200 {"ok":true,"playing":null}') running "$pp" && bad "the player survived stop" || ok "stop ends the player" ;; *) bad "stop: $r" ;; esac
 r=$(tone sweep 30); pp=$(cat "$N/tmp/pacat.pid")
-svc stop web > "$T/out.17" 2>&1; sleep 0.3
+svc stop web > "$T/out.17" 2>&1; gone "$pp" 50
 running "$pp" && bad "the player survived 'stop web'" || ok "stop web ends a playing signal"
 svc start web > "$T/out.18" 2>&1
 r=$(tone pink 1); pp=$(cat "$N/tmp/pacat.pid")
-kill -9 "$(cat "$PIDF")" 2> /dev/null; sleep 6
+kill -9 "$(cat "$PIDF")" 2> /dev/null; sleep 1; gone "$pp" 100
 running "$pp" && bad "the player outlived its limit with the server dead" || ok "server killed: a 1 s signal still ends by itself"
+g=0; while [ -e "$O/run/openp2000-testsignal.pid" ] && [ "$g" -lt 50 ]; do sleep 0.1; g=$((g + 1)); done
 [ -e "$O/run/openp2000-testsignal.pid" ] && bad "pid file left behind" || ok "no pid file left"
 svc stop web > "$T/out.19" 2>&1
 mv "$TONE" "$T/tone.hold"

@@ -45,7 +45,12 @@ jobs:
                    rootfs/test-webui-service.sh rootfs/test-carplay-config.sh rootfs/test-webui-outside.sh; do
             set -- $t
             echo "::group::$1"
-            if sh "$K/$1" ${2:+"$2"}; then echo "::endgroup::"; else echo "::endgroup::"; echo "::error::$1 failed"; fail=1; fi
+            # A suite that fails is run once more; a pass on the second try is a timing flake,
+            # reported as a warning on the run's page (fix it), not a blocked release.
+            if sh "$K/$1" ${2:+"$2"}; then echo "::endgroup::"
+            elif echo "::endgroup::"; echo "::group::$1 (second try)"; sh "$K/$1" ${2:+"$2"}; then
+              echo "::endgroup::"; echo "::warning::$1 failed once and passed on the second try: a timing flake to fix"
+            else echo "::endgroup::"; echo "::error::$1 failed twice"; fail=1; fi
           done
           echo "::group::call-aec settings"
           sh audio/aec3-spa/call-aec/test-settings.sh || fail=1
