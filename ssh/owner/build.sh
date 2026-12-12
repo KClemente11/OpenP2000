@@ -34,7 +34,9 @@ trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 tar -xjf "$repo/ssh/build/sources/dropbear-2026.94.tar.bz2" -C "$scratch"
 (cd "$scratch/dropbear-2026.94" && patch -F 0 -p1 < "$repo/ssh/owner/dropbear-owner.patch")
 mkdir "$output"
-docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+# As the calling user: with --cap-drop ALL, root in the container cannot read the 0700 scratch
+# directory or write the output on a Linux host (Docker Desktop hides this).
+docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
     --tmpfs /tmp:rw,exec,size=384m -v "$repo/ssh:/ssh:ro" -v "$output:/output" -v "$scratch:/sources:ro" \
     --entrypoint /bin/sh "$image" -ec '
         cd /tmp

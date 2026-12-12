@@ -25,14 +25,16 @@ import sys; sys.path.insert(0, '$repo/audio/aec3-spa')
 from pathlib import Path; import prepare
 print(prepare.prepare(Path('$build/src')))"
 # AEC3_SPA_IMAGE_READY=1: the image was just built from this Dockerfile (release/build-release.sh)
+# The runs are as the calling user: with --cap-drop ALL, root in the container cannot write
+# the output directory on a Linux host (Docker Desktop hides this).
 [ -n "${AEC3_SPA_IMAGE_READY:-}" ] || docker build -q -t p2000-aec3-spa-builder:0.1 -f "$here/Dockerfile" "$here"
-docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$repo:/repo:ro" -v "$build/src:/output" p2000-aec3-spa-builder:0.1 \
     sh /repo/audio/aec3-spa/build-inside.sh
 cp "$build/src/libspa-aec-p2000.stripped.so" "$build/libspa-aec-p2000.so"
 # Optional second library for an A/B on the unit: AEC3_SPA_FLAVOR=unsafe-math sh build.sh
 if [ "${AEC3_SPA_FLAVOR:-}" = unsafe-math ]; then
-    docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+    docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" -e HOME=/tmp \
         -e AEC3_SPA_FLAVOR=unsafe-math -v "$repo:/repo:ro" -v "$build/src:/output" p2000-aec3-spa-builder:0.1 \
         sh /repo/audio/aec3-spa/build-inside.sh
     cp "$build/src/libspa-aec-p2000.unsafe-math.stripped.so" "$build/libspa-aec-p2000.unsafe-math.so"
