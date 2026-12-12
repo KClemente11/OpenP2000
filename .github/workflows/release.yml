@@ -151,7 +151,7 @@ jobs:
           FULL: ${{ steps.v.outputs.full }}
         run: |
           {
-            python3 release/changelog-section.py "$VERSION"
+            python3 release/changelog-section.py "$VERSION" "https://github.com/$GH_REPO/blob/v$FULL"
             echo
             echo "Install: [docs/INSTALL.md](https://github.com/$GH_REPO/blob/v$FULL/docs/INSTALL.md)." \
                  "Build record: BUILDINFO. Source: the two source archives below."
@@ -171,7 +171,7 @@ jobs:
             echo "The latest build of main, commit $GITHUB_SHA. Alpha and untested:" \
                  "built by CI, not run on a unit. Use a versioned release unless you are testing."
             echo
-            python3 release/changelog-section.py Unreleased
+            python3 release/changelog-section.py Unreleased "https://github.com/$GH_REPO/blob/$GITHUB_SHA"
             echo
             echo '```'
             cat out/SHA256SUMS
