@@ -103,10 +103,20 @@ loss during a flash has not been tested.
   5 GHz, channel 36, 20 MHz wide. The country is fixed when the image is
   built; there is no setting for it on the unit yet.
 - Radio rules differ between countries, also for 5 GHz Wi-Fi inside a car.
-  For example, the European Union allows this band inside road vehicles
-  only at a lower power than its general limit. Outside Australia the fixed
-  setting may not match your local rules, and you, as the person operating
-  the unit, are responsible for that.
+  What I found (not legal advice; check your own country's rules):
+  - **Canada:** this band (5150–5250 MHz) is indoor only, and the one
+    vehicle exception is for equipment the car maker installs. An
+    aftermarket unit running these images in a car does not meet that.
+  - **European Union**, and probably the UK and Japan: allowed inside road
+    vehicles, but at a much lower power (40 mW) than the general limit.
+    The images do not lower the power for this, and the unit's output has
+    not been measured.
+  - **United States, Australia, New Zealand:** allowed inside a car.
+  - **2.4 GHz** (channels 1, 6 or 11, at most 100 mW) is allowed in a car
+    in all of these, but the images do not use it today.
+
+  Outside Australia the fixed setting may not match your local rules, and
+  you, as the person operating the unit, are responsible for that.
 - If you build your own image ([BUILDING.md](BUILDING.md)) you can set your
   country: it is `cfg80211.ieee80211_regdom` in the kernel command line in
   `kernel-boot/k612/install/nand.fragment`. No country other than Australia

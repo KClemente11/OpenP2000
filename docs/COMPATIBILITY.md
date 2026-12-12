@@ -64,7 +64,9 @@ How to read this table:
   option and another hardware revision are also untested.
 - **Wi-Fi country.** The release images are fixed to Australia, on 5 GHz
   channel 36. No other country has been tried, and outside Australia the
-  setting may not match the local radio rules
+  setting may not match the local radio rules: in Canada it is not allowed
+  in a car, and in the EU only at a lower power, which the images do not
+  limit themselves to
   ([SAFETY.md](SAFETY.md#radio)).
 - **Left-hand drive** is a CarPlay layout setting, not a different system,
   and is expected to work. Only right-hand drive has run on a car so far.
