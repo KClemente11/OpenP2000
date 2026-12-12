@@ -64,7 +64,15 @@ VOLP=openp2000-release	# docker volumes of this build (removed at the start and 
 # a small pinned image to remove files that containers wrote as root (Linux)
 CLEANIMG=debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 
-die() { echo "build-release: $*" >&2; exit 1; }
+# On GitHub Actions a failure is also an annotation (step, message, log tail): annotations
+# are public on the run's page, the log needs a login.
+gh_error() {	# gh_error MESSAGE [LOGFILE]
+	[ -n "${GITHUB_ACTIONS:-}" ] || return 0
+	{ printf '%s\n' "$1"; [ -z "${2:-}" ] || tail -n 30 "$2"; } |
+		sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {gsub(/\r/,"%0D"); print}' |
+		{ read -r m || true; printf '::error title=build-release step %s::%s\n' "${STEP:-?}" "$m"; }
+}
+die() { echo "build-release: $*" >&2; gh_error "$*"; exit 1; }
 sha_in() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -c1-64; }
 sha() { sha_in < "$1"; }
 size() { wc -c < "$1" | tr -d ' '; }
@@ -80,7 +88,7 @@ step() {
 # run LOG CMD...: the command's output goes to logs/LOG.log; on failure its tail is shown
 run() {
 	l=$WORK/logs/$1.log; shift
-	"$@" > "$l" 2>&1 || { tail -n 40 "$l" >&2; die "failed (full log: $l)"; }
+	"$@" > "$l" 2>&1 || { tail -n 40 "$l" >&2; gh_error "failed: ${l##*/}" "$l"; echo "build-release: failed (full log: $l)" >&2; exit 1; }
 }
 fetch() {	# fetch URL FILE SHA256 (into the cache, once)
 	if [ ! -f "$2" ] || [ "$(sha "$2")" != "$3" ]; then
