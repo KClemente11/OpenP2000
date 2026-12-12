@@ -165,9 +165,13 @@ grep -q "^1.0 audio-wait helper up after " "$U/run/status" && grep -q "^1.0 medi
 fresh; echo '[  16.0] [helper] [cp] reconnect: paging DC:A6:32:00:00:2E' > "$U/state/log-at-1"; run ""
 grep -q "^1.0 media-wait paging + 3.0 s after " "$U/run/status" && [ "$(last_status)" = "done 0" ] &&
 	ok "'reconnect: paging' without a connect: decoder 3 s later" || bad "paging: $(tr '\n' '|' < "$U/run/status")"
-# a late LIVI start (the Wi-Fi wait runs the clock on): PipeWire 20 s after services-bt at most
+# a late LIVI start (the Wi-Fi wait runs the clock on): PipeWire 20 s after services-bt at most.
+# The Wi-Fi wait's first pause holds until the audio wait has decided (10 s of real
+# time at most): otherwise, on a loaded machine, the main loop could run the shared
+# fake clock past the cap and start LIVI before the background wait read its own start.
 fresh; : > "$U/state/nowlan"; run 'net_settled() { return 1; }
-pause() { rec PAUSE; echo >> "$U/clock"; }'
+pause() { rec PAUSE; echo >> "$U/clock"; hold=0
+	while ! grep -q audio-wait "$U/run/status" 2>/dev/null && [ "$hold" -lt 200 ]; do sleep 0.05; hold=$((hold + 1)); done; }'
 grep -q "^1.0 audio-wait cap 20.0 s after " "$U/run/status" && grep -q "^1.0 services-audio ok$" "$U/run/status" &&
 	ok "LIVI late: PipeWire at the 20 s cap after services-bt" || bad "audio cap: $(tr '\n' '|' < "$U/run/status")"
 # a decoder module that does not load still counts
