@@ -6,7 +6,6 @@ No dates and no promises. Roughly in order:
 
 - Wired CarPlay, on the branch `feature/wired-carplay`: one transport at a
   time, and a USB link the unit's controller can keep.
-- Confirm on the car: a call with echo cancellation fixed at Low (build r6).
 - Confirm on the car: per-unit Wi-Fi passphrase.
 - Faster start-up: clearly under the original firmware's 30 s to the first
   CarPlay picture.
