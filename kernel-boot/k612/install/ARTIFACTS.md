@@ -16,6 +16,75 @@
 > new `branding/bootlogo.jpg` is 10,611 bytes (`3b721bee…`); the next NAND root moves a flash
 > state's `var/lib/openmmi/*.conf` to `var/lib/openp2000/` once (`install/nand-root.sh` state_migrate).
 
+## OpenP2000 0.3.0-alpha, first release build from a clean clone (built 2026-12-12; offline only, NOT run on the unit)
+
+Built, not confirmed on the car. The first build made by `release/build-release.sh` from a clean clone
+of the commit and the public internet only: every build image from a committed Dockerfile (bases pinned
+by digest, Debian packages by snapshot.debian.org time), the LIVI fork from upstream `f-io/LIVI`
+`6f08c8c8` plus the nine `openp2000-000*.patch` (`git am`, fork commit `3c4deb7a`), no local image,
+cache or private file. Release settings: `MCU_READY=1 STATE_FLASH=1 DSP_EQ=1`, no access point
+passphrase (each unit makes its own at first start), no GStreamer registry, wired CarPlay off. No
+owner-specific input went in.
+
+Record build: run C (D, a second run, below) of commit `42641a1f` (worktree branch, not on `main`), Apple Silicon Mac, Docker
+Desktop arm64, 25 minutes with the download cache and the Docker layer cache warm (the build images
+themselves had been built from their Dockerfiles from scratch earlier the same day). Step times: kernel
+322 s, Dropbear 11 s, web interface 1 s, echo canceller 16 s, ffmpeg-slim 278 s (armhf under
+emulation), root pass 1 235 s, LIVI 223 s, root pass 2 215 s, NAND root 186 s.
+
+| File (`release/out/`) | Bytes | SHA-256 | Note |
+| --- | ---: | --- | --- |
+| `zImage` | 3,960,397 | `19ad4748e756986b9e2aab59d523b1edc18dd33b702512ab98e1260782f51f64` | `zImage-install-nand-mcutx`; kernel id `a663880a5004efc783f72f2d833ca6367b8a606f94454eac4246d897732ca8d4`; 102,835 bytes under 0x3E0000; no `CONFIG_TUN` |
+| `rootfs.img` | 81,920,000 (625 of 688 PEBs) | `a7b802c8a0198af4c9dfff95efebe3de9b6b5409e381cfa333d229949748bb57` | static volume `rootfs`, 623 LEBs (limit 664) |
+| `update` | 20 | `fd4c7328b55789ea720829f7983ba47ca6342096da4bf9ce2f06136ad667679e` | `kernel\r\nfilesystem\r\n` |
+| `packages.txt`, `packages-source.txt` | 10,965 and 21,830 | `0c58c91a…`, `d2c5754d…` | 434 packages, the same list as the pinned r6 stick root `d6c4ed38…`; snapshot `20261124T220000Z` |
+| `openp2000-livi-0.3.0-alpha-src.tar.gz` | 27,459,140 | `6f365e2e4f501266df2300004f55b6fb55a4885589de5542ec662d257371f72d` | the patched LIVI tree |
+
+Inside: `zImage-spike` `e0a195b9…` equals the `BASE` pinned in `install/build.sh` (the kernel built
+bit for bit from a fresh source volume, in every run); install and NAND install kernels VERIFIED;
+stick root 134,623,232 bytes (`d50dabd5…`); NAND squashfs 78,999,552 bytes (`137cd4e9…`). LIVI
+binaries: `livi-core` `641efd37…`, `livi-helperd` `ee3c902e…`, `livi-gst-host` `b73f3689…`,
+`openp2000-keys` `a7b07b7f…`, byte-identical to r6's; `openp2000-ui` `3dd2a55a…` (new: it shows
+0.3.0-alpha and the build commit). Dropbear (owner) `e09fa9fb…` (new toolchain, `ssh/README.md`); echo
+canceller `29c550c2…` (`audio/aec3-spa/README.md`); web interface `b6c82ca6…`, test signal `3a58a145…`.
+
+Checks, all passed: `release/check-payload.py` (the `make-stick.sh` install-root gates: kernel size and
+magic, kernel id and zImage hash from the device tree, `check-ubi.py --kmod-id a663880a… --max-pebs 688`
+50 ok, whole PEBs, static volume within 664, the `update` bytes); the NAND root build's trim guards,
+`removed-files.txt` equal to the committed list (no change needed), `check-ubi.py` 51 ok,
+`check-inside.sh` 0 failed and no warning (it found this build's four LIVI binaries in the image);
+`/etc/p2000-root-nand` records `version=0.3.0-alpha`; `openp2000-carplay` keeps `LIVI_CP_WIRED=0`.
+
+Reproducibility, partly checked:
+
+- Runs A and B of commit `ede2c8a1` (the same commit twice): identical `zImage`, `update`, both package
+  lists, both source archives, all LIVI binaries including the UI, Dropbear, web interface and echo
+  canceller. They differed in `rootfs.img`. A rebuild of the root and of ffmpeg-slim in the same clone
+  found the only differences: the root's `/etc/machine-id` and `/var/lib/dbus/machine-id` (random,
+  written by the dbus package at install time), ldconfig's `aux-cache`, and the file times inside
+  `ffmpeg-slim.tar` (contents identical).
+- Commit `42641a1f` fixed those: the root ships an empty `/etc/machine-id` (`openp2000-services`
+  already creates one at boot with `dbus-uuidgen --ensure`; built, not confirmed on the car), no
+  `aux-cache`, and `ffmpeg-slim.tar` has fixed times.
+- Runs C and D of commit `42641a1f`: identical everything except the stick root, and so the NAND
+  squashfs and `rootfs.img` (run D: stick root `fdc10c22…`, NAND squashfs `296d36af…`, `rootfs.img`
+  `8710a8698fdfb117ab409ec5f0099ed229d6f861944e9e8f478039d36f7aed55`; same sizes, same PEB count,
+  all gates passed). `ffmpeg-slim.tar` now matches. The remaining difference inside the root was not
+  looked for: the owner stopped the byte-for-byte work here. **So the kernel, the package set, the
+  sources and every built program reproduce; `rootfs.img` does not yet.** `release/out/` on the build
+  machine holds run D.
+
+Compared with r6: no `CONFIG_TUN` (kernel 10,288 bytes smaller, new kernel ids); the root is built from
+scratch by `rootfs/build.sh` (r6 rebinned the pinned root `d6c4ed38…`), with the same Debian packages;
+6 PEBs more than r6's 619 (NAND squashfs 78,999,552 bytes against 78,311,424; r6 also carried a
+unit-made GStreamer registry and a private access point passphrase, this image neither); new Dropbear
+and echo canceller hashes (same sources; other toolchain, or a reproducible rebuild of the plugin); the
+machine id made at boot; the UI's version string.
+
+Not done: nothing was sent to the unit and no stick was written; `make-stick.sh` itself was not run
+(its gates were, as above). The QEMU NAND simulator tests, the Rust cargo tests and the simulator were
+not run on this build. CI (`.github/workflows/release.yml`) has not run yet.
+
 ## OpenP2000 r6 (built 2026-12-10; offline only, NOT run on the unit)
 
 > After r6, main switched wired CarPlay off again (`LIVI_CP_WIRED=0`, no `CONFIG_TUN`); the wired work

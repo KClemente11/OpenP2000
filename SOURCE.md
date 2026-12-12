@@ -98,6 +98,9 @@ some other way needs the same set: the commits, `packages.txt` and
 
 ## Known gaps
 
+- Two builds of one commit give the same kernel, package set, source archives and programs,
+  but not yet the same root image bytes (see
+  [kernel-boot/k612/install/ARTIFACTS.md](kernel-boot/k612/install/ARTIFACTS.md)).
 - The build does not download or archive the Debian source packages
   themselves; a release points at them through `packages-source.txt` and the
   snapshot time. snapshot.debian.org keeps them.

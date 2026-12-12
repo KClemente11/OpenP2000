@@ -82,6 +82,14 @@ The build images are tagged with the names the scripts use
 (`p2000-k419:0.3`, `mrlivi-builder:0.1`, ...), replacing local images of those
 names. Nothing here touches a unit.
 
+**Reproducibility (2026-12-12): partly checked.** Two builds of one commit gave the same `zImage`
+(and the `zImage-spike` the install build pins), package lists, source archives and built programs
+(kernel modules, LIVI and UI binaries, Dropbear, web interface, echo canceller). The root image
+(`rootfs.img`) still differs between two builds: the build-time machine id, ldconfig's cache and
+the FFmpeg archive times were found and fixed, and some difference inside the root remains, not yet
+identified. Compare a release's `BUILDINFO` with your own build; see
+[kernel-boot/k612/install/ARTIFACTS.md](../kernel-boot/k612/install/ARTIFACTS.md).
+
 To make a stick from a release, see [INSTALL.md](INSTALL.md).
 
 ### What CI does
