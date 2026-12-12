@@ -11,7 +11,8 @@ tested unit is my Box-P2000, in my right-hand-drive BMW with CIC.
 | [Why OpenP2000](WHY.md) | Why I started, the comparison with the original firmware, what I did. |
 | [Features and status](STATUS.md) | Every feature and its status, known gaps and risks. |
 | [Compatibility](COMPATIBILITY.md) | Car platforms and what is known about each. |
-| [Safety](SAFETY.md) | What is written to the unit and what never is; flashing, driving, security. |
+| [Safety](SAFETY.md) | What is written to the unit and what never is; flashing, driving, radio, security and privacy. |
+| [Legal notices](LEGAL.md) | No warranty, your responsibility, names and trademarks, how the original system was studied, donations. |
 | [Building and installing](BUILDING.md) | Build, install, tests, repository layout. |
 | [Hardware](HARDWARE.md) | What is inside the unit. |
 | [Porting](PORTING.md) | Reusing the kernel work on other ARK1668 units: what carries over, what is P2000-only, where to start. |

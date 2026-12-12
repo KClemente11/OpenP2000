@@ -8,8 +8,10 @@ Everything here was developed and tested on **one unit**, mine:
 - with the unit's original MCU firmware, which reports a BMW CIC version.
 
 I make no claim that it works on another unit, hardware revision, head unit
-or car. There are no ready-made images to download; you build the system
-yourself ([BUILDING.md](BUILDING.md)).
+or car. Release images are built automatically from this repository; unless
+a release's notes say otherwise, that exact image has not been run on a car
+([INSTALL.md](INSTALL.md)). You can also build the system yourself
+([BUILDING.md](BUILDING.md)).
 
 ## Status labels
 
@@ -102,5 +104,14 @@ yourself ([BUILDING.md](BUILDING.md)).
   install anything.
 - A stick that still holds an `update` file flashes again at every cold
   start. Remove the stick after installing.
+
+**Risks of using it in the car**
+
+- The reverse view is an aid only, and its live camera picture is not
+  confirmed. The guide lines and the parking sensor display have not been
+  measured against real distances.
+- The Wi-Fi country is fixed to Australia in the images, on 5 GHz channel
+  36. Outside Australia that may not match the local radio rules
+  ([SAFETY.md](SAFETY.md#radio)).
 
 See [SAFETY.md](SAFETY.md) and [RECOVERY.md](RECOVERY.md).

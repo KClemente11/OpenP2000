@@ -37,12 +37,20 @@ interface running against a mock unit on my Mac, not from the car. More in
 > [!WARNING]
 > **UNOFFICIAL EXPERIMENTAL SOFTWARE. INSTALL AND USE AT YOUR OWN RISK.**
 >
-> Installing OpenP2000 rewrites the kernel and root file system partitions of
-> the unit's flash. It can erase settings and pairings, interrupt the unit's
-> functions or leave the unit unusable. The software is provided as is,
-> without warranty of any kind, to the fullest extent permitted by applicable
-> law. See [LICENSE](LICENSE) for the full terms, and read
-> [docs/SAFETY.md](docs/SAFETY.md) before you install.
+> - Installing OpenP2000 rewrites the kernel and root file system partitions
+>   of the unit's flash. It can erase settings and pairings, stop functions
+>   the unit had, or leave the unit unable to start. Going back needs the
+>   vendor's own update package, which I cannot give you.
+> - It has run on one unit in one car. Nobody has tested it on yours.
+> - It comes as is, with no warranty and no promise of support. As far as the
+>   law allows, I accept no liability for damage or loss from installing or
+>   using it. The full terms are in [LICENSE](LICENSE), sections 15 to 17.
+>   Rights the law gives you that cannot be excluded are not affected.
+> - In the car, you are responsible: for driving safely, and for the road,
+>   radio and other rules where you live.
+>
+> Read [docs/SAFETY.md](docs/SAFETY.md) before you install. The notices are
+> collected in [docs/LEGAL.md](docs/LEGAL.md).
 
 ## Install
 
@@ -58,12 +66,22 @@ only, and keep the original vendor update package before you start.
 
 ## Independent project
 
-OpenP2000 has no affiliation with, sponsorship from or endorsement by BMW,
-Apple, the maker or seller of the unit, ArkMicro, or the LIVI project.
-Third-party names identify products and compatibility only. "P2000" in the
-name identifies the hardware the system runs on. Apple CarPlay is a trademark
-of Apple Inc. OpenP2000 works with CarPlay; it is not certified by Apple, and
+OpenP2000 is my own project. It is not affiliated with, sponsored by or
+endorsed by BMW, Apple, Google, the maker or any seller of the unit,
+ArkMicro, or the LIVI project. None of them supports it, so do not ask them
+for help with a unit that runs it. I use their names only to say what the
+software runs on and works with. "P2000" is the vendor's model name for the
+hardware; "OpenP2000" means an open system for that hardware, not a product
+of its maker.
+
+BMW and iDrive are trademarks of BMW AG. Apple, CarPlay, iPhone and Siri are
+trademarks of Apple Inc., registered in the U.S. and other countries and
+regions. Android Auto is a trademark of Google LLC. Other names belong to
+their owners. OpenP2000 works with CarPlay; it is not certified by Apple, and
 no certification is implied.
+
+The project is free and non-commercial. More in
+[docs/LEGAL.md](docs/LEGAL.md).
 
 ## Why
 
@@ -115,7 +133,8 @@ none of those has been tried. See [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)
 | [docs/WHY.md](docs/WHY.md) | Why I started, the comparison with the original firmware, what I did. |
 | [docs/STATUS.md](docs/STATUS.md) | Every feature and its status, known gaps and risks. |
 | [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | Car platforms and what is known about each. |
-| [docs/SAFETY.md](docs/SAFETY.md) | What is written to the unit and what never is, flashing, driving, security. Read before installing. |
+| [docs/SAFETY.md](docs/SAFETY.md) | What is written to the unit and what never is, flashing, driving, radio, security and privacy. Read before installing. |
+| [docs/LEGAL.md](docs/LEGAL.md) | The notices in one place: no warranty, your responsibility, names and trademarks, how the original system was studied. |
 | [docs/INSTALL.md](docs/INSTALL.md) | Installing a release from a USB stick, first start, updating. |
 | [docs/BUILDING.md](docs/BUILDING.md) | Building, installing, tests, repository layout. |
 | [docs/RECOVERY.md](docs/RECOVERY.md) | What to do when the unit does not start; going back to the original system. |

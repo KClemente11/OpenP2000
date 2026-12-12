@@ -4,6 +4,19 @@ Read this before you install. The step-by-step guide for a unit that does not
 start is [RECOVERY.md](RECOVERY.md); the known risks are listed in
 [STATUS.md](STATUS.md#known-gaps-and-risks).
 
+## The short version
+
+- OpenP2000 is experimental and has run on one unit in one car. Installing
+  it can leave your unit unable to start, and I cannot repair it for you.
+- It comes with no warranty and no promise of support
+  ([LEGAL.md](LEGAL.md)). You decide to install it, and the risk is yours.
+- Get the vendor's update package and test a recovery stick **before** you
+  install. Without them there is no way back.
+- In the car, you are the driver. The screen, the reverse view and the
+  parking sensor display are aids, and they can be wrong, late or missing.
+- The road, radio and insurance rules that apply are those of the place
+  where you drive. I do not know them for you.
+
 ## What OpenP2000 writes on the unit
 
 - The kernel partition (mtd5) and the root file system partition (mtd6).
@@ -21,6 +34,11 @@ settings from the Car page, and the equalizer frames for the audio DSP (only
 useful with the DSP option fitted). They never send the MCU firmware or an
 MCU update. An empty file `p2000-mcu-ready.off` on a USB stick present at
 start stops the ready command for that start.
+
+I mapped these messages on my unit, with MCU firmware v3.8 for BMW CIC. The
+MCU is the part that is connected to the car's data buses. What the same
+messages do on another MCU firmware version or another car platform is not
+known.
 
 ## What OpenP2000 never writes
 
@@ -55,12 +73,48 @@ loss during a flash has not been tested.
 
 ## Driving
 
-- The reverse view, its guide lines and the parking sensor display are aids.
-  The live camera picture is not confirmed in my car. Do not rely on any of
-  them: look for yourself.
-- Do not operate the settings while driving.
+- You are responsible for driving safely and for the traffic rules where you
+  drive. Rules about screens the driver can see and about using a phone
+  while driving differ between countries and states. Know yours.
+- Pair the phone and change settings while parked, not while driving.
+- The reverse view, its guide lines and the parking sensor display are aids
+  only. The live camera picture is not confirmed in my car. The guide lines
+  and the sensor display have not been measured against real distances. Any
+  of them can be wrong, late, frozen or missing. Do not rely on them: look
+  for yourself, and use your mirrors.
+- This is alpha software. The screen can freeze, restart or stay dark at any
+  time, also while you drive. Do not depend on it for anything you need in
+  order to drive.
 
-## Security
+## Your car, the unit's warranty and your insurance
+
+- Installing OpenP2000 replaces the vendor's software. Expect that the
+  seller and the vendor will not support a unit that runs it, and that a
+  warranty on the unit may no longer help you.
+- In some places a change to a car's electronics matters for insurance or
+  for a roadworthiness inspection. I cannot tell you whether that applies to
+  you. If you are unsure, ask your insurer or the authority that inspects
+  your car.
+
+## Radio
+
+- The unit is a Wi-Fi access point and a Bluetooth device. The release
+  images set the Wi-Fi country to **Australia** and run the access point on
+  5 GHz, channel 36, 20 MHz wide. The country is fixed when the image is
+  built; there is no setting for it on the unit yet.
+- Radio rules differ between countries, also for 5 GHz Wi-Fi inside a car.
+  For example, the European Union allows this band inside road vehicles
+  only at a lower power than its general limit. Outside Australia the fixed
+  setting may not match your local rules, and you, as the person operating
+  the unit, are responsible for that.
+- If you build your own image ([BUILDING.md](BUILDING.md)) you can set your
+  country: it is `cfg80211.ieee80211_regdom` in the kernel command line in
+  `kernel-boot/k612/install/nand.fragment`. No country other than Australia
+  has been tried.
+- I have not had the unit's radio output measured under OpenP2000 in any
+  country. The original system ran its access point on 2.4 GHz.
+
+## Security and privacy
 
 - SSH is off by default. You switch it on at the unit's screen
   ([SSH.md](SSH.md)).
@@ -75,3 +129,16 @@ loss during a flash has not been tested.
   unit. That is also what makes recovery possible. A signed over-the-air
   update format exists, but no signing key is deployed and it has never run
   on a unit.
+- OpenP2000 has no account, no server and nothing that reports to me. I get
+  no data from your unit.
+- The unit keeps the phone pairing (Bluetooth and CarPlay keys and the
+  phone's name) in its state partition, so the phone can reconnect. While
+  CarPlay runs, what the phone shows and plays, including calls, passes
+  through the unit. Re-installing OpenP2000 does not erase the pairing.
+  Think of that before you sell or give away the unit.
+- Anyone on the unit's Wi-Fi who has the pairing code can use the web
+  interface while it is on. It is plain http. Switch it off when you do not
+  need it.
+- Logs can hold names and addresses of your devices. Leave out serial
+  numbers, MAC addresses, Wi-Fi names and passphrases when you post a log or
+  a report.

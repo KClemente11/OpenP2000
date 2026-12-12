@@ -10,6 +10,11 @@ this repository; unless a release's notes say otherwise, that exact image
 has not been run on a car. What is confirmed on the car, and what is not, is
 in [STATUS.md](STATUS.md).
 
+**You install at your own risk.** The install can leave the unit unable to
+start, and I cannot repair it for you. OpenP2000 comes with no warranty and
+no promise of support ([LEGAL.md](LEGAL.md)). If you are not ready to lose
+the unit, do not install.
+
 ## Contents
 
 - [Does it fit your car](#does-it-fit-your-car)
@@ -40,6 +45,12 @@ in [STATUS.md](STATUS.md).
   equalizer frames for the audio DSP. The equalizer only has an effect with
   the DSP option fitted. See
   [SAFETY.md](SAFETY.md#what-openp2000-sends-to-the-mcu).
+- The release images set the Wi-Fi country to **Australia** and use 5 GHz
+  channel 36. There is no setting for it on the unit. Outside Australia this
+  may not match your local radio rules, and that is your responsibility as
+  the person operating the unit; see [SAFETY.md](SAFETY.md#radio).
+- The seller and the vendor of the unit do not support OpenP2000. Expect no
+  help from them with a unit that runs it.
 - Only wireless CarPlay works. Wired CarPlay and Android Auto do not.
 
 ## What the install changes
@@ -173,6 +184,10 @@ stick.
   `http://openp2000.local` or `http://192.168.43.1` over the unit's Wi-Fi.
   Plain http only.
 - SSH is off by default; see [SSH.md](SSH.md).
+- Before you drive with it, read [Driving](SAFETY.md#driving). The reverse
+  view and the parking sensor display are aids only, the live camera picture
+  is not confirmed, and the screen can fail at any time. Pair the phone and
+  change settings while parked.
 
 ## Updating to a newer release
 

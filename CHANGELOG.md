@@ -25,6 +25,14 @@ CIC. Install with [docs/INSTALL.md](docs/INSTALL.md).
 and would very likely be left unable to start. The older blue P2000 is
 untested. See [Which unit you have](https://github.com/gozmanyoni/OpenP2000/blob/main/docs/COMPATIBILITY.md#which-unit-you-have).
 
+**Experimental, at your own risk.** Installing can leave the unit unable to
+start; keep the vendor's update package and test a recovery stick first. No
+warranty and no promise of support. The reverse view and the parking sensor
+display are aids only. The Wi-Fi country is fixed to Australia (5 GHz,
+channel 36), which may not match the radio rules elsewhere. Read
+[docs/SAFETY.md](https://github.com/gozmanyoni/OpenP2000/blob/main/docs/SAFETY.md)
+and [docs/LEGAL.md](https://github.com/gozmanyoni/OpenP2000/blob/main/docs/LEGAL.md).
+
 The release images are built by CI from this repository, including a freshly
 built Debian root. The features below were confirmed on the car with images
 built the same way on the maintainer's computer (builds r5 and r6); the exact

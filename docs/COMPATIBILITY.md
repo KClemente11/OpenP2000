@@ -17,8 +17,9 @@ If you are not sure which unit you have, **do not install**. Ask in an
 issue first, with a photo of the case and the model name on its label (leave
 out the serial number).
 
-OpenP2000 has no connection to Mr12Volt or any other seller; the name only
-identifies the unit.
+OpenP2000 has no connection to Mr12Volt, to any other seller or to the maker
+of the unit; the names only identify the unit. None of them supports
+OpenP2000.
 
 ## Car platforms
 
@@ -60,8 +61,11 @@ How to read this table:
   and [SAFETY.md](SAFETY.md) first.
 - **Other variables on a CIC car.** Another MCU firmware version (the vendor
   has published CIC versions from v1.5 to v3.8), a unit without the DSP
-  option, another hardware revision and a Wi-Fi country other than Australia
-  are also untested.
+  option and another hardware revision are also untested.
+- **Wi-Fi country.** The release images are fixed to Australia, on 5 GHz
+  channel 36. No other country has been tried, and outside Australia the
+  setting may not match the local radio rules
+  ([SAFETY.md](SAFETY.md#radio)).
 - **Left-hand drive** is a CarPlay layout setting, not a different system,
   and is expected to work. Only right-hand drive has run on a car so far.
 
