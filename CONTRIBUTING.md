@@ -21,6 +21,29 @@ have the right to license this way.
 Third-party code needs its licence file and an entry in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
+## Sign off your commits (DCO)
+
+Every commit needs a `Signed-off-by` line with your name and the email the
+commit is authored with:
+
+```text
+Signed-off-by: Your Name <you@example.org>
+```
+
+With it you certify the [Developer Certificate of Origin](DCO): that you
+wrote the change, or otherwise have the right to submit it under the
+project's licences. `git commit -s` adds the line; `git rebase --signoff
+main` adds it to commits you have already made. A pull request whose commits
+are not all signed off by their authors fails the `DCO` check. Merge commits
+need no sign-off.
+
+The sign-off is public and stays in the history for good, as the DCO's point
+(d) says. If you do not want your personal address there, author and sign off
+with your GitHub `noreply` address.
+
+There is no contributor licence agreement: you keep the copyright of your
+work, and nobody gets the right to relicense it.
+
 ## What not to send
 
 - **No vendor software.** No vendor binaries, firmware images, update
@@ -48,6 +71,7 @@ not write that OpenP2000 is certified by anyone.
 
 ```sh
 python3 -m unittest discover -s tests -q
+python3 scripts/check_dco.py origin/main HEAD
 ```
 
 The operating system parts have shell test suites next to the code, for

@@ -12,6 +12,10 @@ the About page shows `0.3.0-alpha`. An empty `release/STAGE` ends that.
 
 ## Unreleased
 
+- **Commits are signed off (DCO).** Contributions now need a
+  `Signed-off-by` line that certifies the Developer Certificate of Origin;
+  a `DCO` check on pull requests tests every commit. There is no contributor
+  licence agreement. See `CONTRIBUTING.md`.
 - **No debugging traces in the kernel.** The USB trace and `usbmon` added
   while wired CarPlay was debugged, and the H.264 decoder's per-job trace
   switch (`hantro_vpu.ark_trace`, off by default), are gone. The fix that made

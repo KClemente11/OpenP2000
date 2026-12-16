@@ -75,6 +75,7 @@ Third-party source stored in this repository, under its own licence:
 | Path | Origin | Licence |
 | --- | --- | --- |
 | `kernel-boot/k612/ota/monocypher/` | Monocypher 4.0.2, unchanged | BSD-2-Clause or CC0-1.0 ([text](kernel-boot/k612/ota/monocypher/LICENCE.md)) |
+| `DCO` | Developer Certificate of Origin 1.1, The Linux Foundation, unchanged | Verbatim copying permitted, changes not (its own header) |
 
 Builds fetch other upstream sources that are not stored here.
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) names everything that ends
@@ -115,6 +116,13 @@ table above gives it. Only contribute work you have the right to license this
 way, keep the notices of code you port, and add third-party code together
 with its licence and an entry in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Each commit carries a `Signed-off-by` line by its author, which certifies the
+[Developer Certificate of Origin 1.1](DCO) (see
+[CONTRIBUTING.md](CONTRIBUTING.md#sign-off-your-commits-dco)). There is no
+contributor licence agreement: contributors keep their copyright and grant
+no right to relicense. Commits made before 2026-12-16 carry no sign-off; they
+are the copyright holder's own work.
 
 ## Names
 
