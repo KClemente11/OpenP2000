@@ -13,7 +13,12 @@ the About page shows `0.3.0-alpha`. An empty `release/STAGE` ends that.
 
 ## Unreleased
 
-Nothing yet.
+- **Faster release builds (CI).** A push that changes only documentation
+  starts no build. The download cache is saved again (files that Docker
+  wrote as root kept it from being saved), the build images are loaded from
+  a cache instead of being built, and the slim FFmpeg is reused while its
+  inputs are the same (`BUILDINFO` says so). The kernel, the roots and LIVI
+  are still built from source on every run. Not yet run in CI.
 
 ## 0.4.0 (2026-12-16)
 

@@ -94,7 +94,12 @@ To make a stick from a release, see [INSTALL.md](INSTALL.md).
 
 ### What CI does
 
-`.github/workflows/release.yml` runs on every push to `main` and by hand:
+`.github/workflows/release.yml` runs on every push to `main` and by hand.
+A push that changes only documentation starts no run: `docs/**`,
+`README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `AGENTS.md` and the notes
+in `kernel-boot/k612/research/*.md`. Markdown files that the build or the
+tests read (`SOURCE.md`, `LICENSING.md`, `THIRD-PARTY-NOTICES.md`,
+`kernel-boot/PROVENANCE.md`) still start one.
 
 1. **tests** (`ubuntu-latest`): the Python unit tests, `make -C
    kernel-boot/k612/webui test`, and the offline shell suites that need no
@@ -112,7 +117,14 @@ To make a stick from a release, see [INSTALL.md](INSTALL.md).
    `nand/write-path-test.sh` (needs flash dumps from a unit).
 2. **build** (`ubuntu-24.04-arm`, the same architecture as an Apple Silicon
    Mac): `sh release/build-release.sh`, then uploads `release/out/` and the
-   build records as workflow artifacts.
+   build records as workflow artifacts. Two GitHub Actions caches carry
+   over between runs: `release/cache` (downloads, the Rust toolchain and
+   crates, and the slim FFmpeg build, which is reused while
+   `ffmpeg-slim/build.sh` and the root's Debian snapshot stay the same;
+   `BUILDINFO` says when it was) and `release/image-cache` (`docker save`
+   archives of the build images, keyed by their Dockerfiles, loaded instead
+   of built). Everything else, the kernel, the roots and LIVI included, is
+   built from source on every run.
 3. **publish** (`main` only): if the tag `v<version>` does not exist, it tags
    the commit and publishes the release "OpenP2000 <version>" with the
    CHANGELOG section of `VERSION`, the checksums and the files above; a
@@ -125,8 +137,9 @@ To make a stick from a release, see [INSTALL.md](INSTALL.md).
 
 - Work goes to `main` with a line under "Unreleased" in `CHANGELOG.md`. Each
   push refreshes `main-latest`: built, not run on a unit.
-- A push that should not rebuild `main-latest` (documentation, a typo) puts
-  `[skip release]` in the message of its last commit: the tests run, build
+- A push that changes only documentation starts no run (see above). Any
+  other push that should not rebuild `main-latest` (a typo in a script
+  comment) puts `[skip release]` in the message of its last commit: the tests run, build
   and publish are skipped. Only the last commit of a push counts. GitHub's
   own `[skip ci]` (also `[ci skip]`, `[no ci]`, `[skip actions]`,
   `[actions skip]`) skips the whole run, tests included, and counts in the

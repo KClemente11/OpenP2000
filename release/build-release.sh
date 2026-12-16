@@ -36,8 +36,12 @@
 #
 # Environment (all optional):
 #   RELEASE_WORK, RELEASE_OUT, RELEASE_CACHE  directories (default release/work, release/out,
-#        release/cache). The cache keeps downloads only (archives, the Rust toolchain and crates,
-#        the LIVI upstream commit); everything else is rebuilt from scratch on every run.
+#        release/cache). The cache keeps downloads (archives, the Rust toolchain and crates,
+#        the LIVI upstream commit) and one build output: the slim FFmpeg (ffmpeg-slim.tar, about
+#        ten minutes under emulation), kept under a key of everything that goes into it
+#        (ffmpeg-slim/build.sh, the root's Debian snapshot) and reused while that key is the
+#        same; BUILDINFO says when it was. Everything else is rebuilt from scratch on every run.
+#   RELEASE_FFSLIM_REUSE=0  build the slim FFmpeg even when the cache has it for this key.
 #   RELEASE_IMAGE_CACHE=<dir>  keep `docker save` archives of the build images there, keyed by
 #        their Dockerfile, and load them instead of building (CI uses this; off by default).
 # Nothing here touches a unit.
@@ -246,7 +250,28 @@ AEC_PIN=$(pin "$K/rootfs/build.sh" AEC_PLUGIN_SHA256)
 [ "$(sha "$AEC")" = "$AEC_PIN" ] || die "libspa-aec-p2000.so is $(sha "$AEC"), rootfs/build.sh pins $AEC_PIN"
 echo "   libspa-aec-p2000.so $(sha "$AEC") = pinned"
 step ffmpeg-slim "FFmpeg AAC decoders + gst-libav (armhf, under emulation)"
-run ffmpeg-slim env FFSLIM_DL="$CACHE/ffslim" sh "$K/rootfs/ffmpeg-slim/build.sh"
+# Reused from the cache when its inputs are the same: ffmpeg-slim/build.sh (versions, source
+# hashes, flags, base image), the Debian snapshot it takes from rootfs/build.sh, and the two
+# variables it reads. The tar is checked against the hash recorded when it was built.
+FFKEY=$( { cat "$FFS"; pin "$K/rootfs/build.sh" DEBIAN_SNAPSHOT; echo "ROOTFS_BASE=${ROOTFS_BASE:-} AAC_DECODERS=${AAC_DECODERS:-}"; } | sha_in | cut -c1-16)
+FFC=$CACHE/ffslim-out/$FFKEY
+FFO=$B/ffmpeg-slim
+FFFILES="ffmpeg-slim.tar ffmpeg-slim.tar.sha256 MANIFEST.txt SOURCES.sha256 configure-license.txt ffmpeg-config.h"
+FFREUSED=
+if [ "${RELEASE_FFSLIM_REUSE:-1}" != 0 ] && [ -f "$FFC/ffmpeg-slim.tar" ] && [ -f "$FFC/ffmpeg-slim.tar.sha256" ] &&
+	[ "$(sha "$FFC/ffmpeg-slim.tar")" = "$(cut -c1-64 "$FFC/ffmpeg-slim.tar.sha256")" ]; then
+	mkdir -p "$FFO"
+	for f in $FFFILES; do cp "$FFC/$f" "$FFO/" 2>/dev/null || true; done
+	FFREUSED=$(cat "$FFC/built-by" 2>/dev/null || echo "an earlier build")
+	echo "   reused from the cache (key $FFKEY, built by $FFREUSED)"
+else
+	run ffmpeg-slim env FFSLIM_DL="$CACHE/ffslim" sh "$FFS"
+	rm -rf "$CACHE/ffslim-out" 2>/dev/null || docker run --rm -v "$CACHE":/c "$CLEANIMG" rm -rf /c/ffslim-out
+	mkdir -p "$FFC"
+	for f in $FFFILES; do cp "$FFO/$f" "$FFC/" 2>/dev/null || true; done
+	echo "release build of $SHORT ($FULL)" > "$FFC/built-by"
+fi
+[ -f "$FFO/ffmpeg-slim.tar" ] || die "no ffmpeg-slim.tar"
 
 # ---------------------------------------------------------------------------- Debian root, LIVI, root again
 ROOTENV="AAC_FFMPEG=1 SOURCE_DATE_EPOCH=$EPOCH"
@@ -382,7 +407,7 @@ fw() { echo "$(sha "$B/dl/$1")  $1"; }
 	echo "dropbear            $(sha "$DROPBEAR") (ssh/owner/build.sh)"
 	echo "web interface       $(sha "$K/webui/build/armv7/openp2000-webui") openp2000-webui, $(sha "$K/webui/build/armv7/openp2000-testsignal") openp2000-testsignal"
 	echo "echo canceller      $(sha "$AEC") libspa-aec-p2000.so"
-	echo "ffmpeg-slim         $(sha "$B/ffmpeg-slim/ffmpeg-slim.tar") ffmpeg-slim.tar"
+	echo "ffmpeg-slim         $(sha "$B/ffmpeg-slim/ffmpeg-slim.tar") ffmpeg-slim.tar${FFREUSED:+ (reused from the cache, key $FFKEY: built by $FFREUSED)}"
 	echo "LIVI binaries       (/opt/openp2000)"
 	sed 's/^/  /' "$B/rootfs/openp2000-binaries.sha256"
 	echo

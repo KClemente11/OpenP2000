@@ -9,13 +9,24 @@
 #     this commit, its assets are replaced). A versioned release is never changed or deleted.
 # A push whose last commit message contains "[skip release]" runs only the tests: no build and
 # no release. GitHub's own markers ("[skip ci]" and its variants) skip the whole run, tests
-# included, when any commit message of the push contains one.
+# included, when any commit message of the push contains one. A push that changes only
+# documentation (the paths-ignore list below) starts no run at all.
 # Nothing here touches a unit. Third-party actions are pinned by commit.
 name: release
 
 on:
   push:
     branches: [main]
+    # Documentation only: no run. Markdown files the build or the tests read stay out of this
+    # list (SOURCE.md, LICENSING.md, THIRD-PARTY-NOTICES.md go into the root image;
+    # kernel-boot/PROVENANCE.md and the Monocypher notes are checked by the tests).
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'CONTRIBUTING.md'
+      - 'AGENTS.md'
+      - 'kernel-boot/k612/research/*.md'
   workflow_dispatch:
 
 concurrency:
@@ -89,9 +100,19 @@ jobs:
             !release/cache/livi-build/artifacts
             !release/cache/livi-build/stickroot
             !release/cache/livi-build/sysroot
-          key: release-cache-${{ hashFiles('kernel-boot/k612/build.sh', 'kernel-boot/k612/rootfs/ffmpeg-slim/build.sh', 'ssh/build-dropbear.sh', 'audio/aec3-spa/source.json', 'release/build-release.sh', 'kernel-boot/k612/research/patches-proposed/openp2000-0*.patch') }}
+          key: release-cache-${{ hashFiles('kernel-boot/k612/build.sh', 'kernel-boot/k612/rootfs/ffmpeg-slim/build.sh', 'kernel-boot/k612/rootfs/build.sh', 'ssh/build-dropbear.sh', 'audio/aec3-spa/source.json', 'release/build-release.sh', 'kernel-boot/k612/research/patches-proposed/openp2000-0*.patch') }}
           restore-keys: release-cache-
+      # `docker save` archives of the build images, keyed by their Dockerfiles (the fork's comes
+      # from the patch series); release/build-release.sh loads them instead of building
+      - name: Build image cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: release/image-cache
+          key: release-images-${{ hashFiles('kernel-boot/k419/Dockerfile', 'docker_build/Dockerfile.rootfs-tools', 'docker_build/Dockerfile.livi-base', 'ssh/Dockerfile.toolchain', 'audio/aec3-spa/Dockerfile', 'kernel-boot/k612/research/patches-proposed/openp2000-0*.patch') }}
+          restore-keys: release-images-
       - name: Build the release
+        env:
+          RELEASE_IMAGE_CACHE: ${{ github.workspace }}/release/image-cache
         run: sh release/build-release.sh
       - name: Build records
         if: always()
@@ -100,6 +121,11 @@ jobs:
           cp -r release/work/logs release/work/times.txt release/work/images.txt release/work/gates.txt release/records/ 2>/dev/null || true
           cp release/work/rootfs-nand/build-info.txt release/work/rootfs-nand/check-ubi.txt release/work/rootfs-nand/check-inside.txt \
             release/work/rootfs-nand/removed-files.txt release/records/ 2>/dev/null || true
+      # Containers write some cache files as root (the crates cargo unpacks); actions/cache saves
+      # after the last step and cannot read them, so the cache was never saved.
+      - name: Make the caches readable for saving
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" release/cache release/image-cache 2>/dev/null || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-out
