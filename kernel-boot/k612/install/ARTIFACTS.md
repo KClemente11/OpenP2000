@@ -16,9 +16,35 @@
 > new `branding/bootlogo.jpg` is 10,611 bytes (`3b721bee…`); the next NAND root moves a flash
 > state's `var/lib/openmmi/*.conf` to `var/lib/openp2000/` once (`install/nand-root.sh` state_migrate).
 
-## OpenP2000 0.4.0-alpha release candidate with the Amber interface (built 2026-12-16; offline only, NOT run on the unit)
+## OpenP2000 0.4.0-alpha second release candidate: About rows, font weights, Roboto Medium (built 2026-12-16; offline only, NOT run on the unit)
 
-Built, not confirmed on the car. `release/build-release.sh` of commit `367d4785` (branch
+Built, not confirmed on the car. `release/build-release.sh` of commit `3cb46fe3` (branch
+`claude/amber-ui-release-integration-039495`), Apple Silicon Mac, Docker Desktop arm64, 1,583 s,
+exit 0. LIVI fork `ba699a18` (`git am` of the 17 patches on `6f08c8c8`); the LIVI source archive is
+identical to fork `openp2000/amber-release` `9dd7519a` (tree `8a3d8a4f`). Against the first
+candidate only the UI changed: About rows in full, the Roboto Light and Medium weights, body text in
+Roboto Medium ([the Amber note](../research/amber-ui-20261216.md)). BUILDINFO says wired CarPlay on,
+checked by `release/check-wired.sh`. Commits after `3cb46fe3` on the branch change only docs and
+screenshots, not the image.
+
+| File (`release/out/`) | Bytes | SHA-256 | Note |
+| --- | ---: | --- | --- |
+| `zImage` | 3,974,405 | `c98257d507ba64408d05f70a2a9eef03745dc66e371761f4465cfe12cf4ddf31` | identical to the first candidate's; kernel id `4454ba67…`; 88,827 bytes to spare |
+| `rootfs.img` | 82,444,288 (629 of 688 PEBs) | `a3c19dec34cf0f5052268e746f1d240a114a4914c2bac304a8d7676bb65b5138` | static volume `rootfs`, 627 PEBs reserved (limit 664); `check-ubi.py` 50 ok, 0 failed |
+| `update` | 20 | `fd4c7328b55789ea720829f7983ba47ca6342096da4bf9ce2f06136ad667679e` | `kernel\r\nfilesystem\r\n` |
+| `BUILDINFO` | 9,976 | `33a0b144defde5f8deb6d3d1c00b6c925a4116552c4f9b709ab94958794c7717` | |
+| `packages.txt`, `packages-source.txt` | 10,965 and 21,830 | `0c58c91a…`, `d2c5754d…` | unchanged |
+| `openp2000-0.4.0-alpha-src.tar.gz` | 13,047,274 | `277080f66dbc8a15d30fae42a2beaa62c60e94aab7e0c0f9be73e59aa7642678` | |
+| `openp2000-livi-0.4.0-alpha-src.tar.gz` | 31,507,807 | `792998e69614da2b273593d6ece5b520eaba24be5897b337920be486f1a9fcf2` | |
+
+The NAND root's UI `/opt/openp2000/openp2000-ui` is 15,601,860 bytes, `9bb17642…` (the first
+candidate's was `8154323b…`, the same size); it embeds the four corrected Roboto files and not the
+old misnamed Medium. The NAND squashfs is 79,552,512 bytes; `/etc/p2000-root-nand` says
+`version=0.4.0-alpha`, `build_sha=3cb46fe3…`. All `SHA256SUMS` lines verify.
+
+## OpenP2000 0.4.0-alpha first release candidate with the Amber interface (built 2026-12-16; flashed on the car the same day)
+
+Flashed from a stick on the owner's car on 2026-12-16: the upgrade ran and Amber came up and works well (owner's report); About cut text short there, fixed in the second candidate above. `release/build-release.sh` of commit `367d4785` (branch
 `claude/amber-ui-release-integration-039495` on `main` `4c0e669`), Apple Silicon Mac, Docker Desktop
 arm64, 1,527 s, exit 0. LIVI fork `6cf4d0ed` (`git am` of the 17 patches on `6f08c8c8`, tree
 `ee132531`). Release settings as for 0.3.0-alpha; the shipped `openp2000-carplay` starts
