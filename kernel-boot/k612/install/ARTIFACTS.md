@@ -16,6 +16,36 @@
 > new `branding/bootlogo.jpg` is 10,611 bytes (`3b721bee…`); the next NAND root moves a flash
 > state's `var/lib/openmmi/*.conf` to `var/lib/openp2000/` once (`install/nand-root.sh` state_migrate).
 
+## OpenP2000 0.4.0-alpha third release candidate: baked Settings preview emblem (built 2026-12-16; offline only, NOT run on the unit)
+
+Built, not confirmed on the car. `release/build-release.sh` of commit `f9a57517` (branch
+`claude/amber-ui-release-integration-039495`), Apple Silicon Mac, Docker Desktop arm64, 2,152 s,
+exit 0, every gate passed.
+
+- **LIVI fork.** `624492fe`, the `git am` of the 17 patches on `6f08c8c8`. The LIVI source archive
+  has the same contents as fork `openp2000/amber-release` `cc09aa10` (tree `800ff164`).
+- **What changed against the second candidate.** Only the UI: the Settings preview for General,
+  Video and Appearance is a baked bitmap instead of an SVG rasterised on every frame
+  ([the Amber note](../research/amber-ui-20261216.md)). The kernel and `update` are byte-identical.
+  The NAND squashfs grows by 20,480 bytes, and the image stays at 629 PEBs.
+- **Wired CarPlay.** BUILDINFO says it is on, checked by `release/check-wired.sh`.
+- **The second candidate's files** are kept outside the repository in
+  `.local/releases/0.4.0-alpha-rc2-3cb46fe3/`.
+
+| File (`release/out/`) | Bytes | SHA-256 | Note |
+| --- | ---: | --- | --- |
+| `zImage` | 3,974,405 | `c98257d507ba64408d05f70a2a9eef03745dc66e371761f4465cfe12cf4ddf31` | identical to the second candidate's |
+| `rootfs.img` | 82,444,288 (629 of 688 PEBs) | `1a5c764eb8516e19e9e7713ccc3579bc562fec0b445462e23488d78f61ae931c` | static volume `rootfs`, 627 PEBs reserved (limit 664); `check-ubi.py` 50 ok, 0 failed |
+| `update` | 20 | `fd4c7328b55789ea720829f7983ba47ca6342096da4bf9ce2f06136ad667679e` | `kernel\r\nfilesystem\r\n` |
+| `BUILDINFO` | 9,976 | `31f03ccb766eadb37c9f659a902088581f7d6396a651329d73ba95ce9546e6ae` | |
+| `packages.txt`, `packages-source.txt` | 10,965 and 21,830 | `0c58c91a…`, `d2c5754d…` | unchanged |
+| `openp2000-0.4.0-alpha-src.tar.gz` | 16,092,229 | `9dfe623852af2dd4de7bbe82ecd285bc2763de5b9dcd3782d2a96df4c3cc7b67` | |
+| `openp2000-livi-0.4.0-alpha-src.tar.gz` | 31,520,621 | `c53952d175a60392cb094cb6d7c44b14c561485815095fd7dc999249c03599ca` | |
+
+The NAND root's UI `/opt/openp2000/openp2000-ui` is `e7d12e1a…` (the second candidate's was
+`9bb17642…`). The NAND squashfs is 79,572,992 bytes, `50b544e8…`. `/etc/p2000-root-nand` says
+`version=0.4.0-alpha`, `build_sha=f9a57517…`. All `SHA256SUMS` lines verify.
+
 ## OpenP2000 0.4.0-alpha second release candidate: About rows, font weights, Roboto Medium (built 2026-12-16; offline only, NOT run on the unit)
 
 Built, not confirmed on the car. `release/build-release.sh` of commit `3cb46fe3` (branch
