@@ -124,6 +124,11 @@ To make a stick from a release, see [INSTALL.md](INSTALL.md).
 
 - Work goes to `main` with a line under "Unreleased" in `CHANGELOG.md`. Each
   push refreshes `main-latest`: built, not run on a unit.
+- A push that should not rebuild `main-latest` (documentation, a typo) puts
+  `[skip release]` in the message of its last commit: the tests run, build
+  and publish are skipped. Only the last commit of a push counts. GitHub's
+  own `[skip ci]` skips the whole run, tests included. A version bump pushed
+  with `[skip release]` is not published until the next push without it.
 - To release, run `python3 release/bump-version.py patch|minor|major|X.Y.Z` (it moves the
   Unreleased notes under the new version) and set `release/STAGE` (`alpha`,
   `beta`, or empty for a final release). The push publishes `vX.Y.Z[-stage]`.

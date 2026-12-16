@@ -7,6 +7,8 @@
 #     release "OpenP2000 <version>" (a pre-release while release/STAGE is set).
 #   - The tag exists already: update the rolling pre-release "main-latest" (its tag moves to
 #     this commit, its assets are replaced). A versioned release is never changed or deleted.
+# A push whose last commit message contains "[skip release]" runs only the tests: no build and
+# no release. "[skip ci]" (GitHub's own marker) skips the whole run, tests included.
 # Nothing here touches a unit. Third-party actions are pinned by commit.
 name: release
 
@@ -59,6 +61,8 @@ jobs:
 
   build:
     needs: tests
+    # "[skip release]" in the pushed head commit's message: tests only (a manual run always builds)
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip release]')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 300
     steps:
