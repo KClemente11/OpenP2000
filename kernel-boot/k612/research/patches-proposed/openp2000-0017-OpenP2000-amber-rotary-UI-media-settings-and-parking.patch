@@ -8,6 +8,7 @@ Preserve the upstream phone clock, setup flow and focus model. Add artwork and s
 
 Tested offline: the ARMv7 build, the P2000 simulator's --check under QEMU (1280x480), the host Rust tests, the platform/p2000 Python tests (including full against partial repaint with motion on and off) and art-check. Not run on the unit.
 ---
+ CREDITS.md                                    |   5 +
  docs/SESSION_HANDOFF.md                       |  14 +-
  .../livi-ui/examples/openp2000/artwork.rs     |  10 +-
  .../livi-ui/examples/openp2000_preview.rs     |   6 +-
@@ -40,6 +41,8 @@ Tested offline: the ARMv7 build, the P2000 simulator's --check under QEMU (1280x
  .../crates/livi-ui/ui/assets/amber/wave.png   | Bin 0 -> 152171 bytes
  .../crates/livi-ui/ui/assets/amber/wifi.png   | Bin 0 -> 222111 bytes
  native/crates/livi-ui/ui/assets/ridge.png     | Bin 0 -> 246635 bytes
+ native/crates/livi-ui/ui/fonts/Roboto-300.ttf | Bin 34084 -> 34092 bytes
+ native/crates/livi-ui/ui/fonts/Roboto-500.ttf | Bin 33880 -> 33892 bytes
  native/crates/livi-ui/ui/home.slint           | 319 ++++++++----------
  native/crates/livi-ui/ui/media.slint          | 119 ++++++-
  native/crates/livi-ui/ui/media_parts.slint    |  12 +-
@@ -56,7 +59,7 @@ Tested offline: the ARMv7 build, the P2000 simulator's --check under QEMU (1280x
  native/crates/livi-ui/ui/theme.slint          |  47 +--
  platform/p2000/simulator.py                   |   4 +-
  platform/p2000/tests/test_amber.py            | 105 ++++++
- 48 files changed, 839 insertions(+), 518 deletions(-)
+ 51 files changed, 844 insertions(+), 518 deletions(-)
  create mode 100644 native/crates/livi-ui/ui/amber.slint
  create mode 100644 native/crates/livi-ui/ui/assets/amber/assistant.png
  create mode 100644 native/crates/livi-ui/ui/assets/amber/call.png
@@ -83,6 +86,22 @@ Tested offline: the ARMv7 build, the P2000 simulator's --check under QEMU (1280x
  create mode 100644 native/crates/livi-ui/ui/assets/ridge.png
  create mode 100644 platform/p2000/tests/test_amber.py
 
+diff --git a/CREDITS.md b/CREDITS.md
+index 07c59dd7..7182c13f 100644
+--- a/CREDITS.md
++++ b/CREDITS.md
+@@ -64,6 +64,11 @@ Roboto is licensed under the **SIL Open Font License 1.1 (OFL-1.1)**.
+ 
+ https://github.com/googlefonts/roboto
+ 
++OpenP2000 changed only the names in `Roboto-300.ttf` and `Roboto-500.ttf`
++(family "Roboto", styles "Light" and "Medium", instead of the families
++"Roboto Light" and "Roboto Medium") so that weights 300 and 500 find them;
++the outlines are unchanged.
++
+ ### Material Icons
+ 
+ This application bundles icons from Google's **Material Icons**.
 diff --git a/docs/SESSION_HANDOFF.md b/docs/SESSION_HANDOFF.md
 index 34c0bcbf..f6859036 100644
 --- a/docs/SESSION_HANDOFF.md
@@ -78018,6 +78037,40 @@ bM_v9Giq&$N`uWcf00000NkvXXu0mjfKV_o~
 
 literal 0
 HcmV?d00001
+
+diff --git a/native/crates/livi-ui/ui/fonts/Roboto-300.ttf b/native/crates/livi-ui/ui/fonts/Roboto-300.ttf
+index 1f57561052aba099e4c95d624e744adcb92507c6..364eb046284123b6438f891f31de9d2532705ce7 100644
+GIT binary patch
+delta 321
+zcmZ3|#k8i2X~F{uo7r(c85o*2FfcI16yz6|{Lf`bVPI(G+4$o?1xtkTh7X(fRI+f^
+zGcYhPGcdAnGB7gmFl>UdnHabj_CeXq40;SFpllWf35IV_HY<Y~BOjE_#vs9H0%h|t
+zm@)c5*o>+ST#QXnwmJh3V-J+A0c6hrvxPYswSkJ3KqZWT66+=hwQLp*V#sGm0^$-N
+z_F>3mNN31kD4G1P*^nC{t}yvrv*F}}%@UKlo6VfVfvQq~>N6PpfO?7;av2gCau~uH
+eQenCg<}i2y)q!L)8IplEgTenShLp)4c|-s+x;)4L
+
+delta 311
+zcmZ3}#k8c0X~F{uW5qZP28N~$3=B*m1^LA#|8p5q7#LbvHvTwJ!ICXKm22~!N*2y~
+zMg|6E21XW621W)6h8Iva69XT^Ehw9rL62b#l+A*qhLu5$p$#g|1{BYOviTUy7%U)c
+zMpXtbpl-1FjOq+L3`$V829PZVW_xooY6BJVKqZWTECvQoh7yKEh8%`WhGYgGAeqjP
+z0Tc;mNQJZg81fm47;?d?!hxbGK>3Wx^IFU&8@5PHPHa(|EZt(DoC?%g3N$AXs5S_w
+VBMFF0fLH-x>g1s2&69as<pD`@H3t9y
+
+diff --git a/native/crates/livi-ui/ui/fonts/Roboto-500.ttf b/native/crates/livi-ui/ui/fonts/Roboto-500.ttf
+index 5e3b3a059804c64af6603d14159b30ae51122975..f45a7362bef9964f1df0ea643f0f8ab44e7f39e2 100644
+GIT binary patch
+delta 307
+zcmcc7!StkqX~F{uJH7bB3=EBT7#Nt+3i69f{^v5JFfg>ZZ2a-2oMnZ9dd%h*6)c?f
+z3=9m+42&$C42%ps44a^ACLntsl+Dawz;Fu6W?_(G_yuLNGN>_%K-p{zQjAtmHXnl-
+zV+e%JsLH^_*ac;)Gw?7@fwDD#>;+)9Fejrfkh2CVVFYCFnB3O9Sv-g#pCJi|OMuvy
+zAr<KMOomd1+{t>)#*_1#B_?w=t4)62BsF<wlbLlmP%Z_iGK0YnsJe(Dmm!fMhanuO
+cE0ZA|C|ZJS0)r=z50cMhNM>M|Y|)|s00*-<=>Px#
+
+delta 327
+zcmaFT!E~d8X~F{ulhbig3=EBT7#Nsh3i69f{^v5JFfg=OZ2a-2oMqQ9wkw-oRIqT?
+zGjcF6GcdAnGB7eoF}#DanHcyO9zfa53<eAvpllW-HLMJ33|&xhHlTO`l+DLr#$W|u
+zGpaIh0d<4TXH;k4VNijxHGpghFx!`tQ5VSJfl3$wSqu!G3?&SS3^@#$49N_>45>hO
+zXEKyB<T8W<*_jOK3>iRqKZbmUBA^&ZT{uuQ1t^v=`BJm_<oIT($&;JaCVMs;sip!|
+omjYEJ0@VfqbtD0C2@oqFn>)F#X)`x7&|V<;pT&?ec_Xg~00#~{XaE2J
 
 diff --git a/native/crates/livi-ui/ui/home.slint b/native/crates/livi-ui/ui/home.slint
 index 5a915379..631f3637 100644
