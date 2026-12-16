@@ -13,20 +13,49 @@ the About page shows `0.3.0-alpha`. An empty `release/STAGE` ends that.
 
 ## Unreleased
 
-- **Commits are signed off (DCO).** Contributions now need a
-  `Signed-off-by` line that certifies the Developer Certificate of Origin;
-  a `DCO` check on pull requests tests every commit. There is no contributor
-  licence agreement. See `CONTRIBUTING.md`.
-- **Pushes that skip the release build.** `[skip release]` in the message
-  of a push's last commit runs the tests on main but no build and no
-  release. See `docs/BUILDING.md`.
+Nothing yet.
+
+## 0.4.0 (2026-12-16)
+
+Second alpha release: the new Amber interface, wired CarPlay, the Wi-Fi
+country setting and first-start setup. **P2000 only; never install on a
+P3000 (green case).** Experimental, at your own risk: read
+[docs/SAFETY.md](https://github.com/gozmanyoni/OpenP2000/blob/main/docs/SAFETY.md)
+and keep a recovery stick ready. A release candidate with the same
+software (the third, built on 16 December 2026) was installed on the car
+from a stick on 17 December 2026, and it works well. Each item
+below says whether it was confirmed on the car; an item that still says
+"not yet confirmed" was not checked on its own in that test.
+
+- **New interface: Amber.** The car screen has a new look in warm amber,
+  made for the iDrive knob: a vertical menu on the left, and on the right a
+  preview of what is selected (the phone's state, what is playing with its
+  album art, or a summary of the setting, such as the saved 16-band
+  equalizer curve). It covers Home, CarPlay's connection screens, Media,
+  devices, Settings (equalizer with a preview of each preset, volume, camera
+  settings with pictures of the car, system, first-start setup) and the
+  reverse view's guide lines and parking sensors. The focus moves with a
+  short animation that redraws only the part of the screen that changed;
+  `OPENP2000_MOTION=0` turns the animation off and `OPENP2000_ACCENT`
+  (`amber`, `ice`, `red`, `white` or an RGB hex colour) changes the accent.
+  Text is set in Roboto Medium, and the Light and Medium weights the design
+  asks for now render (two font files had the wrong family name, so they
+  fell back to Regular). About shows long values in full, and no settings
+  label is cut short. Settings pages without a picture of their own show the
+  OpenP2000 emblem from a ready-made bitmap instead of redrawing it from its
+  vector source on every frame. It uses the same software renderer as
+  before, no GPU. Confirmed on the car (17 December 2026), with these text
+  fixes; its frame rate on the unit has not been measured.
+
 - **No debugging traces in the kernel.** The USB trace and `usbmon` added
   while wired CarPlay was debugged, and the H.264 decoder's per-job trace
   switch (`hantro_vpu.ark_trace`, off by default), are gone. The fix that made
-  wired CarPlay work stays. Built, not yet confirmed on the car.
+  wired CarPlay work stays. Confirmed on the car: the release candidates of
+  16 and 17 December 2026 run this kernel.
 - **Wired CarPlay works.** Plugging the iPhone into the unit's USB port
   starts CarPlay over the cable, with music and Siri; confirmed on the car
-  (2026-12-16). Two fixes made it work: the USB driver of the external port
+  (2026-12-16). It is on in the release images (0.3.0 had it off), and the
+  release build now checks that. Two fixes made it work: the USB driver of the external port
   gives each of the phone's streams a hardware endpoint of its own
   (`musb_hdrc.ark_bigfifo`, switched on when CarPlay starts), and the USB
   network now reads the phone's status notifications. Siri's answers over
@@ -91,6 +120,20 @@ the About page shows `0.3.0-alpha`. An empty `release/STAGE` ends that.
   `carplay.env.example`). Built and tested offline, not yet confirmed on the
   car
   ([notes](kernel-boot/k612/research/audio-first-stream-and-call-delay-20261215.md)).
+
+- **Where to get the vendor update package.** The install and recovery
+  guides now point to Mr12Volt's
+  [iPhone 17 CarPlay fix page](https://www.mr12volt.com/pages/iphone-17-series-carplay-disconnection-fix),
+  which publishes P2000 update packages per car brand (P2000 only, never a
+  P3000). That package has not been tried as a way back from OpenP2000.
+
+- **Commits are signed off (DCO).** Contributions now need a
+  `Signed-off-by` line that certifies the Developer Certificate of Origin;
+  a `DCO` check on pull requests tests every commit. There is no contributor
+  licence agreement. See `CONTRIBUTING.md`.
+- **Pushes that skip the release build.** `[skip release]` in the message
+  of a push's last commit runs the tests on main but no build and no
+  release. See `docs/BUILDING.md`.
 
 ## 0.3.0 (2026-12-12)
 

@@ -18,21 +18,22 @@ Most of the kernel work is about the ARK1668 chip, not my car, and should be
 reusable on other ARK1668 head units. [docs/PORTING.md](docs/PORTING.md) says
 what carries over, what is specific to the P2000, and how to start safely.
 
-| Home | Settings | Reverse view |
+| Home | CarPlay | Media |
 | --- | --- | --- |
-| <img src="kernel-boot/k612/research/screens-openp2000/4-no-maker-marks/home.png" width="270" alt="OpenP2000 home screen with CarPlay, Media and Settings tiles"> | <img src="kernel-boot/k612/research/screens-openp2000/4-no-maker-marks/settings.png" width="270" alt="OpenP2000 settings menu"> | <img src="kernel-boot/k612/research/screens-openp2000/4-no-maker-marks/reverse-straight.png" width="270" alt="Reverse view with guide lines and parking sensor display"> |
+| <img src="kernel-boot/k612/research/screens-openp2000/8-amber/home.png" width="270" alt="Amber home screen: CarPlay, Media and Settings in a vertical menu, the phone's state and a mountain landscape on the right"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/projection-disconnected.png" width="270" alt="CarPlay page waiting for an iPhone, with a glowing phone over the landscape"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/artwork-media.png" width="270" alt="Media player with album art, title, artist and controls"> |
 
-| Equalizer |
-| --- |
-| <img src="docs/images/ui-equalizer.png" width="410" alt="16-band graphic equalizer on the unit's screen"> |
+| Settings | Equalizer | Reverse view |
+| --- | --- | --- |
+| <img src="kernel-boot/k612/research/screens-openp2000/8-amber/settings.png" width="270" alt="Settings menu with a preview picture on the right"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/dsp-eq-touch.png" width="270" alt="16-band graphic equalizer, 600 Hz band selected"> | <img src="kernel-boot/k612/research/screens-openp2000/8-amber/reverse-right-20-front-rear.png" width="270" alt="Reverse view turning right, with guide lines and front and rear parking sensors"> |
 
 | Web interface: overview | Web interface: equalizer |
 | --- | --- |
 | <img src="docs/images/web-overview.png" width="250" alt="Web interface overview page on a phone: kernel, root, memory"> | <img src="docs/images/web-equalizer.png" width="250" alt="Web interface equalizer page on a phone, with the curve and band table"> |
 
-The screen shots come from the UI simulator and the web shots from the web
-interface running against a mock unit on my Mac, not from the car. More in
-[docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+The screen shots show the Amber interface of release 0.4.0-alpha. They come
+from the UI simulator at the unit's 1280x480, and the web shots from the web
+interface running against a mock unit on my Mac, not from the car. The album
+art is a test image. More in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 
 > [!WARNING]
 > **UNOFFICIAL EXPERIMENTAL SOFTWARE. INSTALL AND USE AT YOUR OWN RISK.**
@@ -40,7 +41,10 @@ interface running against a mock unit on my Mac, not from the car. More in
 > - Installing OpenP2000 rewrites the kernel and root file system partitions
 >   of the unit's flash. It can erase settings and pairings, stop functions
 >   the unit had, or leave the unit unable to start. Going back needs the
->   vendor's own update package, which I cannot give you.
+>   vendor's own update package, which I cannot give you. Mr12Volt publishes
+>   P2000 packages per car brand on its
+>   [iPhone 17 CarPlay fix page](https://www.mr12volt.com/pages/iphone-17-series-carplay-disconnection-fix)
+>   (P2000 only, never a P3000; not tried as a way back from OpenP2000).
 > - It has run on one unit in one car. Nobody has tested it on yours.
 > - It comes as is, with no warranty and no promise of support. As far as the
 >   law allows, I accept no liability for damage or loss from installing or

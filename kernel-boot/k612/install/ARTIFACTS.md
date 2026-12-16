@@ -16,6 +16,101 @@
 > new `branding/bootlogo.jpg` is 10,611 bytes (`3b721bee…`); the next NAND root moves a flash
 > state's `var/lib/openmmi/*.conf` to `var/lib/openp2000/` once (`install/nand-root.sh` state_migrate).
 
+## OpenP2000 0.4.0-alpha third release candidate: baked Settings preview emblem (built 2026-12-16; flashed on the car 2026-12-17)
+
+Flashed from a stick on the owner's car on 2026-12-17: it works well (owner's report). `release/build-release.sh` of commit `f9a57517` (branch
+`claude/amber-ui-release-integration-039495`), Apple Silicon Mac, Docker Desktop arm64, 2,152 s,
+exit 0, every gate passed.
+
+- **LIVI fork.** `624492fe`, the `git am` of the 17 patches on `6f08c8c8`. The LIVI source archive
+  has the same contents as fork `openp2000/amber-release` `cc09aa10` (tree `800ff164`).
+- **What changed against the second candidate.** Only the UI: the Settings preview for General,
+  Video and Appearance is a baked bitmap instead of an SVG rasterised on every frame
+  ([the Amber note](../research/amber-ui-20261216.md)). The kernel and `update` are byte-identical.
+  The NAND squashfs grows by 20,480 bytes, and the image stays at 629 PEBs.
+- **Wired CarPlay.** BUILDINFO says it is on, checked by `release/check-wired.sh`.
+- **The second candidate's files** are kept outside the repository in
+  `.local/releases/0.4.0-alpha-rc2-3cb46fe3/`.
+
+| File (`release/out/`) | Bytes | SHA-256 | Note |
+| --- | ---: | --- | --- |
+| `zImage` | 3,974,405 | `c98257d507ba64408d05f70a2a9eef03745dc66e371761f4465cfe12cf4ddf31` | identical to the second candidate's |
+| `rootfs.img` | 82,444,288 (629 of 688 PEBs) | `1a5c764eb8516e19e9e7713ccc3579bc562fec0b445462e23488d78f61ae931c` | static volume `rootfs`, 627 PEBs reserved (limit 664); `check-ubi.py` 50 ok, 0 failed |
+| `update` | 20 | `fd4c7328b55789ea720829f7983ba47ca6342096da4bf9ce2f06136ad667679e` | `kernel\r\nfilesystem\r\n` |
+| `BUILDINFO` | 9,976 | `31f03ccb766eadb37c9f659a902088581f7d6396a651329d73ba95ce9546e6ae` | |
+| `packages.txt`, `packages-source.txt` | 10,965 and 21,830 | `0c58c91a…`, `d2c5754d…` | unchanged |
+| `openp2000-0.4.0-alpha-src.tar.gz` | 16,092,229 | `9dfe623852af2dd4de7bbe82ecd285bc2763de5b9dcd3782d2a96df4c3cc7b67` | |
+| `openp2000-livi-0.4.0-alpha-src.tar.gz` | 31,520,621 | `c53952d175a60392cb094cb6d7c44b14c561485815095fd7dc999249c03599ca` | |
+
+The NAND root's UI `/opt/openp2000/openp2000-ui` is `e7d12e1a…` (the second candidate's was
+`9bb17642…`). The NAND squashfs is 79,572,992 bytes, `50b544e8…`. `/etc/p2000-root-nand` says
+`version=0.4.0-alpha`, `build_sha=f9a57517…`. All `SHA256SUMS` lines verify.
+
+## OpenP2000 0.4.0-alpha second release candidate: About rows, font weights, Roboto Medium (built 2026-12-16; offline only, NOT run on the unit)
+
+Built, not confirmed on the car. `release/build-release.sh` of commit `3cb46fe3` (branch
+`claude/amber-ui-release-integration-039495`), Apple Silicon Mac, Docker Desktop arm64, 1,583 s,
+exit 0. LIVI fork `ba699a18` (`git am` of the 17 patches on `6f08c8c8`); the LIVI source archive is
+identical to fork `openp2000/amber-release` `9dd7519a` (tree `8a3d8a4f`). Against the first
+candidate only the UI changed: About rows in full, the Roboto Light and Medium weights, body text in
+Roboto Medium ([the Amber note](../research/amber-ui-20261216.md)). BUILDINFO says wired CarPlay on,
+checked by `release/check-wired.sh`. Commits after `3cb46fe3` on the branch change only docs and
+screenshots, not the image.
+
+| File (`release/out/`) | Bytes | SHA-256 | Note |
+| --- | ---: | --- | --- |
+| `zImage` | 3,974,405 | `c98257d507ba64408d05f70a2a9eef03745dc66e371761f4465cfe12cf4ddf31` | identical to the first candidate's; kernel id `4454ba67…`; 88,827 bytes to spare |
+| `rootfs.img` | 82,444,288 (629 of 688 PEBs) | `a3c19dec34cf0f5052268e746f1d240a114a4914c2bac304a8d7676bb65b5138` | static volume `rootfs`, 627 PEBs reserved (limit 664); `check-ubi.py` 50 ok, 0 failed |
+| `update` | 20 | `fd4c7328b55789ea720829f7983ba47ca6342096da4bf9ce2f06136ad667679e` | `kernel\r\nfilesystem\r\n` |
+| `BUILDINFO` | 9,976 | `33a0b144defde5f8deb6d3d1c00b6c925a4116552c4f9b709ab94958794c7717` | |
+| `packages.txt`, `packages-source.txt` | 10,965 and 21,830 | `0c58c91a…`, `d2c5754d…` | unchanged |
+| `openp2000-0.4.0-alpha-src.tar.gz` | 13,047,274 | `277080f66dbc8a15d30fae42a2beaa62c60e94aab7e0c0f9be73e59aa7642678` | |
+| `openp2000-livi-0.4.0-alpha-src.tar.gz` | 31,507,807 | `792998e69614da2b273593d6ece5b520eaba24be5897b337920be486f1a9fcf2` | |
+
+The NAND root's UI `/opt/openp2000/openp2000-ui` is 15,601,860 bytes, `9bb17642…` (the first
+candidate's was `8154323b…`, the same size); it embeds the four corrected Roboto files and not the
+old misnamed Medium. The NAND squashfs is 79,552,512 bytes; `/etc/p2000-root-nand` says
+`version=0.4.0-alpha`, `build_sha=3cb46fe3…`. All `SHA256SUMS` lines verify.
+
+## OpenP2000 0.4.0-alpha first release candidate with the Amber interface (built 2026-12-16; flashed on the car the same day)
+
+Flashed from a stick on the owner's car on 2026-12-16: the upgrade ran and Amber came up and works well (owner's report); About cut text short there, fixed in the second candidate above. `release/build-release.sh` of commit `367d4785` (branch
+`claude/amber-ui-release-integration-039495` on `main` `4c0e669`), Apple Silicon Mac, Docker Desktop
+arm64, 1,527 s, exit 0. LIVI fork `6cf4d0ed` (`git am` of the 17 patches on `6f08c8c8`, tree
+`ee132531`). Release settings as for 0.3.0-alpha; the shipped `openp2000-carplay` starts
+`LIVI_CP_WIRED=1` as on `main`. This build's BUILDINFO still says "wired CarPlay off": that check
+used `! grep` under `sh -e`, which does not fail. It is replaced after this build by
+`release/check-wired.sh`, which asserts wired on (passes on this image; `release/check-wired-test.sh`).
+
+| File (`release/out/`) | Bytes | SHA-256 | Note |
+| --- | ---: | --- | --- |
+| `zImage` | 3,974,405 | `c98257d507ba64408d05f70a2a9eef03745dc66e371761f4465cfe12cf4ddf31` | byte-identical to `main` `4c0e669`'s; kernel id `4454ba67…`; 88,827 bytes under 0x3E0000 |
+| `rootfs.img` | 82,444,288 (629 of 688 PEBs) | `97a147a50e72755d16490d20e5259cd595101ea8c9e6fbf50d12fda2e9c1bb6a` | static volume `rootfs`, 627 PEBs reserved (limit 664, 37 to spare) |
+| `update` | 20 | `fd4c7328b55789ea720829f7983ba47ca6342096da4bf9ce2f06136ad667679e` | `kernel\r\nfilesystem\r\n` |
+| `BUILDINFO` | 9,953 | `5cb03720fcfa025800b2bd8a838a0af0480539800d4333ee4aee0116dc2bc8b2` | |
+| `packages.txt`, `packages-source.txt` | 10,965 and 21,830 | `0c58c91a…`, `d2c5754d…` | unchanged from 0.3.0-alpha |
+| `openp2000-0.4.0-alpha-src.tar.gz` | 13,039,486 | `bd339f7bf3341d1d655f6947ceeb37f3c541df50802a61f8d1a2bd5b5e695ebd` | holds the 17 patches |
+| `openp2000-livi-0.4.0-alpha-src.tar.gz` | 31,507,596 | `f4d02e98ad7a2c9bf2c11c59e268e9ea626449ffc4408c3e1c628409ea4741a0` | the patched LIVI tree (identical to `ee132531`, with the 22 Amber PNGs and `ridge.png`) |
+
+Against the same pipeline run on `main` `4c0e669` the same day:
+
+| | `main` `4c0e669` | 0.4.0-alpha RC | Change |
+| --- | ---: | ---: | ---: |
+| `openp2000-ui` | 16,978,116 (`e8e898f8…`) | 15,601,860 (`8154323b…`) | −1,376,256 |
+| `openp2000-ui`, gzip -9 | 8,584,577 | 9,005,616 | +421,039 (the PNG artwork does not compress) |
+| other LIVI binaries | | | byte-identical |
+| `zImage` | 3,974,405 | 3,974,405 | identical |
+| NAND squashfs (zstd) | 79,073,280 | 79,556,608 | +483,328 |
+| `rootfs.img` | 625 of 688 PEBs | 629 of 688 PEBs | +4 |
+| volume `rootfs` reserved | 623 of 664 | 627 of 664 | +4 (37 left) |
+| build time | 1,616 s | 1,527 s | (warm caches; not a performance measure) |
+
+Checks, all passed: `release/check-payload.py` (kernel size, magic, id and zImage hash; `check-ubi.py
+--max-pebs 688` 50 ok; static volume within 664; `update` bytes); `check-inside.sh` found this build's
+four LIVI binaries in the image; `/etc/p2000-root-nand` records `version=0.4.0-alpha`; no access point
+passphrase, key or password hash in the root. The UI in the root is the binary checked separately
+(`../research/amber-ui-20261216.md`, "Release integration").
+
 ## OpenP2000 0.3.0-alpha, first release build from a clean clone (built 2026-12-12; offline only, NOT run on the unit)
 
 Built, not confirmed on the car. The first build made by `release/build-release.sh` from a clean clone

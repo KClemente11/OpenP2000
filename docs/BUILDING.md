@@ -70,7 +70,7 @@ against its pin) and the slim FFmpeg; a first Debian root; the LIVI fork
 `openp2000-*.patch` series, applied with `git am`) against that root; the root
 again with the LIVI binaries; the NAND root (`rootfs-nand/build.sh`) with
 `MCU_READY=1 STATE_FLASH=1 DSP_EQ=1`, no access point passphrase, no GStreamer
-registry and wired CarPlay off; then the install-root gates of `make-stick.sh`
+registry and wired CarPlay on (`release/check-wired.sh`); then the install-root gates of `make-stick.sh`
 (`release/check-payload.py`: kernel size and id, `check-ubi.py --max-pebs
 688`, the `update` file). Any failed check stops the build; nothing is weakened
 to get an image out. Per-step times are in `release/work/times.txt`, logs in
@@ -106,7 +106,8 @@ To make a stick from a release, see [INSTALL.md](INSTALL.md).
    NAND-simulator tests (`install/nandsim-test.sh`, `nand/state-nandsim-test.sh`,
    `ota/addon-nandsim-test.sh`, `rootfs-nand/nandsim-test.sh`; each builds a
    test kernel), `ota/ota-host-test.sh` and `install/ssh-access-test.sh`
-   (need the `p2000-k419` image and a kernel source volume), the call-aec
+   (need the `p2000-k419` image and a kernel source volume), `release/check-wired-test.sh`
+   (needs the `p2000-k419` image), the call-aec
    PipeWire tests (armhf PipeWire under emulation), and
    `nand/write-path-test.sh` (needs flash dumps from a unit).
 2. **build** (`ubuntu-24.04-arm`, the same architecture as an Apple Silicon

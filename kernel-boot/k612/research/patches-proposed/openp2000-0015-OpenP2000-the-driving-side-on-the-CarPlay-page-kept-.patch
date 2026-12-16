@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 13:26:48 +1100
-Subject: [PATCH 15/16] OpenP2000: the driving side on the CarPlay page, kept
+Subject: [PATCH 15/17] OpenP2000: the driving side on the CarPlay page, kept
  across a power-off
 
 LIVI's Steering Wheel Position row (config `hand`) was on the hidden

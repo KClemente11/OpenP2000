@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 09:47:12 +1100
-Subject: [PATCH 01/16] OpenP2000: P2000 platform (ARK video layer, key bridge,
+Subject: [PATCH 01/17] OpenP2000: P2000 platform (ARK video layer, key bridge,
  build)
 
 The P2000 crates (openp2000-arkfb, openp2000-ark-video, openp2000-keys), the

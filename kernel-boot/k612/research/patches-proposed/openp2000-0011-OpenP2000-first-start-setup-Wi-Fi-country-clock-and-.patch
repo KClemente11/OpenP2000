@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 21:31:02 +1100
-Subject: [PATCH 11/16] OpenP2000: first-start setup (Wi-Fi country, clock) and
+Subject: [PATCH 11/17] OpenP2000: first-start setup (Wi-Fi country, clock) and
  the phone's time on the clock
 
 At a start the P2000 UI shows a short setup until it has been finished

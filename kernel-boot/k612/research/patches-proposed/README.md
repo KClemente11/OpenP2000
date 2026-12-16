@@ -1,9 +1,9 @@
 # The OpenP2000 fork of LIVI as patches
 
-`openp2000-0001` to `openp2000-0009` are the whole OpenP2000 fork of LIVI
+`openp2000-0001` to `openp2000-0017` are the whole OpenP2000 fork of LIVI
 (https://github.com/f-io/LIVI, by Lasse Heitgres and the LIVI authors, GPL-3.0-or-later)
-as nine topic commits on upstream LIVI `6f08c8c8` (2026-12-09). They are written with
-`git format-patch --zero-commit --no-signature 6f08c8c8` from the fork branch `openp2000/upstream-6f08c8c8`; do not edit
+as seventeen topic commits on upstream LIVI `6f08c8c8` (2026-12-09). They are written with
+`git format-patch --zero-commit --no-signature 6f08c8c8` from the fork branch `openp2000/amber-release`; do not edit
 them by hand.
 
 ```bash
@@ -29,8 +29,9 @@ git am /path/to/patches-proposed/openp2000-*.patch
 | 0014 | Fork branch `openp2000/wired-ncm-notify` (a3b77797, on 0013): a low-latency 16-bit PCM stream (wired CarPlay's Siri, calls and prompts) goes through `rtpjitterbuffer ! rtpL16depay` like Opus instead of straight to the converter; `LIVI_AUDIO_PCM_JITTER=0` keeps the earlier path (`../wired-carplay-r7-20261216.md`). Built and tested offline (unit tests; the chain on ARMv7 GStreamer 1.26 under 0 to 60 ms jitter); confirmed on the car: Siri's answers over the cable play in full (2026-12-16) |
 | 0015 | Fork branch `openp2000/carplay-hand-icon` (7654e0a4, on 0014): the driving side (`hand`, LIVI's Steering Wheel Position) moves from the Developer page to the end of the CarPlay page as "Driving side" and becomes the eighth kept setting (`settings/kept.rs`, `hand=0|1`); `carplay-config.sh` takes it over the stick's `CP_HAND` (`../carplay-hand-and-button-20261216.md`). Confirmed on the car on the screen (2026-12-16); the web interface's setting is not yet |
 | 0016 | Fork branch `openp2000/carplay-hand-icon` (90a555dc, on 0015): the default pictures of CarPlay's button back to the car (`livi-core-proto/res/icon-{120,180,256}.b64`) are the OpenP2000 ring from `../../branding/carplay-icon-*.png` instead of LIVI's logo tile; the web interface's own name and pictures replace them (`../carplay-hand-and-button-20261216.md`). The default ring confirmed on the car (2026-12-16); a picture from the web interface not yet |
+| 0017 | Fork branch `openp2000/amber-release` (cc09aa10, on 0016, tree `800ff164`; first written as `amber` 5715cd73, then 3fe381dc with only the commit message corrected, tree `ee132531`, which the first 0.4.0-alpha candidate was built from; 9dd7519a adds the About rows fix, the Roboto Light and Medium weights and Roboto Medium body text, which the second candidate was built from; cc09aa10 adds the baked Settings preview emblem): the [Amber rotary interface](../amber-ui-20261216.md): vertical knob menu with a preview on the right, 22 illustrations in `ui/assets/amber` and the mountain landscape `ui/assets/ridge.png`, media with album art, settings with equalizer and preset previews, the reverse view's overlays, short focus motion on the partial repaint path, `OPENP2000_MOTION=0` and `OPENP2000_ACCENT`. Built for ARMv7 and checked in the simulator under QEMU; in release 0.4.0-alpha; the first candidate (3fe381dc) runs on the car, the later fixes are simulator only |
 
-The series as a whole is the fork branch `openp2000/main-pr` (2026-12-16): the branches named above with the author address of 0009 and 0010 set to the GitHub noreply address; same tree (`c5396452`).
+Patches 0001 through 0016 correspond to the fork branch `openp2000/main-pr` (2026-12-16): the branches named above with the author address of 0009 and 0010 set to the GitHub noreply address; same tree (`c5396452`).
 
 The rebase onto `6f08c8c8`, what changed and what was checked: `../livi-upstream-rebase-20261210.md`.
 The earlier series (aec, audio, core, knob, mic, mu, rt, st and ui patches on the older base `e7b20b81`)

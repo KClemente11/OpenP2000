@@ -99,6 +99,13 @@ and start again with the stick in.
   contain or distribute vendor firmware. Get the package from the unit's
   seller or vendor, and store a copy somewhere safe **before** you install
   OpenP2000. Without it you cannot go back to the original system.
+  Mr12Volt publishes P2000 packages per car brand on its page
+  [iPhone 17 series CarPlay disconnection fix](https://www.mr12volt.com/pages/iphone-17-series-carplay-disconnection-fix)
+  (for BMW CIC: "BMW CCC CIC NBT"). P2000 only, never a P3000. That package
+  is newer than the one OpenP2000 was examined against: whether it brings
+  back a unit that runs OpenP2000 has not been tried, and
+  `make-stick.sh recovery` may refuse its kernel. See
+  [the vendor firmware notes](vendor-system/FIRMWARE.md#where-to-get-a-package).
 - **A Mac** with this repository. The stick tool,
   `kernel-boot/k612/install/make-stick.sh`, needs macOS (`diskutil`).
 - **Your OpenP2000 build**: the kernel and root image you installed, or a

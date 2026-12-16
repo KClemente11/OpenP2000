@@ -96,6 +96,29 @@ USB drive. The examined package has 14 members. Among them:
 bootlogo, bootanimation, reversingtrack, Unicode or arkdata partitions, so
 those cannot be restored from it.
 
+### Where to get a package
+
+OpenP2000 does not contain or distribute vendor firmware. Mr12Volt, one
+seller of the P2000, publishes P2000 update packages on its page
+[iPhone 17 series CarPlay disconnection fix](https://www.mr12volt.com/pages/iphone-17-series-carplay-disconnection-fix),
+one download per car brand (on 16 December 2026: Audi MMI 2G and 3G, BMW
+CCC/CIC/NBT, Mercedes NTG 3.0 to 4.7, Porsche PCM 3.0/3.1, Jaguar and Land
+Rover), as ZIP files on Google Drive, with the vendor's install steps. What
+the page says, and what was not checked here:
+
+- It is for the **P2000 only**. The page warns in bold never to apply it to a
+  P3000, and never to use a file for another car brand.
+- It says the update fixes CarPlay disconnections with the iPhone 17 models
+  and adds no features. It gives no version number or date.
+- The page lists the same Google Drive link under several brands. Check that
+  the file you download is for your car before you use it.
+- It is a newer package than the one examined above (dated 2022-11-21).
+  Its contents, its kernel and its MCU firmware were not examined for
+  OpenP2000. `make-stick.sh recovery` accepts only the 2022-11-21 kernel, so
+  it may refuse this package's kernel.
+- OpenP2000 has no connection to Mr12Volt. The page and its files are
+  Mr12Volt's and the vendor's, and may change or disappear.
+
 What the updater does, as observed:
 
 - A full vendor update rewrites the boot loaders, the kernel, the root
