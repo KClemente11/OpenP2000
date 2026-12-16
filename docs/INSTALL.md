@@ -103,7 +103,7 @@ checked about it.
 ## 1. Download and check the release
 
 Open the repository's **Releases** page on GitHub and pick a versioned
-release, for example `v0.3.0-alpha`. The release marked "latest build of
+release, for example `v0.4.0-alpha`. The release marked "latest build of
 main" is an untested build of the newest commit; install it only to test.
 
 Download these files from the release:
