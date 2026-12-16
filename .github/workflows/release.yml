@@ -8,7 +8,8 @@
 #   - The tag exists already: update the rolling pre-release "main-latest" (its tag moves to
 #     this commit, its assets are replaced). A versioned release is never changed or deleted.
 # A push whose last commit message contains "[skip release]" runs only the tests: no build and
-# no release. "[skip ci]" (GitHub's own marker) skips the whole run, tests included.
+# no release. GitHub's own markers ("[skip ci]" and its variants) skip the whole run, tests
+# included, when any commit message of the push contains one.
 # Nothing here touches a unit. Third-party actions are pinned by commit.
 name: release
 
