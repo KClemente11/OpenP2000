@@ -91,10 +91,10 @@ a release's notes say otherwise, that exact image has not been run on a car
 **Not working or not done**
 
 - Android Auto: switched off, no session ever tried.
-- Wired CarPlay runs on a kernel that still carries the USB driver's
-  debugging trace (rate-limited lines in the kernel log) and `usbmon`; both go
-  once wired CarPlay has run longer. Calls over the cable and the fallback to
-  wireless after a silent cable have not been checked on the car.
+- Wired CarPlay: calls over the cable and the fallback to wireless after a
+  silent cable have not been checked on the car. The kernel without the
+  debugging traces (since the wired change) is built, not yet confirmed on
+  the car.
 - With a phone already paired, CarPlay can come up over the first-start
   setup screen.
 - Touch input: untested.

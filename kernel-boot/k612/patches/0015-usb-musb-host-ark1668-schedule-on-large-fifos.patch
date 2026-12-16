@@ -3,38 +3,40 @@ usb: musb: host: ARK1668 option to schedule on large fixed FIFOs (vendor best_di
 musb_schedule() starts its best-fit search at best_diff = 4096, so a
 hardware endpoint whose FIFO exceeds the packet size by 4096 bytes or more
 is never chosen. This core's FIFOs are fixed in silicon (ConfigData 0xdb,
-DYNFIFO 0; RAMInfo 0x4c, 2^12 words of FIFO RAM); the P305 project's 4.19
-core started the search at 8192, which suggests such an endpoint exists.
-Without it, more of a phone's bulk streams (usbmux and NCM) share the bulk
-endpoint, whose TX NAK-timeout rotation does not flush a NAKed packet first.
+DYNFIFO 0; RAMInfo 0x4c, 2^12 words of FIFO RAM; on the P2000's external
+port: 1:512 2:1024 3:1024 4:1024 5:8192 bytes, each shared by TX and RX).
+The P305 project's 4.19 core started the search at 8192. Without it, a
+phone's fourth bulk stream (usbmux and NCM, two each way) shares the bulk
+endpoint, whose single FIFO the core then drives from its separate IN and
+OUT rings at once, and wired CarPlay fails.
 
 musb_hdrc.ark_bigfifo=1 (off by default, read at each scheduling decision,
 external port only: controllers with MUSB_ARK_VENDOR_XFERS) takes any best
-fit instead. Off, the code is that of 0014. The ark-trace lines of 0014 show
-the FIFO map and where each endpoint lands, so a wired CarPlay attempt can
-be compared with it off and on. Applies after 0014.
+fit instead. openp2000-carplay sets it when CarPlay starts; with it, wired
+CarPlay works on the car (2026-12-16). Applies after 0006 and 0007.
 diff --git a/drivers/usb/musb/musb_core.c b/drivers/usb/musb/musb_core.c
-index 67a3e08..9923479 100644
+index b24adb5..b5a72f7 100644
 --- a/drivers/usb/musb/musb_core.c
 +++ b/drivers/usb/musb/musb_core.c
-@@ -1590,6 +1590,9 @@ enum { MUSB_CONTROLLER_MHDRC, MUSB_CONTROLLER_HDRC, };
- bool musb_ark_trace_on = true;
- module_param_named(ark_trace, musb_ark_trace_on, bool, 0644);
- MODULE_PARM_DESC(ark_trace, "ARK1668 debug: log host endpoint use on the external port");
+@@ -1587,6 +1587,10 @@ enum { MUSB_CONTROLLER_MHDRC, MUSB_CONTROLLER_HDRC, };
+ /* Initialize MUSB (M)HDRC part of the USB hardware subsystem;
+  * configure endpoints, or take their config from silicon
+  */
 +bool musb_ark_bigfifo_on;
 +module_param_named(ark_bigfifo, musb_ark_bigfifo_on, bool, 0644);
 +MODULE_PARM_DESC(ark_bigfifo, "ARK1668: schedule on hardware endpoints with large fixed FIFOs (external port)");
- 
++
  static int musb_core_init(u16 musb_type, struct musb *musb)
  {
+ 	u8 reg;
 diff --git a/drivers/usb/musb/musb_core.h b/drivers/usb/musb/musb_core.h
-index 8f2682a..14fec3c 100644
+index 3100de3..75e6f3a 100644
 --- a/drivers/usb/musb/musb_core.h
 +++ b/drivers/usb/musb/musb_core.h
-@@ -116,6 +116,13 @@ struct musb_io;
-  * flushes. musb_hdrc.ark_trace=0 switches it off at run time.
-  */
- extern bool musb_ark_trace_on;
+@@ -109,6 +109,14 @@ enum musb_g_ep0_state {
+ 
+ struct musb_io;
+ 
 +/*
 + * ARK1668: let the host schedule a device endpoint on a hardware endpoint
 + * whose fixed FIFO is 4096 bytes or more larger than its packet size, as the
@@ -42,14 +44,15 @@ index 8f2682a..14fec3c 100644
 + * run time with musb_hdrc.ark_bigfifo (read at each scheduling decision).
 + */
 +extern bool musb_ark_bigfifo_on;
- #define musb_ark_trace(musb) \
- 	(musb_ark_trace_on && musb_ark_vendor_xfers(musb))
- 
++
+ /**
+  * struct musb_platform_ops - Operations passed to musb_core by HW glue layer
+  * @quirks:	flags for platform specific quirks
 diff --git a/drivers/usb/musb/musb_host.c b/drivers/usb/musb/musb_host.c
-index 51ed79f..08df49c 100644
+index 62c43f3..640058b 100644
 --- a/drivers/usb/musb/musb_host.c
 +++ b/drivers/usb/musb/musb_host.c
-@@ -2103,6 +2103,15 @@ static int musb_schedule(
+@@ -2069,6 +2069,15 @@ static int musb_schedule(
  	 * like e.g. OHCI uses.
  	 */
  	best_diff = 4096;

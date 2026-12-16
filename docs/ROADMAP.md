@@ -4,9 +4,8 @@ No dates and no promises. Roughly in order:
 
 ## Next
 
-- Wired CarPlay (works since 2026-12-16): drop the USB debugging trace and
-  `usbmon` from the kernel, and confirm calls over the cable and the fallback
-  to wireless.
+- Wired CarPlay (works since 2026-12-16): confirm calls over the cable, the
+  fallback to wireless, and the kernel without debugging traces.
 - Confirm on the car: per-unit Wi-Fi passphrase.
 - Faster start-up: clearly under the original firmware's 30 s to the first
   CarPlay picture.

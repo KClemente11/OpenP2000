@@ -12,6 +12,10 @@ the About page shows `0.3.0-alpha`. An empty `release/STAGE` ends that.
 
 ## Unreleased
 
+- **No debugging traces in the kernel.** The USB trace and `usbmon` added
+  while wired CarPlay was debugged, and the H.264 decoder's per-job trace
+  switch (`hantro_vpu.ark_trace`, off by default), are gone. The fix that made
+  wired CarPlay work stays. Built, not yet confirmed on the car.
 - **Wired CarPlay works.** Plugging the iPhone into the unit's USB port
   starts CarPlay over the cable, with music and Siri; confirmed on the car
   (2026-12-16). Two fixes made it work: the USB driver of the external port
@@ -21,8 +25,7 @@ the About page shows `0.3.0-alpha`. An empty `release/STAGE` ends that.
   the cable come as uncompressed audio and now pass a jitter buffer, so they
   are no longer cut. If the phone sends nothing over the cable's network for
   30 s, the unit gives up on the cable until the phone is unplugged, so
-  wireless CarPlay can start (built, not yet needed on the car). The kernel
-  still carries the USB driver's debugging trace and `usbmon` from this work.
+  wireless CarPlay can start (built, not yet needed on the car).
   Details: [the notes](https://github.com/gozmanyoni/OpenP2000/blob/main/kernel-boot/k612/research/wired-carplay-r7-20261216.md).
 - **Driving side setting.** Settings > CarPlay has the steering wheel
   position; CarPlay reconnects with its dock on the driver's side, and the

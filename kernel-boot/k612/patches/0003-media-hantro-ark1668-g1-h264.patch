@@ -57,7 +57,7 @@ diff --git a/drivers/media/platform/verisilicon/ark1668_vdec_hw.c b/drivers/medi
 new file mode 100644
 --- /dev/null
 +++ b/drivers/media/platform/verisilicon/ark1668_vdec_hw.c
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,322 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Hantro G1 decoder of the ArkMicro ARK1668 (P2000 head unit)
@@ -119,9 +119,6 @@ new file mode 100644
 +static unsigned int ark_settle_us;
 +module_param(ark_settle_us, uint, 0644);
 +MODULE_PARM_DESC(ark_settle_us, "ARK1668: wait this long before programming each job");
-+static bool ark_trace;
-+module_param(ark_trace, bool, 0644);
-+MODULE_PARM_DESC(ark_trace, "ARK1668: log the reference registers of every job");
 +
 +static struct {
 +	unsigned long jobs, bad_jobs, rewrites, hw_changed;
@@ -215,7 +212,6 @@ new file mode 100644
 +	struct hantro_dev *vpu = ctx->dev;
 +	struct hantro_reg_shadow *s = vpu->dec_shadow;
 +	int mode = READ_ONCE(ark_verify);
-+	u32 valid_seen;
 +	unsigned int r, pass;
 +	bool bad = false;
 +
@@ -223,7 +219,6 @@ new file mode 100644
 +		return;
 +	s->read_before_write = READ_ONCE(ark_rbw);
 +	ark_state.jobs++;
-+	valid_seen = readl(vpu->dec_base + G1_REG_VALID_REF);
 +
 +	for (pass = 0; mode && pass < 3; pass++) {
 +		bool again = false;
@@ -263,16 +258,6 @@ new file mode 100644
 +			 "register check: %lu of %lu jobs had registers that did not hold their value, %lu rewrites, %lu changed by the decoder\n",
 +			 ark_state.bad_jobs, ark_state.jobs, ark_state.rewrites,
 +			 ark_state.hw_changed);
-+
-+	if (READ_ONCE(ark_trace))
-+		dev_info(vpu->dev,
-+			 "job %lu capture %u: valid %08x (read %08x) lt %08x pinit %08x dst %08x ref0-3 %08x %08x %08x %08x\n",
-+			 ark_state.jobs, ctx->sequence_cap,
-+			 s->val[G1_REG_VALID_REF / 4], valid_seen,
-+			 s->val[G1_REG_LT_REF / 4], s->val[G1_REG_BD_P_REF_PIC / 4],
-+			 s->val[G1_REG_ADDR_DST / 4],
-+			 s->val[G1_REG_ADDR_REF(0) / 4], s->val[G1_REG_ADDR_REF(1) / 4],
-+			 s->val[G1_REG_ADDR_REF(2) / 4], s->val[G1_REG_ADDR_REF(3) / 4]);
 +
 +	/* What the next job writes is checked next time. */
 +	bitmap_copy(ark_state.job_written, s->written, HANTRO_REG_SHADOW_NUM);

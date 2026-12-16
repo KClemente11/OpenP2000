@@ -217,3 +217,14 @@ emulated) passed 24 kHz mono L16 with 0-60 ms random delay whole (191455 of
 192000 frames at 48 kHz, the same as without delay). Wired calls use the
 same path, so they now get the jitter buffer's 100 ms too. Not yet confirmed
 on the car.
+
+## Debugging trace removed (same day)
+
+For the release, kernel patch 0014 (the `ark-trace` lines and
+`musb_hdrc.ark_trace`) and `CONFIG_USB_MON` are gone. Patch 0015 now applies
+directly after 0006/0007. The MUSB source it gives is the tested one (build
+`wired-all-4a4bbbc`) minus exactly 0014's lines. The H.264 decoder's
+`ark_trace` switch (patch 0003, off by default) went at the same time. Built,
+not yet confirmed on the car. The trace's findings (FIFO map, endpoint
+assignment) are recorded above. To trace again, apply 0014 from Git history
+before 0015.

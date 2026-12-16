@@ -394,3 +394,7 @@ race; that would itself be evidence.
 - **`verify.sh`:** optionally check that `modinfo -p hantro-vpu.ko` lists
   `ark_verify`, so an image with the old patch is caught.
 - **`.dts`:** no change.
+
+**2026-12-16:** the `ark_trace` switch described above was removed from patch
+0003 for the release. `ark_verify`, `ark_rbw` and `ark_settle_us` stay. To
+trace jobs again, take 0003 from Git history before that date.

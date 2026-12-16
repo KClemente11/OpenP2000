@@ -100,7 +100,6 @@ grep -q 'USB_MUSB_POLARFIRE_SOC || USB_MUSB_ARKMICRO$' "$S/drivers/usb/musb/Kcon
 (cd "$S" && git apply /k612/patches/0006-usb-musb-host-ark1668-vendor-tx-rx.patch) || { echo "0006 does not apply" >&2; exit 1; }
 (cd "$S" && git apply /k612/patches/0007-usb-musb-musbhsdma-ark1668-channels.patch) || { echo "0007 does not apply" >&2; exit 1; }
 # Test builds only: log the external port's host endpoint use (wired CarPlay debug).
-(cd "$S" && git apply /k612/patches/0014-usb-musb-host-ark1668-wired-debug-trace.patch) || { echo "0014 does not apply" >&2; exit 1; }
 (cd "$S" && git apply /k612/patches/0015-usb-musb-host-ark1668-schedule-on-large-fifos.patch) || { echo "0015 does not apply" >&2; exit 1; }
 # rtw88 USB: keep the receive URB when its next buffer cannot be allocated.
 (cd "$S" && git apply /k612/patches/0008-wifi-rtw88-usb-keep-rx-urb-on-alloc-failure.patch) || { echo "0008 does not apply" >&2; exit 1; }
@@ -208,7 +207,7 @@ for s in MMU ARCH_MULTI_V7 ARCH_ARKMICRO AEABI VFP VFPv3 NEON CACHE_L2X0 \
          USB_PHY NOP_USB_XCEIV BLOCK SCSI BLK_DEV_SD USB_STORAGE MSDOS_PARTITION VFAT_FS FAT_FS \
          NLS NLS_CODEPAGE_437 NLS_ISO8859_1 \
          NET INET UNIX PACKET NETDEVICES WIRELESS WLAN CFG80211 MAC80211 WLAN_VENDOR_REALTEK RTW88 RTW88_8821CU \
-         FW_LOADER MODULES MODULE_UNLOAD CONFIGFS_FS NETCONSOLE NETCONSOLE_DYNAMIC CMA DMA_CMA FB_ARK1668LCD HIGH_RES_TIMERS TUN USB_MON; do
+         FW_LOADER MODULES MODULE_UNLOAD CONFIGFS_FS NETCONSOLE NETCONSOLE_DYNAMIC CMA DMA_CMA FB_ARK1668LCD HIGH_RES_TIMERS TUN; do
   $C --enable "$s"
 done
 for s in ARCH_MULTI_V6 SMP SWAP WATCHDOG MTD MMC BLOCK_LEGACY_AUTOLOAD THUMB2_KERNEL \
