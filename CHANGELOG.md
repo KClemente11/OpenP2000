@@ -45,7 +45,8 @@ unless these notes say so.
   wired CarPlay work stays. Built, not yet confirmed on the car.
 - **Wired CarPlay works.** Plugging the iPhone into the unit's USB port
   starts CarPlay over the cable, with music and Siri; confirmed on the car
-  (2026-12-16). Two fixes made it work: the USB driver of the external port
+  (2026-12-16). It is on in the release images (0.3.0 had it off), and the
+  release build now checks that. Two fixes made it work: the USB driver of the external port
   gives each of the phone's streams a hardware endpoint of its own
   (`musb_hdrc.ark_bigfifo`, switched on when CarPlay starts), and the USB
   network now reads the phone's status notifications. Siri's answers over

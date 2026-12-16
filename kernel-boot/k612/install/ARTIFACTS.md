@@ -22,8 +22,9 @@ Built, not confirmed on the car. `release/build-release.sh` of commit `367d4785`
 `claude/amber-ui-release-integration-039495` on `main` `4c0e669`), Apple Silicon Mac, Docker Desktop
 arm64, 1,527 s, exit 0. LIVI fork `6cf4d0ed` (`git am` of the 17 patches on `6f08c8c8`, tree
 `ee132531`). Release settings as for 0.3.0-alpha; the shipped `openp2000-carplay` starts
-`LIVI_CP_WIRED=1` as on `main` (BUILDINFO's "wired CarPlay off" line is stale: its check in
-`build-release.sh` uses `! grep` under `sh -e`, which does not fail).
+`LIVI_CP_WIRED=1` as on `main`. This build's BUILDINFO still says "wired CarPlay off": that check
+used `! grep` under `sh -e`, which does not fail. It is replaced after this build by
+`release/check-wired.sh`, which asserts wired on (passes on this image; `release/check-wired-test.sh`).
 
 | File (`release/out/`) | Bytes | SHA-256 | Note |
 | --- | ---: | --- | --- |

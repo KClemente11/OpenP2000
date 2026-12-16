@@ -31,7 +31,7 @@
 #
 # Release images always have MCU_READY=1 STATE_FLASH=1 DSP_EQ=1 (confirmed on the car), no
 # access point passphrase (each unit makes its own at first start), no unit-made GStreamer
-# registry, wired CarPlay off. The gates make-stick.sh runs for install-root run on the result
+# registry, wired CarPlay on (release/check-wired.sh). The gates make-stick.sh runs for install-root run on the result
 # (release/check-payload.py) and any failure stops the build.
 #
 # Environment (all optional):
@@ -305,12 +305,9 @@ run nand-root env -u AP_PASSPHRASE_FILE -u OTA_PUBKEY -u OTA_VERSION -u STOCK_ZI
 [ "$(grep -c 'equals the local build' "$NO/check-inside.txt")" = 4 ] || die "check-inside did not find this build's 4 LIVI binaries in the NAND root"
 grep -q '^ap_passphrase=none$' "$NO/build-info.txt" 2>/dev/null || grep -q 'passphrase: none in the image' "$NO/build-info.txt" ||
 	die "the NAND root build did not record 'no passphrase'"
-# wired CarPlay stays off in the shipped launcher
-docker run --rm -v "$NO":/n:ro p2000-k419:0.3 sh -ec '
-	unsquashfs -q -n -cat /n/p2000-root-nand.sqsh usr/local/sbin/openp2000-carplay > /tmp/cp
-	grep -q "LIVI_CP_WIRED=0" /tmp/cp && ! grep -q "LIVI_CP_WIRED=1" /tmp/cp
-	unsquashfs -q -n -cat /n/p2000-root-nand.sqsh etc/p2000-root-nand' > "$WORK/p2000-root-nand.txt" ||
-	die "wired CarPlay is not off in the NAND root's openp2000-carplay"
+# wired CarPlay is on in the shipped launcher, and no carplay.env can turn it off (check-wired.sh)
+docker run --rm -v "$NO":/n:ro -v "$S/release":/r:ro p2000-k419:0.3 sh /r/check-wired.sh /n/p2000-root-nand.sqsh \
+	> "$WORK/p2000-root-nand.txt" || die "wired CarPlay is not on in the NAND root (release/check-wired.sh, message above)"
 grep -qx "version=$FULL" "$WORK/p2000-root-nand.txt" || die "/etc/p2000-root-nand does not record version=$FULL"
 
 # ---------------------------------------------------------------------------- payload, gates
@@ -340,7 +337,7 @@ fw() { echo "$(sha "$B/dl/$1")  $1"; }
 	echo "commit date         $(git -C "$REPO" log -1 --format=%cI "$COMMIT") (SOURCE_DATE_EPOCH $EPOCH)"
 	echo "built by            release/build-release.sh"
 	echo "image flags         MCU_READY=1 STATE_FLASH=1 DSP_EQ=1; no access point passphrase (made on each unit);"
-	echo "                    no GStreamer registry; wired CarPlay off (LIVI_CP_WIRED=0)"
+	echo "                    no GStreamer registry; wired CarPlay on (LIVI_CP_WIRED=1, release/check-wired.sh)"
 	echo
 	echo "[LIVI]"
 	echo "upstream            $LIVI_URL $LIVI_COMMIT"
