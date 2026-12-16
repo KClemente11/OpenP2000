@@ -71,7 +71,11 @@ settings and the phone pairing in a small state partition at the end of the
 flash; see [SAFETY.md](SAFETY.md).
 
 To go back you need the **original vendor update package** for your unit.
-OpenP2000 does not contain or distribute it.
+OpenP2000 does not contain or distribute it. Mr12Volt, one seller of the
+P2000, publishes P2000 packages per car brand on its page
+[iPhone 17 series CarPlay disconnection fix](https://www.mr12volt.com/pages/iphone-17-series-carplay-disconnection-fix);
+see [RECOVERY.md](RECOVERY.md#what-you-need) for what was and was not
+checked about it.
 
 ## What you need
 

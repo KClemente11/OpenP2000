@@ -41,7 +41,10 @@ art is a test image. More in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 > - Installing OpenP2000 rewrites the kernel and root file system partitions
 >   of the unit's flash. It can erase settings and pairings, stop functions
 >   the unit had, or leave the unit unable to start. Going back needs the
->   vendor's own update package, which I cannot give you.
+>   vendor's own update package, which I cannot give you. Mr12Volt publishes
+>   P2000 packages per car brand on its
+>   [iPhone 17 CarPlay fix page](https://www.mr12volt.com/pages/iphone-17-series-carplay-disconnection-fix)
+>   (P2000 only, never a P3000; not tried as a way back from OpenP2000).
 > - It has run on one unit in one car. Nobody has tested it on yours.
 > - It comes as is, with no warranty and no promise of support. As far as the
 >   law allows, I accept no liability for damage or loss from installing or

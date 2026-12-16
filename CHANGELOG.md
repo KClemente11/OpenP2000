@@ -115,6 +115,12 @@ unless these notes say so.
   car
   ([notes](kernel-boot/k612/research/audio-first-stream-and-call-delay-20261215.md)).
 
+- **Where to get the vendor update package.** The install and recovery
+  guides now point to Mr12Volt's
+  [iPhone 17 CarPlay fix page](https://www.mr12volt.com/pages/iphone-17-series-carplay-disconnection-fix),
+  which publishes P2000 update packages per car brand (P2000 only, never a
+  P3000). That package has not been tried as a way back from OpenP2000.
+
 ## 0.3.0 (2026-12-12)
 
 The first public release (alpha) of OpenP2000: its own operating system for P2000 MMI
