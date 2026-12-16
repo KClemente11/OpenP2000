@@ -50,13 +50,13 @@ Tested offline: the ARMv7 build, the P2000 simulator's --check under QEMU (1280x
  .../livi-ui/ui/settings/equalizer.slint       |  14 +-
  .../crates/livi-ui/ui/settings/fields.slint   |  45 ++-
  .../crates/livi-ui/ui/settings/metrics.slint  |   6 +-
- native/crates/livi-ui/ui/settings/row.slint   |  25 +-
- native/crates/livi-ui/ui/settings/view.slint  |  98 ++++--
+ native/crates/livi-ui/ui/settings/row.slint   |  31 +-
+ native/crates/livi-ui/ui/settings/view.slint  |  97 ++++--
  native/crates/livi-ui/ui/setup.slint          |   4 +-
  native/crates/livi-ui/ui/theme.slint          |  47 +--
  platform/p2000/simulator.py                   |   4 +-
  platform/p2000/tests/test_amber.py            | 105 ++++++
- 48 files changed, 836 insertions(+), 516 deletions(-)
+ 48 files changed, 839 insertions(+), 518 deletions(-)
  create mode 100644 native/crates/livi-ui/ui/amber.slint
  create mode 100644 native/crates/livi-ui/ui/assets/amber/assistant.png
  create mode 100644 native/crates/livi-ui/ui/assets/amber/call.png
@@ -79058,10 +79058,16 @@ index e92f14a7..5c3fc755 100644
      out property <length> swatch-w: clampf(40, 8 * vh, 56) * 1px;
      out property <length> swatch-h: clampf(20, 4 * vh, 28) * 1px;
 diff --git a/native/crates/livi-ui/ui/settings/row.slint b/native/crates/livi-ui/ui/settings/row.slint
-index 8dc1ec21..2cd9d700 100644
+index 8dc1ec21..5eb5c042 100644
 --- a/native/crates/livi-ui/ui/settings/row.slint
 +++ b/native/crates/livi-ui/ui/settings/row.slint
-@@ -90,12 +90,11 @@ export component RowFrame inherits Rectangle {
+@@ -86,16 +86,17 @@ export component RowFrame inherits Rectangle {
+     out property <bool> lit: root.active && (root.clickable || root.focused);
+     in property <bool> on-paper;
+     out property <bool> highlighted: root.lit;
++    // Room left for a value after the whole label: labels are never cut short.
++    out property <length> value-room: max(0px, root.width - Metrics.row-inset - label-text.preferred-width - 2 * Metrics.row-pad - Metrics.row-gap);
+     callback clicked();
  
      height: Metrics.row-h;
      background: root.highlighted ? Theme.selection : transparent;
@@ -79076,7 +79082,7 @@ index 8dc1ec21..2cd9d700 100644
      }
      opacity: root.enabled ? 1 : 0.45;
  
-@@ -105,16 +104,7 @@ export component RowFrame inherits Rectangle {
+@@ -105,16 +106,7 @@ export component RowFrame inherits Rectangle {
          border-top-right-radius: root.border-top-right-radius;
          border-bottom-left-radius: root.border-bottom-left-radius;
          border-bottom-right-radius: root.border-bottom-right-radius;
@@ -79094,7 +79100,7 @@ index 8dc1ec21..2cd9d700 100644
      }
  
      touch := TouchArea {
-@@ -133,7 +123,7 @@ export component RowFrame inherits Rectangle {
+@@ -133,7 +125,7 @@ export component RowFrame inherits Rectangle {
                  width: Metrics.row-icon;
                  height: Metrics.row-icon;
                  source: root.icon;
@@ -79103,9 +79109,12 @@ index 8dc1ec21..2cd9d700 100644
              }
              if root.has-badge: StationBadge {
                  size: Metrics.row-icon + 4px;
-@@ -150,8 +140,9 @@ export component RowFrame inherits Rectangle {
+@@ -148,10 +140,11 @@ export component RowFrame inherits Rectangle {
+             opacity: root.dimmed ? 0.45 : 1;
+             padding-left: Metrics.row-pad;
              padding-right: Metrics.row-pad;
-             Text {
+-            Text {
++            label-text := Text {
                  text: root.label;
 -                color: root.highlighted ? #ffffff : root.alert ? #f44336 : Theme.text;
 +                color: root.highlighted ? Theme.text : root.alert ? #f44336 : Theme.text;
@@ -79114,7 +79123,7 @@ index 8dc1ec21..2cd9d700 100644
                  vertical-alignment: center;
                  overflow: elide;
              }
-@@ -164,7 +155,7 @@ export component RowFrame inherits Rectangle {
+@@ -164,7 +157,7 @@ export component RowFrame inherits Rectangle {
          y: parent.height - 1px;
          width: parent.width - Metrics.row-inset - Metrics.row-inset-r;
          height: 1px;
@@ -79123,7 +79132,7 @@ index 8dc1ec21..2cd9d700 100644
      }
  }
  
-@@ -235,7 +226,7 @@ export component SettingsRow inherits RowFrame {
+@@ -235,13 +228,13 @@ export component SettingsRow inherits RowFrame {
      }
      if root.data.value != "" && root.data.kind != RowKind.slider: Text {
          text: root.data.value;
@@ -79132,8 +79141,15 @@ index 8dc1ec21..2cd9d700 100644
          font-family: root.data.mono ? "monospace" : "Roboto";
          font-size: Metrics.row-font;
          vertical-alignment: center;
+         horizontal-alignment: right;
+         overflow: elide;
+-        max-width: Ui.width * (root.data.kind == RowKind.info ? 0.55 : 0.3);
++        max-width: root.data.kind == RowKind.info ? root.value-room : min(Ui.width * 0.3, root.value-room);
+     }
+     if root.data.has-swatch: Rectangle {
+         y: (parent.height - self.height) / 2;
 diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
-index 4c0f4c06..3550e62b 100644
+index 4c0f4c06..95e20744 100644
 --- a/native/crates/livi-ui/ui/settings/view.slint
 +++ b/native/crates/livi-ui/ui/settings/view.slint
 @@ -2,7 +2,8 @@
@@ -79154,7 +79170,7 @@ index 4c0f4c06..3550e62b 100644
      out property <int> focus-base: (can-back ? 1 : 0) + (show-apply ? 1 : 0);
  
      callback back();
-@@ -100,27 +102,78 @@ export global SettingsState {
+@@ -100,27 +102,77 @@ export global SettingsState {
  
  export component SettingsView inherits Rectangle {
      background: Theme.backdrop;
@@ -79166,12 +79182,11 @@ index 4c0f4c06..3550e62b 100644
 +    property <string> category: root.top-menu && root.row-index >= 0 && root.row-index < SettingsState.rows.length ? SettingsState.rows[root.row-index].label : SettingsState.title;
 +    property <bool> presets: SettingsState.kind == ScreenKind.select && SettingsState.title == "Preset" && SettingsState.preset-curves.length > 0;
 +    property <bool> saved-eq: root.top-menu && root.category == "Audio" && SettingsState.eq-curve != "";
-+    // Full width for long values, active credentials and any page without artwork.
++    // Full width for long values (About's links and credits), active credentials and any page without artwork.
 +    property <bool> preview-shown: Theme.dark && root.width > 900px && (root.top-menu || root.presets ||
 +        (SettingsState.kind == ScreenKind.select && Amber.illustrated(root.category)) ||
 +        (SettingsState.kind == ScreenKind.list && (root.category == "Audio" || root.category == "System" ||
 +         root.category == "Developer" || root.category == "Devices" ||
-+         (root.category == "About" && root.width >= 1200px) ||
 +         (root.category == "SSH access" && SettingsState.rows.length <= 3) ||
 +         (root.category == "Web interface" && SettingsState.rows.length <= 3))));
      if root.preview-shown: Rectangle {
@@ -79252,7 +79267,7 @@ index 4c0f4c06..3550e62b 100644
          }
      }
  
-@@ -161,7 +214,7 @@ export component SettingsView inherits Rectangle {
+@@ -161,7 +213,7 @@ export component SettingsView inherits Rectangle {
  
      VerticalLayout {
          padding-left: Metrics.pad-x;
@@ -79261,7 +79276,7 @@ index 4c0f4c06..3550e62b 100644
          padding-top: Metrics.pad-top;
          padding-bottom: Metrics.pad-bottom;
  
-@@ -347,7 +400,8 @@ export component SettingsView inherits Rectangle {
+@@ -347,7 +399,8 @@ export component SettingsView inherits Rectangle {
                      }
                      if SettingsState.kind == ScreenKind.slider: SliderBody {
                          focused: Focus.main(SettingsState.focus-base);
