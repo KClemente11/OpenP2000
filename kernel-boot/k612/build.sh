@@ -21,7 +21,7 @@ mkdir -p "$OUT/dl"
 [ -f "$OUT/dl/rtl8761b_config-20261019.bin" ] || curl -fsS -o "$OUT/dl/rtl8761b_config-20261019.bin" \
   "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/rtl_bt/rtl8761b_config.bin?h=20261019"
 [ -f "$OUT/dl/wireless-regdb-2026.09.03.tar.xz" ] || curl -fsS -o "$OUT/dl/wireless-regdb-2026.09.03.tar.xz" \
-  "https://mirrors.edge.kernel.org/pub/software/network/wireless-regdb/wireless-regdb-2026.09.03.tar.xz"
+  "https://cdn.kernel.org/pub/software/network/wireless-regdb/wireless-regdb-2026.09.03.tar.xz"
 docker image inspect "$IMAGE" >/dev/null 2>&1 || { echo "build.sh: build $IMAGE first (kernel-boot/k419/build.sh)" >&2; exit 1; }
 docker volume create "$VOLUME" >/dev/null
 # The ARK LCD driver comes from the P305 project's 4.19 tree (the k419 source volume).
