@@ -6,17 +6,22 @@ Subject: [PATCH 17/17] OpenP2000: amber rotary UI, media, settings and parking
 
 Preserve the upstream phone clock, setup flow and focus model. Add artwork and short motion on the partial repaint path. Preview selected preset curves without sending a change. Keep reverse overlays event driven.
 
+The Settings preview for pages without an illustration (General, Video, Appearance) is the emblem baked at its drawn size (Art.preview-emblem, `build.sh art`), not the SVG, which the renderer would rasterise again on every frame because it is larger than its SVG cache takes.
+
 Tested offline: the ARMv7 build, the P2000 simulator's --check under QEMU (1280x480), the host Rust tests, the platform/p2000 Python tests (including full against partial repaint with motion on and off) and art-check. Not run on the unit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  CREDITS.md                                    |   5 +
  docs/SESSION_HANDOFF.md                       |  14 +-
  .../livi-ui/examples/openp2000/artwork.rs     |  10 +-
  .../livi-ui/examples/openp2000_preview.rs     |   6 +-
- .../livi-ui/examples/openp2000_simulator.md   |   8 +
- .../livi-ui/examples/openp2000_simulator.rs   | 200 ++++++-----
+ .../livi-ui/examples/openp2000_simulator.md   |  14 +-
+ .../livi-ui/examples/openp2000_simulator.rs   | 217 +++++++-----
+ .../p2000-art/svg-preview-emblem.omart        | Bin 0 -> 739664 bytes
  .../examples/p2000-art/svg-sources.sha256     |   6 +-
  native/crates/livi-ui/ui/amber.slint          |  59 ++++
- native/crates/livi-ui/ui/app.slint            |  17 +-
+ native/crates/livi-ui/ui/app.slint            |  23 +-
  native/crates/livi-ui/ui/assets/README.md     |  16 +-
  .../livi-ui/ui/assets/amber/assistant.png     | Bin 0 -> 30978 bytes
  .../crates/livi-ui/ui/assets/amber/call.png   | Bin 0 -> 27523 bytes
@@ -56,12 +61,13 @@ Tested offline: the ARMv7 build, the P2000 simulator's --check under QEMU (1280x
  .../crates/livi-ui/ui/settings/header.slint   |   2 +-
  .../crates/livi-ui/ui/settings/metrics.slint  |   6 +-
  native/crates/livi-ui/ui/settings/row.slint   |  31 +-
- native/crates/livi-ui/ui/settings/view.slint  |  97 ++++--
+ native/crates/livi-ui/ui/settings/view.slint  |  99 ++++--
  native/crates/livi-ui/ui/setup.slint          |   6 +-
- native/crates/livi-ui/ui/theme.slint          |  47 +--
+ native/crates/livi-ui/ui/theme.slint          |  50 +--
  platform/p2000/simulator.py                   |   4 +-
  platform/p2000/tests/test_amber.py            | 105 ++++++
- 53 files changed, 851 insertions(+), 523 deletions(-)
+ 54 files changed, 883 insertions(+), 525 deletions(-)
+ create mode 100644 native/crates/livi-ui/examples/p2000-art/svg-preview-emblem.omart
  create mode 100644 native/crates/livi-ui/ui/amber.slint
  create mode 100644 native/crates/livi-ui/ui/assets/amber/assistant.png
  create mode 100644 native/crates/livi-ui/ui/assets/amber/call.png
@@ -188,7 +194,7 @@ index 5459861e..c7e15fe2 100644
      ui.set_home_media_enabled(true);
  
 diff --git a/native/crates/livi-ui/examples/openp2000_simulator.md b/native/crates/livi-ui/examples/openp2000_simulator.md
-index 0e3056f4..b94c5a40 100644
+index 0e3056f4..2769e281 100644
 --- a/native/crates/livi-ui/examples/openp2000_simulator.md
 +++ b/native/crates/livi-ui/examples/openp2000_simulator.md
 @@ -16,6 +16,14 @@ Slint resource-embedding setting and compatible runtime. Settings/tab icons use
@@ -206,8 +212,22 @@ index 0e3056f4..b94c5a40 100644
  Each stdin line is a JSON command. Stdout returns one JSON result per command:
  
  ```json
+@@ -94,9 +102,11 @@ dumps) without a device, so `frame_timing` (`render_us`, `changed_pixels`)
+ can be measured off the unit, natively or under `qemu-arm`. Such numbers are
+ relative indicators, not Cortex-A5 timings.
+ 
+-The home screen's SVG artwork (backdrop, tile glyphs, media note, emblem) is
++The home screen's SVG artwork (backdrop, tile glyphs, media note, emblem), and
++the large emblem that Settings previews for pages without an illustration, is
+ drawn from bitmaps at its drawn size, passed through the `Art` global, because
+-Slint's software renderer would otherwise re-run resvg for it on every frame.
++Slint's software renderer would otherwise re-run resvg for it on every frame
++(its SVG cache keeps only pictures up to 256x256 pixels).
+ For the P2000's 1280x480 these bitmaps are made at build time and embedded as
+ raw pixels (`p2000-art/*.omart`, drawn in place from the executable with no
+ decode or copy; see `baked_image` in the example): `sh platform/p2000/build.sh
 diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
-index 854c5b0b..8112635d 100644
+index 854c5b0b..29c2fc6d 100644
 --- a/native/crates/livi-ui/examples/openp2000_simulator.rs
 +++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
 @@ -276,12 +276,6 @@ macro_rules! omart {
@@ -223,7 +243,7 @@ index 854c5b0b..8112635d 100644
  /// Wrap baked pixels in a `slint::Image` without copying or converting them:
  /// the image is a Slint static texture that points into the executable's
  /// read-only data (the same representation `SLINT_EMBED_TEXTURES` produces),
-@@ -371,20 +365,11 @@ struct ArtJob {
+@@ -371,20 +365,18 @@ struct ArtJob {
  /// Baked SVG renderings, matching `art_jobs` by name. Regenerate them with
  /// `sh platform/p2000/build.sh art` after changing the SVGs or the geometry.
  static BAKED_SVG: &[(&str, &[u8])] = &[
@@ -237,15 +257,22 @@ index 854c5b0b..8112635d 100644
 -    ("glyph-car", omart!("p2000-art/svg-glyph-car.omart")),
 -    ("glyph-public", omart!("p2000-art/svg-glyph-public.omart")),
 -    ("glyph-settings", omart!("p2000-art/svg-glyph-settings.omart")),
++    ("preview-emblem", omart!("p2000-art/svg-preview-emblem.omart")),
  ];
  
 -/// The artwork list for this window, in the order of `Art.tile-glyphs` for the
 -/// six glyphs (they come last). Sizes follow the renderer's own rounding.
-+/// Only the emblem and placeholder note survive from the tiled launcher.
++/// Baked art that is not on the home page, left out of the start-up readahead.
++const LATE_ART: &[&str] = &["preview-emblem"];
++
++/// Only the emblem and placeholder note survive from the tiled launcher; the
++/// large emblem is the Settings preview of pages without an illustration,
++/// which the renderer's SVG cache does not keep (too many pixels), so as an
++/// SVG it would be rasterised again on every frame that shows it.
  fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
      let scale = ui.window().scale_factor();
      // The renderer rasterises at the drawn rectangle's rounded edges and keeps
-@@ -392,19 +377,10 @@ fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
+@@ -392,19 +384,11 @@ fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
      // positions that is the whole-pixel part of the logical size.
      let px = |length: f32| (length * scale + 0.001).floor() as u32;
      let art = ui.global::<Art>();
@@ -263,11 +290,12 @@ index 854c5b0b..8112635d 100644
 -            width: px(ui.get_home_width()),
 -            height: px(ui.get_home_height()),
 -        },
++    let preview = px(ui.get_settings_preview_size());
 +    vec![
          ArtJob {
              name: "media-note",
              svg: include_bytes!("../ui/assets/id6-note.svg"),
-@@ -417,22 +393,7 @@ fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
+@@ -417,22 +401,13 @@ fn art_jobs(ui: &AppWindow) -> Vec<ArtJob> {
              width: emblem,
              height: emblem,
          },
@@ -287,11 +315,17 @@ index 854c5b0b..8112635d 100644
 -        }
 -    }
 -    jobs
++        ArtJob {
++            name: "preview-emblem",
++            svg: include_bytes!("../ui/assets/emblem.svg"),
++            width: preview,
++            height: preview,
++        },
 +    ]
  }
  
  /// The image for one job: the baked pixels if they were made for this size,
-@@ -458,37 +419,12 @@ fn prerender_art(ui: &AppWindow) {
+@@ -458,37 +433,15 @@ fn prerender_art(ui: &AppWindow) {
      let art = ui.global::<Art>();
      let jobs = art_jobs(ui);
      let image = |name: &str| jobs.iter().find(|j| j.name == name).and_then(art_image);
@@ -326,10 +360,13 @@ index 854c5b0b..8112635d 100644
 -    })
 -    .collect();
 -    art.set_tile_glyphs(ModelRc::from(Rc::new(VecModel::from(glyphs))));
++    if let Some(image) = image("preview-emblem") {
++        art.set_preview_emblem(image);
++    }
  }
  
  /// `--bake-art DIR`: rasterise the home artwork for this window size and write
-@@ -506,25 +442,6 @@ fn bake_art(ui: &AppWindow, dir: &Path) -> Result<(), Box<dyn std::error::Error>
+@@ -506,25 +459,6 @@ fn bake_art(ui: &AppWindow, dir: &Path) -> Result<(), Box<dyn std::error::Error>
      Ok(())
  }
  
@@ -355,16 +392,16 @@ index 854c5b0b..8112635d 100644
  /// Ask the kernel to start reading the baked pixels from the executable now.
  /// They are drawn straight from the file mapping, so otherwise the first
  /// render takes a page fault per few pages, in a random order, on flash. This
-@@ -532,7 +449,7 @@ fn use_prescaled_art(ui: &AppWindow) {
+@@ -532,7 +466,7 @@ fn use_prescaled_art(ui: &AppWindow) {
  /// start-up.
  fn prefetch_baked_art() {
      #[cfg(target_os = "linux")]
 -    for bytes in BAKED_RASTER.into_iter().chain(BAKED_SVG.iter().map(|(_, b)| *b)) {
-+    for bytes in BAKED_SVG.iter().map(|(_, b)| *b) {
++    for bytes in BAKED_SVG.iter().filter(|(name, _)| !LATE_ART.contains(name)).map(|(_, b)| *b) {
          // The pixels are page aligned (see `omart!`); round the length up.
          let len = bytes.len().div_ceil(4096) * 4096;
          // SAFETY: a hint on memory this process owns; MADV_WILLNEED changes no contents.
-@@ -816,6 +733,10 @@ impl Controller {
+@@ -816,6 +750,10 @@ impl Controller {
                  s.set_title(title.into());
                  s.set_kind(ScreenKind::List);
                  self.rows = rows;
@@ -375,7 +412,7 @@ index 854c5b0b..8112635d 100644
                  // One knob stop per row, in order: the list scrolls to the row that has the
                  // focus (SettingsView reveals the row a stop holds), so every row of a long
                  // page (About) can be reached.
-@@ -831,6 +752,17 @@ impl Controller {
+@@ -831,6 +769,17 @@ impl Controller {
                  ))));
              }
              Screen::Select { title, options } => {
@@ -393,7 +430,7 @@ index 854c5b0b..8112635d 100644
                  self.rows.clear();
                  s.set_title(title.into());
                  s.set_kind(ScreenKind::Select);
-@@ -2213,6 +2145,26 @@ fn profile_checks(
+@@ -2213,6 +2162,26 @@ fn profile_checks(
          down_enter(ui, 1 + index_of(label).ok_or(label)?)?;
          assert_eq!(ui.global::<SettingsState>().get_title().as_str(), label);
          capture(name)?;
@@ -420,7 +457,7 @@ index 854c5b0b..8112635d 100644
          tap(ui, "Escape")?;
          assert!(c.borrow().route.is_empty());
          for _ in 0..12 {
-@@ -2982,7 +2934,13 @@ fn dsp_eq_checks(
+@@ -2982,7 +2951,13 @@ fn dsp_eq_checks(
      };
      let band_stop = |b: usize| dsp_eq::stop_index(dsp_eq::Stop::Band(b)) as i32;
      // root -> Audio -> Equalizer
@@ -435,7 +472,7 @@ index 854c5b0b..8112635d 100644
      assert_eq!(title(), "Audio");
      down_enter(ui, 1 + index_of("Equalizer").ok_or("no Equalizer row (the tool is there)")?)?;
      assert_eq!(title(), "Equalizer");
-@@ -3000,6 +2958,12 @@ fn dsp_eq_checks(
+@@ -3000,6 +2975,12 @@ fn dsp_eq_checks(
      assert_eq!(f.get_main_index(), 1);
      tap(ui, "Enter")?;
      assert_eq!(title(), "Preset");
@@ -448,7 +485,7 @@ index 854c5b0b..8112635d 100644
      capture("dsp-eq-presets")?;
      down_enter(ui, 2)?; // Back, Flat, Bass
      c.borrow_mut().redraw_settings(ui);
-@@ -3493,6 +3457,7 @@ fn check(
+@@ -3493,6 +3474,7 @@ fn check(
      assert_eq!(index(), 2);
      tap(ui, "Right")?;
      assert_eq!(index(), 2, "no second page: the focus stops at Settings");
@@ -456,7 +493,7 @@ index 854c5b0b..8112635d 100644
      assert_eq!(ui.get_page(), Page::Home);
      for _ in 0..4 {
          tap(ui, "Left")?;
-@@ -3629,6 +3594,7 @@ fn artwork_checks(
+@@ -3629,6 +3611,7 @@ fn artwork_checks(
              ui.invoke_home_open(HomeTile::Media);
          } else {
              ui.invoke_page_chosen(Page::Home);
@@ -464,7 +501,7 @@ index 854c5b0b..8112635d 100644
          }
          settle(ui);
      };
-@@ -3638,6 +3604,7 @@ fn artwork_checks(
+@@ -3638,6 +3621,7 @@ fn artwork_checks(
      let decoded = artwork::decode_scaled(&jpeg).ok_or("the sample JPEG decodes")?;
      eprintln!("[ui] artwork: 600x600 JPEG ({} bytes of text) decoded and scaled to {:?} in {} ms", jpeg.len(), decoded.size(), started.elapsed().as_millis());
      tap(ui, "Home")?;
@@ -472,7 +509,7 @@ index 854c5b0b..8112635d 100644
      // The track without artwork: the placeholder on both.
      feed(now(None, "Album"));
      assert!(!ui.get_has_artwork());
-@@ -3687,12 +3654,37 @@ fn artwork_checks(
+@@ -3687,12 +3671,37 @@ fn artwork_checks(
      show(true);
      assert_eq!(fingerprint(capture("artwork-media-gone")?), media_next, "the placeholder as without any cover");
      show(false);
@@ -510,7 +547,7 @@ index 854c5b0b..8112635d 100644
  fn main() -> Result<(), Box<dyn std::error::Error>> {
      let mut width = 1280;
      let mut height = 480;
-@@ -3865,8 +3857,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+@@ -3865,8 +3874,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
      trace::mark("platform and window created");
      let ui = AppWindow::new()?;
      trace::mark("AppWindow::new");
@@ -530,7 +567,7 @@ index 854c5b0b..8112635d 100644
      window.set_size(PhysicalSize::new(width, height));
      ui.set_product_name("OpenP2000".into());
      ui.set_app("OpenP2000".into());
-@@ -4256,6 +4257,23 @@ fn run_with_core(
+@@ -4256,6 +4274,23 @@ fn run_with_core(
                  Err(RecvTimeoutError::Timeout) => core_link::Msg::Tick,
                  Err(RecvTimeoutError::Disconnected) => break,
              },
@@ -554,6 +591,345 @@ index 854c5b0b..8112635d 100644
              // Otherwise until the clock's next minute at the latest.
              None => match rx.recv_timeout(clock::until_next_minute(clock::now_ms())) {
                  Ok(msg) => msg,
+diff --git a/native/crates/livi-ui/examples/p2000-art/svg-preview-emblem.omart b/native/crates/livi-ui/examples/p2000-art/svg-preview-emblem.omart
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e56e9aadb9d0416f9696a15f06f4b655e7ff990
+GIT binary patch
+literal 739664
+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
+G68QgSA8Hu@
+
+literal 0
+HcmV?d00001
+
 diff --git a/native/crates/livi-ui/examples/p2000-art/svg-sources.sha256 b/native/crates/livi-ui/examples/p2000-art/svg-sources.sha256
 index 482236e8..59c4f973 100644
 --- a/native/crates/livi-ui/examples/p2000-art/svg-sources.sha256
@@ -635,19 +1011,31 @@ index 00000000..e1fea940
 +    }
 +}
 diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
-index 9eb4463a..2ffe80e5 100644
+index 9eb4463a..de86d51d 100644
 --- a/native/crates/livi-ui/ui/app.slint
 +++ b/native/crates/livi-ui/ui/app.slint
-@@ -47,8 +47,6 @@ export component AppWindow inherits Window {
+@@ -7,6 +7,7 @@ import "fonts/Roboto-400.ttf";
+ import "fonts/Roboto-500.ttf";
+ import "fonts/Roboto-700.ttf";
+ import { Art, Theme, Ui } from "theme.slint";
++import { Amber } from "amber.slint";
+ import { Focus, FocusZone } from "focus.slint";
+ import { Page, PhoneState, TabData } from "nav.slint";
+ import { MediaPage, MediaSource, MediaText, Press, DabState, StationData, SourceData } from "media.slint";
+@@ -47,9 +48,10 @@ export component AppWindow inherits Window {
      // The home tiles in screen order; the knob's focus index is a position here.
      in property <[HomeTile]> home-tiles: [HomeTile.carplay, HomeTile.media, HomeTile.settings];
      // Sizes at which home artwork is drawn (see the Art global).
 -    out property <length> home-width: home.width;
 -    out property <length> home-height: home.height;
      out property <length> home-media-note-size: home.media-note-size;
++    // The Settings preview (settings/view.slint) fills the page right of
++    // Amber.split; a square picture with image-fit contain gets this side.
++    out property <length> settings-preview-size: min(page-area.width - page-area.width * Amber.split, page-area.height);
      in property <bool> home-media-enabled: true;
      callback home-open(HomeTile);
-@@ -142,6 +140,7 @@ export component AppWindow inherits Window {
+     // There is no side menu; the desktop's key model still reads its list.
+@@ -142,6 +144,7 @@ export component AppWindow inherits Window {
  
      title: root.product-name;
      default-font-family: "Roboto";
@@ -655,7 +1043,7 @@ index 9eb4463a..2ffe80e5 100644
      preferred-width: 1600px;
      preferred-height: 600px;
      min-width: 320px;
-@@ -188,7 +187,7 @@ export component AppWindow inherits Window {
+@@ -188,7 +191,7 @@ export component AppWindow inherits Window {
      if !root.nav-hidden && !root.reversing: Rectangle {
          y: 0px;
          height: root.chrome-height;
@@ -664,7 +1052,7 @@ index 9eb4463a..2ffe80e5 100644
          Image {
              x: 24px * Ui.nbt-scale;
              y: 7px * Ui.nbt-scale;
-@@ -208,12 +207,12 @@ export component AppWindow inherits Window {
+@@ -208,12 +211,12 @@ export component AppWindow inherits Window {
              }
          }
          Text {
@@ -681,7 +1069,16 @@ index 9eb4463a..2ffe80e5 100644
              vertical-alignment: center;
              overflow: elide;
          }
-@@ -401,6 +400,9 @@ export component AppWindow inherits Window {
+@@ -237,7 +240,7 @@ export component AppWindow inherits Window {
+     HorizontalLayout {
+         y: root.chrome-height;
+         height: root.height - root.chrome-height;
+-        Rectangle {
++        page-area := Rectangle {
+             horizontal-stretch: 1;
+             visible: !root.reversing;
+             home := HomePage {
+@@ -401,6 +404,9 @@ export component AppWindow inherits Window {
          height: root.height;
      }
  
@@ -691,7 +1088,7 @@ index 9eb4463a..2ffe80e5 100644
      ConnectOverlay {
          window-width: root.width;
          visible: !root.reversing && OverlayState.connect-alpha > 0;
-@@ -424,6 +426,7 @@ export component SecondaryWindow inherits Window {
+@@ -424,6 +430,7 @@ export component SecondaryWindow inherits Window {
      title: root.window-title;
      in property <string> empty-label: "No content on this screen";
      default-font-family: "Roboto";
@@ -79257,19 +79654,17 @@ index 8dc1ec21..63381048 100644
      if root.data.has-swatch: Rectangle {
          y: (parent.height - self.height) / 2;
 diff --git a/native/crates/livi-ui/ui/settings/view.slint b/native/crates/livi-ui/ui/settings/view.slint
-index 4c0f4c06..95e20744 100644
+index 4c0f4c06..a2ee0ebd 100644
 --- a/native/crates/livi-ui/ui/settings/view.slint
 +++ b/native/crates/livi-ui/ui/settings/view.slint
-@@ -2,7 +2,8 @@
+@@ -2,6 +2,7 @@
  // SPDX-License-Identifier: GPL-3.0-or-later
  // Additional terms: see NOTICE
  
--import { Art, Theme, Ui } from "../theme.slint";
 +import { Amber } from "../amber.slint";
-+import { Theme, Ui } from "../theme.slint";
+ import { Art, Theme, Ui } from "../theme.slint";
  import { Metrics } from "metrics.slint";
  import { SettingsHeader } from "header.slint";
- import { SettingsRow, RowData, RowKind } from "row.slint";
 @@ -67,6 +68,7 @@ export global SettingsState {
      in property <[string]> eq-labels;
      in property <string> eq-curve;
@@ -79278,7 +79673,7 @@ index 4c0f4c06..95e20744 100644
      out property <int> focus-base: (can-back ? 1 : 0) + (show-apply ? 1 : 0);
  
      callback back();
-@@ -100,27 +102,77 @@ export global SettingsState {
+@@ -100,27 +102,81 @@ export global SettingsState {
  
  export component SettingsView inherits Rectangle {
      background: Theme.backdrop;
@@ -79318,7 +79713,11 @@ index 4c0f4c06..95e20744 100644
 +            width: parent.width;
 +            height: root.category == "System" ? parent.height * 0.70 : parent.height;
 +            y: root.category == "System" ? parent.height * 0.06 : 0px;
-+            source: Amber.illustration(root.category);
++            // Pages without an illustration show the emblem, a bitmap the
++            // framebuffer build substitutes (Art.preview-emblem). It is chosen
++            // here, not in Amber.illustration, so that constant calls of that
++            // function still compile to plain images.
++            source: Amber.illustrated(root.category) ? Amber.illustration(root.category) : Art.preview-emblem;
 +            image-fit: contain;
          }
 -        Image {
@@ -79375,7 +79774,7 @@ index 4c0f4c06..95e20744 100644
          }
      }
  
-@@ -161,7 +213,7 @@ export component SettingsView inherits Rectangle {
+@@ -161,7 +217,7 @@ export component SettingsView inherits Rectangle {
  
      VerticalLayout {
          padding-left: Metrics.pad-x;
@@ -79384,7 +79783,7 @@ index 4c0f4c06..95e20744 100644
          padding-top: Metrics.pad-top;
          padding-bottom: Metrics.pad-bottom;
  
-@@ -347,7 +399,8 @@ export component SettingsView inherits Rectangle {
+@@ -347,7 +403,8 @@ export component SettingsView inherits Rectangle {
                      }
                      if SettingsState.kind == ScreenKind.slider: SliderBody {
                          focused: Focus.main(SettingsState.focus-base);
@@ -79426,7 +79825,7 @@ index 272bd1c0..0758352e 100644
          }
          for line in SetupState.lines: Text {
 diff --git a/native/crates/livi-ui/ui/theme.slint b/native/crates/livi-ui/ui/theme.slint
-index d77e92ed..17700973 100644
+index d77e92ed..a3c96e86 100644
 --- a/native/crates/livi-ui/ui/theme.slint
 +++ b/native/crates/livi-ui/ui/theme.slint
 @@ -9,18 +9,19 @@ export global Theme {
@@ -79456,7 +79855,7 @@ index d77e92ed..17700973 100644
      out property <color> hairline: text.with-alpha(dark ? 0.08 : 0.1);
      out property <color> icon-dim: text.with-alpha(dark ? 0.55 : 0.6);
      out property <color> lit: text.with-alpha(0.07);
-@@ -31,39 +32,13 @@ export global Theme {
+@@ -31,40 +32,17 @@ export global Theme {
      out property <color> track: dark ? #ffffff47 : #00000033;
  }
  
@@ -79497,8 +79896,12 @@ index d77e92ed..17700973 100644
 -    in property <image> globe: sources ? @image-url("assets/id6-globe.png") : @image-url("assets/id6-globe.png");
 -    in property <image> gear: sources ? @image-url("assets/id6-gear.png") : @image-url("assets/id6-gear.png");
      out property <length> emblem-size: 46px * Ui.nbt-scale;
++    // Settings preview for pages without an illustration (settings/view.slint),
++    // drawn at AppWindow.settings-preview-size.
++    in property <image> preview-emblem: @image-url("assets/emblem.svg");
  }
  
+ export global Ui {
 diff --git a/platform/p2000/simulator.py b/platform/p2000/simulator.py
 index c21801be..ea0b4b44 100644
 --- a/platform/p2000/simulator.py
