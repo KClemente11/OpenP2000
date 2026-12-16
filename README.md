@@ -105,6 +105,7 @@ never run on a unit.
 | --- | --- |
 | Linux 6.12 and the OpenP2000 root installed in NAND, booting without a stick | Confirmed on the car |
 | Wireless CarPlay with hardware H.264 decoding, music, Siri, calls | Confirmed on the car |
+| Wired CarPlay (iPhone in the USB port), music and Siri | Confirmed on the car |
 | iDrive knob, keys and steering wheel buttons | Confirmed on the car |
 | Call echo cancellation (WebRTC, 2024) | Confirmed on the car |
 | Reverse view with steering guide lines and parking sensors | Confirmed on the car (live camera picture not confirmed) |
@@ -116,7 +117,7 @@ never run on a unit.
 | UI and CarPlay on upstream LIVI 10.7.0 | Confirmed on the car |
 | Per-unit Wi-Fi passphrase | Built |
 | U-Boot boot logo, signed over-the-air updates | Offline |
-| Android Auto, wired CarPlay, touch input | Not working |
+| Android Auto, touch input | Not working |
 
 Start-up is about the same as the original firmware: 29.7 s to the first
 CarPlay picture in one measurement, against about 30 s for the original. Every feature, with notes, is in

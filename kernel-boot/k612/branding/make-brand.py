@@ -14,6 +14,10 @@ kernel splash, with the Python standard library only (no Pillow, no Cairo).
   make-brand.py check                  render into a scratch directory and compare
                                        byte for byte with the committed files
   make-brand.py oms-to-png IN.oms OUT.png   decode a splash file (round trip)
+  make-brand.py carplay-icons [--out DIR]   only carplay-icon-{120,180,256}.png (render
+                                       makes them too): the ring mark on a dark square,
+                                       the default picture of CarPlay's button back to
+                                       the car (the LIVI fork's livi-core-proto/res/)
 
 Sources and licences: README.md next to this file. Geometry is in px of the
 400x240 boot-logo tile (U-Boot centres it at 440,120 on the 1280x480 panel; the
@@ -505,6 +509,56 @@ def png_write(path, w, h, rgb):
     open(path, "wb").write(data)
 
 
+def png_write_rgba(path, w, h, rgb):
+    """RGBA (colour type 6), every pixel opaque: CarPlay masks the icon's corners itself."""
+    raw = b"".join(b"\0" + b"".join(bytes(rgb[3 * (y * w + x):3 * (y * w + x) + 3]) + b"\xff" for x in range(w))
+                   for y in range(h))
+    def ch(t, b):
+        return struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b))
+    data = (b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) +
+            ch(b"IDAT", zlib.compress(raw, 9)) + ch(b"IEND", b""))
+    open(path, "wb").write(data)
+
+
+# CarPlay's button back to the car: the ring alone (the ring variant's proportions:
+# radius 27, stroke 8, gap 64 deg at the upper right, the light dot in the gap), its outer
+# edge at half the icon's width, on a square with the same dark vertical gradient as LIVI's
+# own tile had (top #262629 to bottom #0c0c0d). The phone rounds the corners.
+CARPLAY_ICON_SIZES = (120, 180, 256)
+ICON_TOP, ICON_BOTTOM = (38, 38, 41), (12, 12, 13)
+
+
+def carplay_icon(size):
+    canvas = bytearray()
+    for y in range(size):
+        t = (y + 0.5) / size
+        c = bytes(int(a + (b - a) * t + 0.5) for a, b in zip(ICON_TOP, ICON_BOTTOM))
+        canvas += c * size
+    r = size * 0.25 / (1 + 4 / 27)     # outer radius r + w/2 = a quarter of the side
+    w = r * 8 / 27
+    cx = cy = size / 2
+    items = [(ring_arc(cx, cy, r, w, -45 + 32, 315 - 32), ACCENT),
+             (circle(cx + r * math.cos(math.radians(-45)), cy + r * math.sin(math.radians(-45)), w * 0.62), TEXT)]
+    for d, fill in items:
+        cov = coverage(path_polys(d), size, size)
+        fr, fg, fb = hexrgb(fill)
+        for i, a in enumerate(cov):
+            if a:
+                o = 3 * i
+                canvas[o] = (fr * a + canvas[o] * (255 - a) + 127) // 255
+                canvas[o + 1] = (fg * a + canvas[o + 1] * (255 - a) + 127) // 255
+                canvas[o + 2] = (fb * a + canvas[o + 2] * (255 - a) + 127) // 255
+    return canvas
+
+
+def carplay_icons(out):
+    made = []
+    for n in CARPLAY_ICON_SIZES:
+        f = "carplay-icon-%d.png" % n
+        png_write_rgba(os.path.join(out, f), n, n, carplay_icon(n)); made.append(f)
+    return made
+
+
 def quantise(rgb, n=256):
     """At most n colours: the n most frequent stay exact (background and fills), every
     other (anti-aliased edge) pixel takes the nearest of them. In place; deterministic."""
@@ -635,6 +689,7 @@ def render_all(out, variant=DEFAULT):
             oms = oms_encode(W, H, canvas)
             open(os.path.join(out, "splash.oms"), "wb").write(oms); made.append("splash.oms")
             print("%s (selected): splash.oms %d bytes, bootlogo.jpg %d bytes" % (v, len(oms), len(jpg)))
+    made += carplay_icons(out)
     return made
 
 
@@ -661,6 +716,10 @@ def main(argv):
             print("%s splash.oms decodes to previews/splash-%s.png" % ("ok  " if same else "DIFF", DEFAULT)); bad += not same
         print("CHECK PASSED" if not bad else "CHECK FAILED (%d)" % bad)
         return 1 if bad else 0
+    elif len(argv) >= 2 and argv[1] == "carplay-icons":
+        out = argv[3] if len(argv) == 4 and argv[2] == "--out" else HERE
+        for f in carplay_icons(out):
+            print("wrote %s (%d bytes)" % (f, os.path.getsize(os.path.join(out, f))))
     elif len(argv) == 4 and argv[1] == "oms-to-png":
         w, h, px = oms_decode(open(argv[2], "rb").read())
         png_write(argv[3], w, h, px)

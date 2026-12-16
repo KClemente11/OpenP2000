@@ -23,9 +23,11 @@
  */
 #define _GNU_SOURCE
 #include "assets.h"
+#include "carplay.h"
 #include "mdns.h"
 #include "status.h"
 #include "util.h"
+#include "wifi.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -46,7 +48,8 @@
 
 #define MAX_CLIENTS 6
 #define HDR_MAX 4096
-#define BODY_MAX 8192
+#define BODY_MAX 8192	/* every route but one: */
+#define BIG_BODY_MAX CARPLAY_BUTTON_BODY_MAX	/* POST /api/carplay-brand (three pictures) */
 #define REQ_DEADLINE_S 5.0
 #define MAX_SESSIONS 4
 #define SESSION_IDLE_S (8 * 3600)
@@ -150,7 +153,7 @@ struct req {
 
 struct client {
 	int fd;
-	char buf[HDR_MAX + BODY_MAX + 1];
+	char buf[HDR_MAX + BIG_BODY_MAX + 1];	/* BSS: only the pages a request fills are used */
 	size_t len;
 	double deadline;
 	struct sb out;
@@ -434,6 +437,42 @@ static void route(struct client *c, struct req *r, double now)
 		sb_free(&b);
 		return;
 	}
+	/* the Wi-Fi country (research/wifi-country-20261212.md): a file in the root for the next
+	 * start, nothing sent to the radio or the MCU. A paired session and the CSRF token are
+	 * enough (the pairing code is on the unit's screen); the DSP write switch does not apply. */
+	if (get && !strcmp(r->path, "/api/wifi-country")) {
+		struct sb b; sb_init(&b); wifi_country_get(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
+	}
+	if (post && !strcmp(r->path, "/api/wifi-country")) {
+		char cc[8] = "", err[96] = "";
+		const char *ve, *v = json_member(r->body, r->body + r->body_len, "country", &ve);
+		if (!v || json_str(v, ve, cc, sizeof cc)) { json_error(c, 400, "expected {\"country\":\"XX\"}"); return; }
+		int rc = wifi_country_set(cc, err, sizeof err);
+		if (rc != 200) { json_error(c, rc, err); return; }
+		struct sb b; sb_init(&b); wifi_country_get(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
+	}
+	/* CarPlay's driving side and the button back to the car (research/carplay-hand-and-button-20261216.md):
+	 * files in the root for the next start, as the Wi-Fi country; nothing sent to the phone or the MCU */
+	if (get && !strcmp(r->path, "/api/driving-side")) {
+		struct sb b; sb_init(&b); driving_side_get(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
+	}
+	if (post && !strcmp(r->path, "/api/driving-side")) {
+		char side[16] = "", err[96] = "";
+		const char *ve, *v = json_member(r->body, r->body + r->body_len, "side", &ve);
+		if (!v || json_str(v, ve, side, sizeof side)) { json_error(c, 400, "expected {\"side\":\"lhd\"|\"rhd\"|\"default\"}"); return; }
+		int rc = driving_side_set(side, err, sizeof err);
+		if (rc != 200) { json_error(c, rc, err); return; }
+		struct sb b; sb_init(&b); driving_side_get(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
+	}
+	if (get && !strcmp(r->path, "/api/carplay-brand")) {
+		struct sb b; sb_init(&b); carplay_button_get(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
+	}
+	if (post && !strcmp(r->path, "/api/carplay-brand")) {
+		char err[200] = "";
+		int rc = carplay_button_set(r->body, r->body_len, err, sizeof err);
+		if (rc != 200) { json_error(c, rc, err); return; }
+		struct sb b; sb_init(&b); carplay_button_get(&b); json_reply(c, 200, &b, NULL); sb_free(&b); return;
+	}
 	if (get && !strcmp(r->path, "/api/dsp")) { const char *a[] = { "get", NULL }; api_dsp(c, g_dsp_cmd, a, NULL, 0); return; }
 	if (get && !strcmp(r->path, "/api/dsp/recording")) { api_dsp_recording(c); return; }
 	if (post && !strcmp(r->path, "/api/logout")) {
@@ -486,7 +525,8 @@ static int try_request(struct client *c, double now)
 	const char *cl = hdr(c->buf, "Content-Length");
 	if (hdr(c->buf, "Transfer-Encoding")) { json_error(c, 400, "chunked bodies not accepted"); return 1; }
 	long blen = cl ? strtol(cl, NULL, 10) : 0;
-	if (blen < 0 || blen > BODY_MAX) { json_error(c, 413, "body too large"); return 1; }
+	long bmax = !strcmp(r.method, "POST") && !strcmp(r.path, "/api/carplay-brand") ? BIG_BODY_MAX : BODY_MAX;
+	if (blen < 0 || blen > bmax) { json_error(c, 413, "body too large"); return 1; }
 	if (c->len < hlen + (size_t)blen) { *eoh = '\r'; return 0; }
 	r.body = c->buf + hlen;
 	r.body_len = blen;
@@ -640,11 +680,11 @@ int main(int argc, char **argv)
 			if (c->fd < 0) continue;
 			short re = map[i] >= 0 ? pf[map[i]].revents : 0;
 			if (!c->writing && (re & (POLLIN | POLLHUP | POLLERR))) {
-				ssize_t got = read(c->fd, c->buf + c->len, HDR_MAX + BODY_MAX - c->len);
+				ssize_t got = read(c->fd, c->buf + c->len, HDR_MAX + BIG_BODY_MAX - c->len);
 				if (got <= 0) { if (got == 0 || (errno != EAGAIN && errno != EINTR)) { client_close(c); continue; } }
 				else {
 					c->len += got;
-					if (!try_request(c, now) && c->len >= HDR_MAX + BODY_MAX) json_error(c, 413, "request too large");
+					if (!try_request(c, now) && c->len >= HDR_MAX + BIG_BODY_MAX) json_error(c, 413, "request too large");
 				}
 			}
 			if (c->writing && c->out.s) {

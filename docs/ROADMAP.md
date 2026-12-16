@@ -4,8 +4,9 @@ No dates and no promises. Roughly in order:
 
 ## Next
 
-- Wired CarPlay, on the branch `feature/wired-carplay`: one transport at a
-  time, and a USB link the unit's controller can keep.
+- Wired CarPlay (works since 2026-12-16): drop the USB debugging trace and
+  `usbmon` from the kernel, and confirm calls over the cable and the fallback
+  to wireless.
 - Confirm on the car: per-unit Wi-Fi passphrase.
 - Faster start-up: clearly under the original firmware's 30 s to the first
   CarPlay picture.

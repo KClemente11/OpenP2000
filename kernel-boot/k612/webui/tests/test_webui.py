@@ -255,7 +255,7 @@ class Basic(unittest.TestCase):
         self.assertEqual(h["x-frame-options"], "DENY")
         self.assertNotIn(b"https://", text)
         self.assertNotIn(CODE.encode(), text)
-        self.assertLess(len(text), 64 * 1024)
+        self.assertLess(len(text), 80 * 1024)	# (64 KiB until the CarPlay cards, 2026-12-16: 69 KB)
 
     def test_info_unpaired(self):
         st, _, j, _ = self.u.req("GET", "/api/info")
@@ -614,6 +614,343 @@ class Variants(unittest.TestCase):
             self.assertLess(t1 - t0, 0.05)
         finally:
             u.close()
+
+
+class WifiCountry(unittest.TestCase):
+    """the Wi-Fi country page (research/wifi-country-20261212.md): the in-car table from the
+    initramfs (the repository's install/wifi-country.tab in the mock tree), the choice saved in
+    the root for the next start, nothing applied now"""
+
+    def setUp(self):
+        self.u = Unit(write=False)	# no DSP write switch: the country does not need it
+
+    def tearDown(self):
+        self.u.close()
+
+    def conf(self):
+        return os.path.join(self.u.dir, "tree/newroot/var/lib/openp2000/wifi-country.conf")
+
+    def test_needs_pairing_and_csrf(self):
+        self.assertEqual(self.u.req("GET", "/api/wifi-country")[0], 401)
+        self.assertEqual(self.u.req("POST", "/api/wifi-country", {"country": "AU"})[0], 401)
+        self.u.pair()
+        csrf, self.u.csrf = self.u.csrf, None
+        self.assertEqual(self.u.req("POST", "/api/wifi-country", {"country": "AU"})[0], 403)
+        st = self.u.req("POST", "/api/wifi-country", {"country": "AU"}, headers={"Origin": "http://evil.example", "X-CSRF-Token": csrf})[0]
+        self.assertEqual(st, 403)
+        self.assertFalse(os.path.exists(self.conf()))
+
+    def test_table_and_default(self):
+        self.u.pair()
+        st, _, j, _ = self.u.req("GET", "/api/wifi-country")
+        self.assertEqual(st, 200)
+        self.assertTrue(j["available"])
+        self.assertEqual((j["saved"], j["effective"], j["pending"]), ("00", "00", False))
+        self.assertEqual(j["running"], {"country": "00", "band": "2.4", "channel": 6})
+        rows = dict((r["cc"], r) for r in j["countries"])
+        self.assertEqual(j["countries"][0]["cc"], "00")
+        self.assertEqual((rows["00"]["band"], rows["00"]["channel"], rows["00"]["country_code"]), ("2.4", 6, False))
+        for cc in ("AU", "NZ", "US"):
+            self.assertEqual((rows[cc]["band"], rows[cc]["channel"], rows[cc]["width_mhz"]), ("5", 36, 20), cc)
+        for cc in ("CA", "DE", "FR", "GB", "CH", "JP", "NO"):
+            self.assertEqual((rows[cc]["band"], rows[cc]["channel"]), ("2.4", 6), cc)
+        self.assertTrue(all(r["cap_dbm"] is None and r["country_code"] == (r["cc"] != "00") for r in j["countries"]))
+        self.assertIn("40 mW", rows["DE"]["note"])
+        self.assertIn("indoor", rows["CA"]["note"])
+        # the page carries the responsibility note and the next-start rule
+        page = self.u.req("GET", "/")[3].decode()
+        self.assertIn("Choosing the country where the car is driven is your responsibility.", page)
+        self.assertIn("at the next start of the unit", page)
+
+    def test_save_for_the_next_start(self):
+        self.u.pair()
+        st, _, j, _ = self.u.req("POST", "/api/wifi-country", {"country": "AU"})
+        self.assertEqual(st, 200, j)
+        with open(self.conf()) as f:
+            self.assertEqual(f.read(), "country=AU\n")
+        self.assertEqual(stat.S_IMODE(os.stat(self.conf()).st_mode), 0o644)
+        self.assertFalse(os.path.exists(self.conf() + ".new"))
+        # saved, not running yet: the access point still runs the default
+        self.assertEqual((j["saved"], j["effective"], j["pending"]), ("AU", "AU", True))
+        self.assertEqual(j["running"]["band"], "2.4")
+        # back to not set
+        st, _, j, _ = self.u.req("POST", "/api/wifi-country", {"country": "00"})
+        self.assertEqual(st, 200)
+        with open(self.conf()) as f:
+            self.assertEqual(f.read(), "country=00\n")
+        self.assertEqual((j["saved"], j["pending"]), ("00", False))
+
+    def test_refusals(self):
+        self.u.pair()
+        for bad in ({"country": "ZZ"}, {"country": "au"}, {"country": "AUS"}, {"country": ""}, {"country": "../x"},
+                    {"country": 36}, {"nope": "AU"}):
+            st, _, j, _ = self.u.req("POST", "/api/wifi-country", bad)
+            self.assertEqual(st, 400, bad)
+            self.assertIn("error", j)
+        self.assertFalse(os.path.exists(self.conf()))
+        # a link where the setting goes is not written through
+        os.makedirs(os.path.dirname(self.conf()), exist_ok=True)
+        target = os.path.join(self.u.dir, "elsewhere")
+        os.symlink(target, self.conf() + ".new")
+        st = self.u.req("POST", "/api/wifi-country", {"country": "US"})[0]
+        self.assertEqual(st, 200)
+        self.assertFalse(os.path.exists(target))
+        self.assertFalse(os.path.islink(self.conf()))
+
+    def test_saved_value_as_the_flash_carry_reads_it(self):
+        self.u.pair()
+        os.makedirs(os.path.dirname(self.conf()), exist_ok=True)
+        for text, saved, eff in (("country=US\n", "US", "US"), ("country=ZZ\n", "ZZ", "00"), ("country=us\n", "00", "00"),
+                                 ("junk\n", "00", "00"), ("country=" + "A" * 400 + "\n", "00", "00")):
+            with open(self.conf(), "w") as f:
+                f.write(text)
+            j = self.u.req("GET", "/api/wifi-country")[2]
+            self.assertEqual((j["saved"], j["effective"]), (saved, eff), text[:20])
+
+    def test_capped_or_dfs_rows_are_not_offered(self):
+        tab = os.path.join(self.u.dir, "tree/lib/p2000/wifi-country.tab")
+        with open(tab) as f:
+            text = f.read()
+        text = text.replace("AU|Australia|5|36|-|", "AU|Australia|5|36|16|").replace("US|United States|5|36|", "US|United States|5|52|")
+        with open(tab, "w") as f:
+            f.write(text)
+        self.u.pair()
+        ccs = [r["cc"] for r in self.u.req("GET", "/api/wifi-country")[2]["countries"]]
+        self.assertNotIn("AU", ccs)
+        self.assertNotIn("US", ccs)
+        self.assertIn("NZ", ccs)
+        self.assertEqual(self.u.req("POST", "/api/wifi-country", {"country": "AU"})[0], 400)
+
+    def test_no_table(self):
+        os.remove(os.path.join(self.u.dir, "tree/lib/p2000/wifi-country.tab"))
+        self.u.pair()
+        st, _, j, _ = self.u.req("GET", "/api/wifi-country")
+        self.assertEqual(st, 200)
+        self.assertFalse(j["available"])
+        self.assertEqual(self.u.req("POST", "/api/wifi-country", {"country": "AU"})[0], 503)
+
+
+
+class CarPlaySettings(unittest.TestCase):
+    """CarPlay's driving side and the button back to the car (research/carplay-hand-and-button-20261216.md):
+    files in the root for the next start, which carplay-config.sh puts into LIVI's config.json"""
+
+    BRANDING = os.path.join(TOP, "..", "branding")
+    HEADER = ("# Settings kept across power-offs, written by the OpenP2000 settings pages.\n"
+              "# carplay-config.sh puts the valid lines into LIVI's config.json at start.\n")
+
+    def setUp(self):
+        self.u = Unit(write=False)	# no DSP write switch: these do not need it
+
+    def tearDown(self):
+        self.u.close()
+
+    def path(self, name):
+        return os.path.join(self.u.dir, "tree/newroot/var/lib/openp2000", name)
+
+    def read(self, name, mode="r"):
+        with open(self.path(name), mode) as f:
+            return f.read()
+
+    def put(self, name, data):
+        os.makedirs(os.path.dirname(self.path(name)), exist_ok=True)
+        with open(self.path(name), "wb" if isinstance(data, bytes) else "w") as f:
+            f.write(data)
+
+    def pics(self):
+        out = {}
+        for n in (120, 180, 256):
+            with open(os.path.join(self.BRANDING, "carplay-icon-%d.png" % n), "rb") as f:
+                out[n] = f.read()
+        return out
+
+    @staticmethod
+    def b64(d):
+        import base64
+        return base64.b64encode(d).decode()
+
+    def files(self):
+        d = self.path("")
+        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+    def test_needs_pairing_csrf_and_origin(self):
+        for path, body in (("/api/driving-side", {"side": "rhd"}), ("/api/carplay-brand", {"label": "x"})):
+            self.assertEqual(self.u.req("GET", path)[0], 401)
+            self.assertEqual(self.u.req("POST", path, body)[0], 401)
+        self.u.pair()
+        csrf, self.u.csrf = self.u.csrf, None
+        for path, body in (("/api/driving-side", {"side": "rhd"}), ("/api/carplay-brand", {"label": "x"})):
+            self.assertEqual(self.u.req("POST", path, body)[0], 403)
+            st = self.u.req("POST", path, body, headers={"Origin": "http://evil.example", "X-CSRF-Token": csrf})[0]
+            self.assertEqual(st, 403)
+            st = self.u.req("POST", path, raw_body=json.dumps(body), headers={"Content-Type": "text/plain", "X-CSRF-Token": csrf})[0]
+            self.assertEqual(st, 415)
+        self.assertEqual(self.files(), [])
+
+    def test_driving_side_rewrites_only_its_line(self):
+        self.u.pair()
+        st, _, j, _ = self.u.req("GET", "/api/driving-side")
+        self.assertEqual((st, j["saved"]), (200, None))
+        # default with no file: nothing is written
+        self.assertEqual(self.u.req("POST", "/api/driving-side", {"side": "default"})[0], 200)
+        self.assertEqual(self.files(), [])
+        # a new file: what the UI writes first, then the line
+        st, _, j, _ = self.u.req("POST", "/api/driving-side", {"side": "rhd"})
+        self.assertEqual((st, j["saved"]), (200, "rhd"), j)
+        self.assertEqual(self.read("ui-settings.conf"), self.HEADER + "hand=1\n")
+        self.assertEqual(stat.S_IMODE(os.stat(self.path("ui-settings.conf")).st_mode), 0o644)
+        # the UI's own file: its lines stay as they are, the hand= lines become one
+        self.put("ui-settings.conf", self.HEADER + "autoConn=false\nhand=0\naudioVolume=0.60\nhand=1\nautoSwitchOnReverse=true")
+        st, _, j, _ = self.u.req("POST", "/api/driving-side", {"side": "lhd"})
+        self.assertEqual((st, j["saved"]), (200, "lhd"))
+        self.assertEqual(self.read("ui-settings.conf"), self.HEADER + "autoConn=false\naudioVolume=0.60\nautoSwitchOnReverse=true\nhand=0\n")
+        st, _, j, _ = self.u.req("POST", "/api/driving-side", {"side": "default"})
+        self.assertEqual((st, j["saved"]), (200, None))
+        self.assertEqual(self.read("ui-settings.conf"), self.HEADER + "autoConn=false\naudioVolume=0.60\nautoSwitchOnReverse=true\n")
+        self.assertEqual(self.files(), ["ui-settings.conf"], "no .new left")
+        # what is saved is read as carplay-config.sh reads it: the last valid line
+        for text, saved in (("hand=1\nhand=x\n", "rhd"), ("hand=0\nhand=1 \n", "lhd"), ("hand=2\n", None), ("HAND=1\n", None),
+                            ("hand=1\r\n", None), ("x" * 1100 + "\nhand=1\n", None)):
+            self.put("ui-settings.conf", text)
+            self.assertEqual(self.u.req("GET", "/api/driving-side")[2]["saved"], saved, text[:20])
+
+    def test_driving_side_refusals(self):
+        self.u.pair()
+        for bad in ({"side": "left"}, {"side": "RHD"}, {"side": ""}, {"side": 1}, {"hand": "rhd"}, {"side": "rhd\n"}):
+            st, _, j, _ = self.u.req("POST", "/api/driving-side", bad)
+            self.assertEqual(st, 400, bad)
+            self.assertIn("error", j)
+        self.assertEqual(self.files(), [])
+        # a directory in the file's place: refused, not replaced
+        os.makedirs(self.path("ui-settings.conf"))
+        self.assertEqual(self.u.req("POST", "/api/driving-side", {"side": "rhd"})[0], 409)
+        os.rmdir(self.path("ui-settings.conf"))
+        # a file too long for anyone to read is replaced by a fresh one
+        self.put("ui-settings.conf", "autoConn=false\n" * 100)
+        self.assertEqual(self.u.req("POST", "/api/driving-side", {"side": "rhd"})[0], 200)
+        self.assertEqual(self.read("ui-settings.conf"), self.HEADER + "hand=1\n")
+        # nearly full: one more line would pass 1024 bytes
+        self.put("ui-settings.conf", "#" * 1020 + "\n")
+        self.assertEqual(self.u.req("POST", "/api/driving-side", {"side": "rhd"})[0], 409)
+        # a link where the new file goes is not written through
+        target = os.path.join(self.u.dir, "elsewhere")
+        os.remove(self.path("ui-settings.conf"))
+        os.symlink(target, self.path("ui-settings.conf.new"))
+        self.assertEqual(self.u.req("POST", "/api/driving-side", {"side": "lhd"})[0], 200)
+        self.assertFalse(os.path.exists(target))
+        self.assertFalse(os.path.islink(self.path("ui-settings.conf")))
+
+    def test_button_name_and_pictures(self):
+        self.u.pair()
+        st, _, j, _ = self.u.req("GET", "/api/carplay-brand")
+        self.assertEqual(st, 200)
+        self.assertEqual((j["label"], j["icons"], j["default_label"], j["label_max"], j["icon_max_bytes"], j["sizes"]),
+                         (None, False, "OpenP2000", 20, 24576, [120, 180, 256]))
+        self.assertNotIn("icon120", j)
+        st, _, j, _ = self.u.req("POST", "/api/carplay-brand", {"label": "My car"})
+        self.assertEqual((st, j["label"], j["icons"]), (200, "My car", False), j)
+        self.assertEqual(self.read("carplay-label.conf"), "label=My car\n")
+        p = self.pics()
+        st, _, j, _ = self.u.req("POST", "/api/carplay-brand", {"icons": dict((str(n), self.b64(d)) for n, d in p.items())})
+        self.assertEqual((st, j["label"], j["icons"]), (200, "My car", True), j)
+        for n, d in p.items():
+            self.assertEqual(self.read("carplay-icon-%d.png" % n, "rb"), d)
+        self.assertEqual(j["icon120"], self.b64(p[120]))
+        # the name alone back to the default; then the pictures
+        self.assertEqual(self.u.req("POST", "/api/carplay-brand", {"label": ""})[2]["label"], None)
+        self.assertFalse(os.path.exists(self.path("carplay-label.conf")))
+        self.assertEqual(self.u.req("POST", "/api/carplay-brand", {"icons": None})[2]["icons"], False)
+        self.assertEqual(self.files(), [])
+        # both, then reset
+        body = {"label": "It's (my) car: 1&2?", "icons": dict((str(n), self.b64(d)) for n, d in p.items())}
+        self.assertEqual(self.u.req("POST", "/api/carplay-brand", body)[0], 200)
+        self.assertEqual(len(self.files()), 4)
+        st, _, j, _ = self.u.req("POST", "/api/carplay-brand", {"reset": True})
+        self.assertEqual((st, j["label"], j["icons"]), (200, None, False))
+        self.assertEqual(self.files(), [])
+
+    def test_button_refusals_write_nothing(self):
+        self.u.pair()
+        p = self.pics()
+        good = dict((str(n), self.b64(d)) for n, d in p.items())
+        big = p[256] + b"\0" * (24577 - len(p[256]))
+        for bad in ({}, {"label": "x" * 21}, {"label": " lead"}, {"label": "trail "}, {"label": 'a"b'}, {"label": "a\\b"},
+                    {"label": "<b>"}, {"label": "caf\u00e9"}, {"label": "tab\there"}, {"label": 5}, {"label": None},
+                    {"label": "ok", "icons": dict(good, **{"180": good["120"]})},
+                    {"icons": {"120": good["120"], "180": good["180"]}},
+                    {"icons": dict(good, **{"256": "not base64!"})},
+                    {"icons": dict(good, **{"256": good["256"][:-1]})},
+                    {"icons": dict(good, **{"256": "=" + good["256"][1:]})},
+                    {"icons": dict(good, **{"256": self.b64(big)})},
+                    {"icons": dict(good, **{"120": self.b64(b"GIF89a" + b"x" * 100)})},
+                    {"icons": dict(good, **{"120": self.b64(p[120][:30])})},
+                    {"icons": "yes"}, {"icons": [good["120"]]},
+                    {"reset": False}, {"reset": True, "label": "x"}):
+            st, _, j, _ = self.u.req("POST", "/api/carplay-brand", bad)
+            self.assertEqual(st, 400, str(bad)[:80])
+            self.assertIn("error", j)
+            self.assertEqual(self.files(), [], str(bad)[:80])
+        # the names the boot script takes are taken here too
+        for name in ("A", "12345678901234567890", "a-b_c.d,e+f!", "My BMW"):
+            self.assertEqual(self.u.req("POST", "/api/carplay-brand", {"label": name})[0], 200, name)
+
+    def test_body_limit_is_raised_for_this_route_only(self):
+        self.u.pair()
+        h = {"Content-Type": "application/json", "X-CSRF-Token": self.u.csrf}
+        self.assertEqual(self.u.req("POST", "/api/carplay-brand", raw_body="{" + " " * 99000 + "}", headers=h)[0], 400)
+        self.assertEqual(self.u.req("POST", "/api/carplay-brand", raw_body="{" + " " * 110000 + "}", headers=h)[0], 413)
+        self.assertEqual(self.u.req("POST", "/api/driving-side", raw_body="{" + " " * 9000 + "}", headers=h)[0], 413)
+        self.assertEqual(self.u.req("POST", "/api/wifi-country", raw_body="{" + " " * 9000 + "}", headers=h)[0], 413)
+        # three pictures at the limit fit
+        pics = {}
+        for n in (120, 180, 256):
+            d = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR" + struct.pack(">II", n, n) + b"\x08\x06\0\0\0"
+            pics[str(n)] = self.b64(d + os.urandom(24576 - len(d)))
+        st, _, j, _ = self.u.req("POST", "/api/carplay-brand", {"label": "Twenty characters ok", "icons": pics})
+        self.assertEqual((st, j.get("icons")), (200, True), j)
+        self.assertIsNone(self.u.proc.poll(), "the server is still running")
+
+    def test_page_says_when_it_applies(self):
+        page = self.u.req("GET", "/")[3].decode()
+        for text in ("Driving side", "CarPlay button", "it applies at the next start of the unit",
+                     "Settings &gt; CarPlay &gt; Driving side changes it at once", "OpenP2000 comes with no car maker's logo"):
+            self.assertIn(text, page)
+        self.assertNotIn("certified", page.lower())
+
+    def test_carplay_config_reads_what_was_saved(self):
+        """end to end, offline: the files written here, then rootfs/outer/carplay-config.sh on them"""
+        self.u.pair()
+        p = self.pics()
+        self.put("ui-settings.conf", self.HEADER + "autoConn=false\n")
+        self.assertEqual(self.u.req("POST", "/api/driving-side", {"side": "lhd"})[0], 200)
+        body = {"label": "My car", "icons": dict((str(n), self.b64(d)) for n, d in p.items())}
+        self.assertEqual(self.u.req("POST", "/api/carplay-brand", body)[0], 200)
+        cc = os.path.join(TOP, "..", "rootfs/outer/carplay-config.sh")
+        ap = os.path.join(self.u.dir, "hostapd.conf")
+        with open(ap, "w") as f:
+            f.write("ssid=x\nhw_mode=a\nchannel=36\ncountry_code=AU\nwpa_passphrase=made-up-test-value\n")
+        out = os.path.join(self.u.dir, "config.json")
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOSTAPD_CONFS": ap, "OUT": out, "CP_HAND": "rhd",
+               "UI_SETTINGS": self.path("ui-settings.conf"), "UI_SETTINGS_LOG": os.path.join(self.u.dir, "ui.log"),
+               "CARPLAY_BUTTON_DIR": self.path("")}
+        r = subprocess.run(["sh", cc], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(out) as f:
+            c = json.load(f)
+        import base64
+        self.assertEqual((c["hand"], c["autoConn"], c["oemName"]), (0, False, "My car"))
+        for n, d in p.items():
+            self.assertEqual(base64.b64decode(c["carplayIcon%d" % n]), d)
+        self.assertNotIn("made-up-test-value", r.stderr + r.stdout)
+        # back to the defaults: the stick's CP_HAND and LIVI's own name and picture
+        self.assertEqual(self.u.req("POST", "/api/driving-side", {"side": "default"})[0], 200)
+        self.assertEqual(self.u.req("POST", "/api/carplay-brand", {"reset": True})[0], 200)
+        r = subprocess.run(["sh", cc], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(out) as f:
+            c = json.load(f)
+        self.assertEqual(c["hand"], 1)
+        self.assertFalse(any(k == "oemName" or k.startswith("carplayIcon") for k in c))
 
 
 if __name__ == "__main__":

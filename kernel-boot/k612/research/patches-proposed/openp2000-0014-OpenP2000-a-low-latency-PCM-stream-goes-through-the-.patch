@@ -1,0 +1,189 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 12:51:42 +1100
+Subject: [PATCH 14/16] OpenP2000: a low-latency PCM stream goes through the
+ RTP jitter buffer (rtpL16depay) like Opus
+
+Wired CarPlay sends Siri, calls and prompts as 16-bit PCM (format 0x40, 24 kHz
+mono, audioLatencyMs 32; Wi-Fi uses Opus 24 kHz, 80 ms). The PCM path had no
+jitter buffer: packets were stamped on arrival and played at once. Over the
+userspace NCM bridge they arrive in bursts, the output ran dry and a Siri answer
+was cut or silent (car, 2026-12-16). Now the whole RTP packet goes to
+rtpjitterbuffer ! rtpL16depay and the sink syncs as for Opus; buffered PCM is
+unchanged. LIVI_AUDIO_PCM_JITTER=0 keeps the earlier path.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ native/crates/livi-audio/src/player.rs | 81 ++++++++++++++++++++++++--
+ 1 file changed, 75 insertions(+), 6 deletions(-)
+
+diff --git a/native/crates/livi-audio/src/player.rs b/native/crates/livi-audio/src/player.rs
+index 29a5212a..f0db5c98 100644
+--- a/native/crates/livi-audio/src/player.rs
++++ b/native/crates/livi-audio/src/player.rs
+@@ -90,6 +90,29 @@ fn jitter_ms(latency_ms: u32) -> u32 {
+     latency_ms.max(JITTER_MIN_MS)
+ }
+ 
++/// OpenP2000: a low-latency 16-bit PCM stream goes through the RTP jitter buffer
++/// (`rtpL16depay`) like Opus instead of straight to the converter. CarPlay over
++/// the cable sends Siri, calls and prompts as PCM with `audioLatencyMs` 32; its
++/// packets come through the USB network in bursts, and stamped on arrival with no
++/// buffer the output ran dry and a Siri answer was cut or silent (car, wired,
++/// 2026-12-16). `LIVI_AUDIO_PCM_JITTER=0` keeps the earlier direct path.
++fn pcm_through_jitter(cfg: &Config) -> bool {
++    pcm_jitter_with(cfg, std::env::var("LIVI_AUDIO_PCM_JITTER").ok().as_deref())
++}
++
++fn pcm_jitter_with(cfg: &Config, wanted: Option<&str>) -> bool {
++    cfg.realtime && cfg.codec == Codec::Pcm && wanted.is_none_or(|v| v.trim() != "0")
++}
++
++/// RTP caps of 16-bit big-endian PCM (RFC 3551 L16) for `rtpL16depay`.
++fn l16_rtp_caps(payload_type: u8, clock_rate: u32, channels: u8) -> String {
++    format!(
++        "application/x-rtp,media=(string)audio,clock-rate=(int){clock_rate},\
++         encoding-name=(string)L16,encoding-params=(string){channels},\
++         channels=(int){channels},payload=(int){payload_type}"
++    )
++}
++
+ fn target_ms(cfg: &Config) -> Option<u32> {
+     if cfg.realtime || cfg.paced {
+         return Some(cfg.latency_ms);
+@@ -199,7 +222,7 @@ fn nudge(buffer: gst::Buffer, step: i32) -> gst::Buffer {
+ /// choppy. With `sync=true` the base sink realigns to the clock after a gap
+ /// and every buffer that arrives is played.
+ fn syncs_in_sink(cfg: &Config) -> bool {
+-    cfg.realtime && matches!(cfg.codec, Codec::Opus | Codec::AacLc)
++    cfg.realtime && (matches!(cfg.codec, Codec::Opus | Codec::AacLc) || pcm_through_jitter(cfg))
+ }
+ 
+ fn sink_chain(cfg: &Config) -> String {
+@@ -335,7 +358,12 @@ fn desc_bounded(
+     aac: Option<&str>,
+     bound: Option<u32>,
+ ) -> String {
+-    let head = match decoder_chain(cfg.codec, aac) {
++    let chain = if pcm_through_jitter(cfg) {
++        Some("rtpjitterbuffer latency={latency} ! rtpL16depay".to_string())
++    } else {
++        decoder_chain(cfg.codec, aac)
++    };
++    let head = match chain {
+         Some(chain) => {
+             let chain = chain
+                 .replace("{latency}", &jitter_latency_ms(cfg).to_string())
+@@ -417,6 +445,8 @@ pub struct Player {
+     quiet: Option<Arc<Mutex<Quiet>>>,
+     /// Opus only: factor bringing the sender's RTP timestamps to 48 kHz.
+     timestamp_scale: u32,
++    /// The stream's RTP packets go in whole (see `pcm_through_jitter`).
++    rtp_pcm: bool,
+     pushed: AtomicU64,
+     label: String,
+     /// Set for an output that is kept running after its stream ends, for the
+@@ -826,6 +856,9 @@ impl Player {
+                 OPUS_RTP_CLOCK_RATE,
+                 cfg.channels,
+             ),
++            Codec::Pcm if pcm_through_jitter(cfg) => {
++                l16_rtp_caps(cfg.payload_type, cfg.clock_rate, cfg.channels)
++            }
+             _ => rtp_caps(cfg.codec, cfg.payload_type, cfg.clock_rate, cfg.channels),
+         };
+         let caps = if opus_stays_mono(cfg, &sink_caps_from_env()) {
+@@ -1054,6 +1087,7 @@ impl Player {
+             eq,
+             quiet,
+             timestamp_scale,
++            rtp_pcm: pcm_through_jitter(cfg),
+             pushed: AtomicU64::new(0),
+             label: cfg.label.clone(),
+             warm_key,
+@@ -1119,6 +1153,7 @@ impl Player {
+                 packet
+             }
+             Codec::AacRaw => rtp.to_vec(),
++            Codec::Pcm if self.rtp_pcm => rtp.to_vec(),
+             Codec::Pcm | Codec::PcmLe | Codec::Pcm24 | Codec::Alac | Codec::Alac24 => {
+                 rtp[RTP_HEADER_LEN.min(rtp.len())..].to_vec()
+             }
+@@ -1291,6 +1326,7 @@ impl Drop for Player {
+                 eq: self.eq.clone(),
+                 quiet: self.quiet.clone(),
+                 timestamp_scale: self.timestamp_scale,
++                rtp_pcm: self.rtp_pcm,
+                 pushed: AtomicU64::new(0),
+                 label: std::mem::take(&mut self.label),
+                 warm_key: Some(key),
+@@ -1483,8 +1519,9 @@ mod tests {
+         let realtime = sink_chain(&cfg(Codec::Opus, true));
+         assert!(realtime.contains("sync=true"), "{realtime}");
+         assert!(!realtime.contains("buffer-time"), "{realtime}");
++        // A low-latency PCM stream comes through the jitter buffer and syncs there too.
+         let pcm_call = sink_chain(&cfg(Codec::Pcm, true));
+-        assert!(pcm_call.contains("sync=false"), "{pcm_call}");
++        assert!(pcm_call.contains("sync=true"), "{pcm_call}");
+     }
+ 
+     #[test]
+@@ -1496,7 +1533,9 @@ mod tests {
+         assert!(media.contains("clocksync sync=true"), "{media}");
+         assert!(media.contains("sync=false buffer-time=300000"), "{media}");
+         let call = pipeline_desc(&cfg(Codec::Pcm, true));
+-        assert!(call.contains("clocksync sync=true"), "{call}");
++        assert!(!call.contains("clocksync"), "{call}");
++        let pcm_media = pipeline_desc(&cfg(Codec::Pcm, false));
++        assert!(pcm_media.contains("clocksync sync=true"), "{pcm_media}");
+     }
+ 
+     #[test]
+@@ -1688,7 +1727,7 @@ mod tests {
+             "{bounded}"
+         );
+         assert_eq!(bounded.matches(" ! ").count(), bounded.matches('!').count());
+-        // A PCM call has no jitter buffer; only its queue is bounded.
++        // A low-latency PCM stream gets the bounded jitter buffer as well.
+         let pcm = desc_bounded(
+             &cfg(Codec::Pcm, true),
+             SINK_CAPS,
+@@ -1697,7 +1736,37 @@ mod tests {
+             Some(80),
+         );
+         assert!(pcm.contains("leaky=downstream"), "{pcm}");
+-        assert!(!pcm.contains("rtpjitterbuffer"), "{pcm}");
++        assert!(
++            pcm.contains("rtpjitterbuffer drop-on-latency=true latency="),
++            "{pcm}"
++        );
++        // Buffered PCM (not low latency) still has none.
++        let buffered = desc_bounded(
++            &cfg(Codec::Pcm, false),
++            SINK_CAPS,
++            "audioresample",
++            None,
++            None,
++        );
++        assert!(!buffered.contains("rtpjitterbuffer"), "{buffered}");
++    }
++
++    #[test]
++    fn low_latency_pcm_is_depayed_as_l16_after_the_jitter_buffer() {
++        let call = cfg(Codec::Pcm, true);
++        let e = elements(&pipeline_desc(&call));
++        assert_eq!(e[1], "rtpjitterbuffer");
++        assert_eq!(e[2], "rtpL16depay");
++        assert!(pcm_jitter_with(&call, None));
++        assert!(!pcm_jitter_with(&call, Some("0")));
++        assert!(!pcm_jitter_with(&cfg(Codec::Pcm, false), None));
++        assert!(!pcm_jitter_with(&cfg(Codec::PcmLe, true), None));
++        ensure_init();
++        let caps = l16_rtp_caps(100, 24000, 1);
++        assert!(caps.contains("encoding-name=(string)L16"), "{caps}");
++        assert!(caps.contains("clock-rate=(int)24000"), "{caps}");
++        assert!(caps.contains("channels=(int)1"), "{caps}");
++        assert!(gst::Caps::from_str(&caps).is_ok(), "{caps}");
+     }
+ 
+     #[test]

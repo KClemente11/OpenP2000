@@ -98,7 +98,7 @@ To make a stick from a release, see [INSTALL.md](INSTALL.md).
 
 1. **tests** (`ubuntu-latest`): the Python unit tests, `make -C
    kernel-boot/k612/webui test`, and the offline shell suites that need no
-   build image (install `init`, `bootlog`, `wifi`, `nand`, `autostart`; the
+   build image (install `init`, `bootlog`, `wifi`, `nand`, `wifi-country`, `autostart`; the
    initramfs `autostart`; the root's web service, web outside the root and
    CarPlay config tests; the call-audio settings test). A shell suite that
    fails is run once more; passing on the second try counts, with a warning

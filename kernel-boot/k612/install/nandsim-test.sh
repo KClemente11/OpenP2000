@@ -309,8 +309,8 @@ cmp -s $C/hostkey /expect/hostkey && cmp -s $C/owner.credential $cred && cmp -s 
 	cmp -s $C/dropbear /expect/dropbear && cmp -s $C/udhcpd.conf /expect/udhcpd.conf && [ ! -e $C/seed ] &&
 	R "host key, credential ($what), owner + image keys, Dropbear, DHCP as on the flash; no seed"
 [ "$(sed -n "s/^wpa_passphrase=//p" $C/hostapd.conf)" = "$(cat /expect/pass)" ] && grep -qx ssid=carplay_12ab $C/hostapd.conf &&
-	grep -qx hw_mode=a $C/hostapd.conf && grep -qx channel=36 $C/hostapd.conf && [ "$(cat $C/wlan0.addr)" = "192.168.43.1 255.255.255.0" ] &&
-	R "hostapd.conf: the template passphrase, ssid carplay_12ab, 5 GHz channel 36; wlan0.addr 192.168.43.1"
+	grep -qx hw_mode=g $C/hostapd.conf && grep -qx channel=6 $C/hostapd.conf && [ "$(cat $C/wlan0.addr)" = "192.168.43.1 255.255.255.0" ] &&
+	R "hostapd.conf: the template passphrase, ssid carplay_12ab, 2.4 GHz channel 6 (no country set); wlan0.addr 192.168.43.1"
 [ "$(grep -c " ubifs " /proc/mounts)" = 0 ] && [ ! -e /run/p2000-flash ] && [ ! -e /carry.flash ] && R "nothing left mounted, no work directory"
 # attempts to write: a read-write mount, then a write and a read-write remount on a read-only mount, then the MTD
 mkdir -p /y /z
@@ -391,7 +391,7 @@ else
 		cmp -s $C/dropbear /expect/dropbear && cmp -s $C/udhcpd.conf /expect/udhcpd.conf && [ ! -e $C/seed ] &&
 		R "host key, credential, owner keys from userdata; Dropbear, DHCP from the copy in our root image; no seed"
 	[ "$(sed -n "s/^wpa_passphrase=//p" $C/hostapd.conf)" = "$(cat /expect/pass)" ] && grep -qx ssid=carplay_12ab $C/hostapd.conf &&
-		grep -qx channel=36 $C/hostapd.conf && R "hostapd.conf: the template passphrase (from our root image), ssid carplay_12ab, 5 GHz channel 36"
+		grep -qx channel=6 $C/hostapd.conf && R "hostapd.conf: the template passphrase (from our root image), ssid carplay_12ab, 2.4 GHz channel 6 (no country set)"
 fi
 [ "$(grep -c " ubifs " /proc/mounts)" = 0 ] && [ ! -e /run/p2000-flash ] && [ ! -e /carry.flash ] && R "nothing UBIFS left mounted, no work directory"
 dd if=/dev/zero of=/dev/ubiblock0_0 bs=512 count=1 conv=notrunc 2>/dev/null && R "WRITE ubiblock ACCEPTED" || R "write ubiblock refused"

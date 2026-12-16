@@ -98,29 +98,39 @@ loss during a flash has not been tested.
 
 ## Radio
 
-- The unit is a Wi-Fi access point and a Bluetooth device. The release
-  images set the Wi-Fi country to **Australia** and run the access point on
-  5 GHz, channel 36, 20 MHz wide. The country is fixed when the image is
-  built; there is no setting for it on the unit yet.
-- Radio rules differ between countries, also for 5 GHz Wi-Fi inside a car.
-  What I found (not legal advice; check your own country's rules):
-  - **Canada:** this band (5150–5250 MHz) is indoor only, and the one
-    vehicle exception is for equipment the car maker installs. An
-    aftermarket unit running these images in a car does not meet that.
-  - **European Union**, and probably the UK and Japan: allowed inside road
-    vehicles, but at a much lower power (40 mW) than the general limit.
-    The images do not lower the power for this, and the unit's output has
-    not been measured.
-  - **United States, Australia, New Zealand:** allowed inside a car.
-  - **2.4 GHz** (channels 1, 6 or 11, at most 100 mW) is allowed in a car
-    in all of these, but the images do not use it today.
-
-  Outside Australia the fixed setting may not match your local rules, and
-  you, as the person operating the unit, are responsible for that.
-- If you build your own image ([BUILDING.md](BUILDING.md)) you can set your
-  country: it is `cfg80211.ieee80211_regdom` in the kernel command line in
-  `kernel-boot/k612/install/nand.fragment`. No country other than Australia
-  has been tried.
+- The unit is a Wi-Fi access point and a Bluetooth device. Without a country
+  chosen, the access point runs on **2.4 GHz, channel 6, 20 MHz wide**, in
+  the worldwide radio domain. 2.4 GHz is allowed inside a car in every
+  market I checked (EU, UK, US, Canada, Australia, New Zealand, Japan).
+  Wireless CarPlay works on 2.4 GHz without any setup.
+- **Set your country** in the setup the screen shows at the first start
+  (**Settings > System > Setup** runs it again), or in the web interface
+  (**Wi-Fi** page). From the web page it takes effect at the next start of
+  the unit; from the setup at once if no phone is on the Wi-Fi, otherwise at
+  the next start. Both show what the unit will do for each country. Choosing the country where the car is
+  driven is your responsibility.
+- What the unit does in each country (from the in-car table
+  `kernel-boot/k612/install/wifi-country.tab`, each row with its source; not
+  legal advice, check your own country's rules):
+  - **Australia, New Zealand, United States:** 5 GHz channel 36, 20 MHz.
+    Allowed inside a car there.
+  - **European Union, Iceland, Liechtenstein, Norway**, and probably the UK,
+    Switzerland and Japan: 2.4 GHz channel 6. 5 GHz in a car is allowed
+    there only up to 40 mW. The unit's Wi-Fi driver (`rtw88`) ignores
+    Linux's transmit power setting, so OpenP2000 cannot hold that limit and
+    does not use 5 GHz there.
+  - **Canada:** 2.4 GHz channel 6. 5150–5250 MHz is indoor only, and the one
+    vehicle exception is for equipment the car maker installs.
+  - **Any other country**, or none chosen: 2.4 GHz channel 6, with no country
+    code.
+- The power is the Wi-Fi driver's own: its calibration and the chip maker's
+  limit tables for the country. OpenP2000 sets no power limit of its own.
+- Release 0.3.0 and earlier images were fixed to Australia (5 GHz channel
+  36). Images from this change on start in the worldwide domain instead; a
+  unit updated from 0.3.0 runs on 2.4 GHz until a country is chosen.
+- The 2.4 GHz default and the country setting are **built, not yet confirmed
+  on the car**: offline tests only so far. Only Australia on 5 GHz channel
+  36 has run on a car (with the earlier fixed setting).
 - I have not had the unit's radio output measured under OpenP2000 in any
   country. The original system ran its access point on 2.4 GHz.
 

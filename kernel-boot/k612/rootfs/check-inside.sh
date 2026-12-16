@@ -214,20 +214,23 @@ $C status > /tmp/cp-status0.out 2>&1 && grep -q 'livi-core: not running' /tmp/cp
 $C start > /tmp/cp-nocfg.out 2>&1 && bad "start without a config accepted" || { grep -q 'no /tmp/fakecfg/config.json' /tmp/cp-nocfg.out && ok "start refuses without the config" || { cat /tmp/cp-nocfg.out; bad "start without config: message"; }; }
 pgrep -x livi-core > /dev/null && bad "livi-core started without a config" || ok "nothing started without a config"
 echo '{"carName":"test","wifiPassword":"x"}' > /tmp/fakecfg/config.json
-printf '# comment\nGST_DEBUG=2\nnot a pair\nLIVI_AUDIO_REALTIME_SINK_ARGS=buffer-time=200000\n' > /tmp/fakecarplay.env
+printf '# comment\nGST_DEBUG=2\nnot a pair\nLIVI_AUDIO_REALTIME_SINK_ARGS=buffer-time=200000\nLIVI_UPLINK_PREWARM=0\n' > /tmp/fakecarplay.env
 mkfifo /tmp/fakekeys
 $C start > /tmp/cp-start.out 2>&1 && ok "start with a config (fake binaries)" || { cat /tmp/cp-start.out; bad "start"; }
 for b in livi-core openp2000-keys; do pgrep -x $b > /dev/null && ok "$b running after start" || { cat /tmp/cp-start.out; bad "$b not running"; }; done
 sleep 1
 for v in HOME=/root XDG_RUNTIME_DIR=/run/user/0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus LIVI_HELPER_BIN=/tmp/fakeapp/livi-helperd \
 	LIVI_GST_HOST_BIN=/tmp/fakeapp/livi-gst-host LIVI_NO_COMPOSITOR=1 LIVI_NO_UI=1 LIVI_GST_SINK=arkfb LIVI_ARKFB_DEVICE=/dev/fb4 \
-	LIVI_AA_WIRELESS=0 LIVI_CP_WIRED=0 LIVI_AA_USB=0 GST_DEBUG=2 LIVI_AUDIO_REALTIME_SINK_ARGS=buffer-time=200000; do
+	LIVI_AA_WIRELESS=0 LIVI_CP_WIRED=1 LIVI_AA_USB=0 GST_DEBUG=2 LIVI_AUDIO_REALTIME_SINK_ARGS=buffer-time=200000; do
 	grep -qx "$v" /tmp/fake-livi-core.env && ok "core environment $v" || bad "core environment lacks $v"
 done
 grep -q 'ignoring a line' /tmp/cp-start.out && ok "env file: malformed line ignored" || bad "env file: malformed line not reported"
+grep -qx 'LIVI_UPLINK_PREWARM=0' /tmp/fake-livi-core.env && ! grep -qx 'LIVI_UPLINK_PREWARM=1' /tmp/fake-livi-core.env &&
+	ok "env file: a line turns a launcher default off (LIVI_UPLINK_PREWARM=0)" || bad "env file: LIVI_UPLINK_PREWARM=0 did not override the default"
 grep -qx 'LIVI_DONGLE=0' /tmp/fake-livi-core.env && ok "core environment LIVI_DONGLE=0 (no dongle watcher)" || bad "core environment lacks LIVI_DONGLE=0"
 for v in LIVI_HELPER_FIRST=1 LIVI_WIFI_AP_EXTERNAL=1 LIVI_BT_PAGE_AT_ONCE=1 LIVI_LOG_UPTIME=1 LIVI_AUDIO_DEVICE_MONITOR_DELAY_S=60 LIVI_WIREPLUMBER_ROLES_SHIPPED=1 \
-	TOKIO_WORKER_THREADS=2 LIVI_UPDATE=0 \
+	TOKIO_WORKER_THREADS=2 LIVI_UPDATE=0 LIVI_AUDIO_REALTIME_MAX_DELAY_MS=120 LIVI_UPLINK_MAX_DELAY_MS=200 \
+	LIVI_AUDIO_WARM_MAX=3 LIVI_AUDIO_WARM_ACROSS_TYPES=1 \
 	'LIVI_GST_CODECS={"h264":{"hw":true,"sw":true},"h265":{"hw":false,"sw":false},"vp9":{"hw":false,"sw":false},"av1":{"hw":false,"sw":false}}'; do
 	grep -qxF "$v" /tmp/fake-livi-core.env && ok "core environment $v" || bad "core environment lacks $v"
 done

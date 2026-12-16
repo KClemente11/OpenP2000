@@ -15,7 +15,7 @@ docker run --rm -v "$PWD":/w:ro -v "$PWD/build/armv7":/out "$IMAGE" sh -euc '
 	cd /w
 	/opt/p2000-musl/bin/musl-gcc -static -Os -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Werror \
 		-ffunction-sections -fdata-sections -Wl,--gc-sections -fno-asynchronous-unwind-tables -fno-ident \
-		-Ibuild -Isrc -o /out/openp2000-webui src/webui.c src/util.c src/status.c src/core.c src/dsp.c src/mdns.c
+		-Ibuild -Isrc -o /out/openp2000-webui src/webui.c src/util.c src/status.c src/core.c src/dsp.c src/mdns.c src/wifi.c src/carplay.c
 	/opt/p2000-musl/bin/musl-gcc -static -Os -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Werror \
 		-ffunction-sections -fdata-sections -Wl,--gc-sections -fno-asynchronous-unwind-tables -fno-ident \
 		-o /out/openp2000-testsignal src/testsignal.c -lm

@@ -89,4 +89,10 @@ w("/tmp/openp2000-ui/log", "[ui] first frame at 4.21 s\n[ui] core connected (liv
 w("/newroot/tmp/livi-core.log", "[core] listening\n[core] openp2000-ui connected\n[cp] access point up\n")
 w("/dev/kmsg", "6,1,0,-;Booting Linux on physical CPU 0x0\n6,2,1520,-;Linux version 6.12.21-p2000\n"
   "4,300,4021000,-;rtw88: wlan0 ready\n")
+# the Wi-Fi country (research/wifi-country-20261212.md): the initramfs's in-car table (the
+# repository's own file), what the access point runs (no country chosen), no saved choice
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../install/wifi-country.tab")) as f:
+    w("/lib/p2000/wifi-country.tab", f.read())
+w("/run/p2000-ap.info", "country=00\nband=2.4\nchannel=6\n")
+mkdir("/newroot/var/lib")
 print(d)

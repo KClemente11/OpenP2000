@@ -1,0 +1,758 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 07:43:17 +1100
+Subject: [PATCH 10/16] OpenP2000: wired CarPlay arbitration and a bulk-only
+ NCM bridge
+
+Bluetooth holds its CarPlayStartSession while a phone on the cable is still
+being set up for wired CarPlay (up to 20 s), and gives way when the cable
+claims the phone. A wired session holds its start while the phone already
+runs a wireless session and sends it when that session's tunnel ends.
+Starts asked for again are capped at three per session.
+
+The userspace NCM bridge no longer submits the interrupt notification
+endpoint (MUSB has no endpoint left for it: ENOSPC), keeps its bulk IN
+reads queued instead of cancelling one every 500 ms, and waits for a bulk
+OUT transfer without cancelling it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ native/crates/iap2-usbmux/src/ncm/mod.rs      |  75 +++---
+ .../crates/livi-helper-stack/src/bringup.rs   | 220 +++++++++++++++++-
+ .../crates/livi-helper-stack/src/livi_sock.rs |  21 +-
+ native/crates/livi-helper-stack/src/state.rs  |  98 ++++++++
+ .../crates/livi-helper-stack/tests/bringup.rs |   1 +
+ .../livi-helper-stack/tests/livi_sock.rs      |   1 +
+ native/crates/livi-helper/src/lib.rs          |   1 +
+ native/crates/livi-helper/src/wired.rs        |  30 ++-
+ 8 files changed, 410 insertions(+), 37 deletions(-)
+
+diff --git a/native/crates/iap2-usbmux/src/ncm/mod.rs b/native/crates/iap2-usbmux/src/ncm/mod.rs
+index d34e6157..5e1a000f 100644
+--- a/native/crates/iap2-usbmux/src/ncm/mod.rs
++++ b/native/crates/iap2-usbmux/src/ncm/mod.rs
+@@ -26,7 +26,7 @@ use std::time::Duration;
+ use nusb::descriptors::TransferType;
+ use nusb::descriptors::language_id::US_ENGLISH;
+ use nusb::transfer::{
+-    Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Interrupt, Out, Recipient, TransferError,
++    Buffer, Bulk, ControlIn, ControlOut, ControlType, In, Out, Recipient, TransferError,
+ };
+ use nusb::{Device, Endpoint, Interface, MaybeFuture};
+ 
+@@ -40,6 +40,7 @@ const CS_INTERFACE: u8 = 0x24;
+ const ETHERNET_FUNCTIONAL: u8 = 0x0f;
+ const FRAME_BUF: usize = 4096;
+ const USB_READ_BUF: usize = 32768;
++const READS_IN_FLIGHT: usize = 2;
+ const POLL: Duration = Duration::from_millis(500);
+ const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+ 
+@@ -73,14 +74,12 @@ impl NcmBridge {
+         let out = Arc::new(Sender {
+             ep: Mutex::new(usb.ep_out),
+             seq: AtomicU16::new(0),
++            run: run.clone(),
+         });
+-        let mut threads = vec![
++        let threads = vec![
+             spawn_from_phone(usb.ep_in, link.clone(), out.clone(), run.clone()),
+             spawn_to_phone(link, out, run.clone()),
+         ];
+-        if let Some(ep) = usb.ep_notify {
+-            threads.push(spawn_notifications(ep, run.clone()));
+-        }
+         Self {
+             ifname,
+             address: None,
+@@ -192,7 +191,6 @@ struct Usb {
+     control: Interface,
+     ep_in: Endpoint<Bulk, In>,
+     ep_out: Endpoint<Bulk, Out>,
+-    ep_notify: Option<Endpoint<Interrupt, In>>,
+ }
+ 
+ fn claim(device: &Device, number: u8) -> Result<Interface, Error> {
+@@ -225,14 +223,16 @@ fn open_usb(device: &Device, func: &NcmFunction) -> Result<Usb, Error> {
+     let ep_out = data
+         .endpoint::<Bulk, Out>(func.ep_out)
+         .map_err(Error::usb("NCM out endpoint"))?;
+-    let ep_notify = func
+-        .ep_notify
+-        .and_then(|a| control.endpoint::<Interrupt, In>(a).ok());
++    // The notification endpoint (link up, speed) is left alone: the bridge needs only the
++    // two bulk endpoints, and a host controller with few endpoints (MUSB gives every
++    // interrupt endpoint one of its own) may have none left for it.
++    if let Some(ep) = func.ep_notify {
++        println!("[ncm] notification endpoint 0x{ep:02x} not used, bulk endpoints only");
++    }
+     Ok(Usb {
+         control,
+         ep_in,
+         ep_out,
+-        ep_notify,
+     })
+ }
+ 
+@@ -291,32 +291,38 @@ fn ncm_setup(control: &Interface, iface: u8) {
+ struct Sender {
+     ep: Mutex<Endpoint<Bulk, Out>>,
+     seq: AtomicU16,
++    run: Arc<AtomicBool>,
+ }
+ 
+ impl Sender {
++    /// Sends one frame and waits for it without a timeout that cancels it: cancelling a
++    /// bulk transfer the controller has started is what upsets the MUSB host
++    /// (`Could not flush host TX fifo`). The wait ends when the bridge stops.
+     fn send(&self, frame: &[u8]) -> Result<(), TransferError> {
+         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
+         let ntb = build_ntb(frame, seq);
+         let mut out = Buffer::new(ntb.len());
+         out.extend_from_slice(&ntb);
+-        self.ep
+-            .lock()
+-            .unwrap()
+-            .transfer_blocking(out, WRITE_TIMEOUT)
+-            .status
+-    }
+-}
+-
+-fn spawn_notifications(mut ep: Endpoint<Interrupt, In>, run: Arc<AtomicBool>) -> JoinHandle<()> {
+-    std::thread::spawn(move || {
+-        while run.load(Ordering::SeqCst) {
+-            let len = ep.max_packet_size().max(1);
+-            match ep.transfer_blocking(Buffer::new(len), POLL).status {
+-                Ok(()) | Err(TransferError::Cancelled) => {}
+-                Err(_) => return,
++        let mut ep = self.ep.lock().unwrap();
++        ep.submit(out);
++        let mut waited = Duration::ZERO;
++        loop {
++            if let Some(done) = ep.wait_next_complete(POLL) {
++                return done.status;
++            }
++            if !self.run.load(Ordering::SeqCst) {
++                ep.cancel_all();
++                return Err(TransferError::Cancelled);
++            }
++            waited += POLL;
++            if waited == WRITE_TIMEOUT {
++                eprintln!(
++                    "[ncm] the phone has not taken a frame for {} s, still waiting",
++                    WRITE_TIMEOUT.as_secs()
++                );
+             }
+         }
+-    })
++    }
+ }
+ 
+ fn spawn_from_phone(
+@@ -326,11 +332,20 @@ fn spawn_from_phone(
+     run: Arc<AtomicBool>,
+ ) -> JoinHandle<()> {
+     std::thread::spawn(move || {
++        // Reads stay queued; a quiet phone is waited for without cancelling them.
++        for _ in 0..READS_IN_FLIGHT {
++            ep_in.submit(Buffer::new(USB_READ_BUF));
++        }
+         while run.load(Ordering::SeqCst) {
+-            let completion = ep_in.transfer_blocking(Buffer::new(USB_READ_BUF), POLL);
++            let Some(completion) = ep_in.wait_next_complete(POLL) else {
++                continue;
++            };
+             match completion.status {
+                 Ok(()) => {}
+-                Err(TransferError::Cancelled) => continue,
++                Err(TransferError::Cancelled) => {
++                    ep_in.submit(Buffer::new(USB_READ_BUF));
++                    continue;
++                }
+                 Err(e) => {
+                     if run.load(Ordering::SeqCst) {
+                         eprintln!("[ncm] usb read ended: {e}");
+@@ -338,7 +353,9 @@ fn spawn_from_phone(
+                     return;
+                 }
+             }
+-            for frame in parse_ntb(&completion.buffer) {
++            let buffer = completion.buffer;
++            ep_in.submit(Buffer::new(USB_READ_BUF));
++            for frame in parse_ntb(&buffer) {
+                 match link.deliver(&frame) {
+                     Ok(None) => {}
+                     Ok(Some(answer)) => {
+diff --git a/native/crates/livi-helper-stack/src/bringup.rs b/native/crates/livi-helper-stack/src/bringup.rs
+index 796b7998..22fea456 100644
+--- a/native/crates/livi-helper-stack/src/bringup.rs
++++ b/native/crates/livi-helper-stack/src/bringup.rs
+@@ -46,6 +46,81 @@ pub struct CpConfig {
+     pub on_cable: Option<OnCable>,
+     pub start_again: Option<Arc<Notify>>,
+     pub theme: Option<Theme>,
++    pub arbiter: Option<Arbiter>,
++}
++
++/// Which transport starts CarPlay for a phone that is on the cable and on Bluetooth.
++/// Bluetooth holds its start while wired CarPlay is still being set up for a phone on the
++/// cable (the cable wins); the cable holds its start while the phone already runs a
++/// wireless session (the running session stays) and sends it once that session ends.
++#[derive(Clone)]
++pub struct Arbiter(pub Arc<crate::state::HelperState>);
++
++impl core::fmt::Debug for Arbiter {
++    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
++        f.write_str("Arbiter")
++    }
++}
++
++/// How long Bluetooth holds its start for a wired setup before it starts anyway.
++const CABLE_WAIT: Duration = Duration::from_secs(20);
++const CABLE_POLL: Duration = Duration::from_millis(250);
++/// Starts sent again at most per session, on top of the first: a phone that did not
++/// come after that many is not asked once a second until the cable goes.
++const RESTARTS: u32 = 3;
++
++#[derive(Debug, PartialEq, Eq)]
++enum Pick {
++    Start,
++    Cable(String),
++    Hold(String),
++}
++
++fn offered_phone(frame: &[u8]) -> Option<String> {
++    CarPlayAvailability::decode(frame)
++        .ok()?
++        .wireless_attributes?
++        .bluetooth_transport_identifier
++        .filter(|p| !p.is_empty())
++}
++
++async fn arbitrate(cp: &CpConfig, frame: &[u8]) -> Pick {
++    let Some(Arbiter(state)) = cp.arbiter.as_ref() else {
++        return Pick::Start;
++    };
++    let phone = offered_phone(frame).unwrap_or_default();
++    if cp.transport == Transport::Wired {
++        if state.wireless_active(&phone) {
++            println!(
++                "[cp] wired: {phone} already runs CarPlay over Wi-Fi; that session stays, the cable holds its start until it ends"
++            );
++            return Pick::Hold(phone);
++        }
++        println!("[cp] wired: the cable starts CarPlay for {phone} (no wireless session runs)");
++        return Pick::Start;
++    }
++    if !state.wired_setting_up() {
++        return Pick::Start;
++    }
++    println!("[cp] bt: a phone on the cable is being set up for wired CarPlay; {phone} waits for it");
++    let deadline = Instant::now() + CABLE_WAIT;
++    loop {
++        tokio::time::sleep(CABLE_POLL).await;
++        if let Some(phone) = on_cable(cp, frame) {
++            return Pick::Cable(phone);
++        }
++        if !state.wired_setting_up() {
++            println!("[cp] bt: wired CarPlay gave up or the cable went; {phone} starts over Wi-Fi");
++            return Pick::Start;
++        }
++        if Instant::now() >= deadline {
++            println!(
++                "[cp] bt: wired CarPlay still not up after {} s; {phone} starts over Wi-Fi",
++                CABLE_WAIT.as_secs()
++            );
++            return Pick::Start;
++        }
++    }
+ }
+ 
+ pub type AskOnAir = fn() -> Option<OnAir>;
+@@ -489,6 +564,9 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
+     let mut location_types = LocationTypes::default();
+     let mut status_wanted = false;
+     let mut offered = false;
++    let mut held: Option<String> = None;
++    let mut last_start = Instant::now();
++    let mut restarts = 0u32;
+     let mut phone_bt_mac: Option<String> = None;
+     let again = cp.start_again.clone();
+     loop {
+@@ -498,13 +576,35 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
+                 None => break,
+             },
+             _ = asked(again.as_deref()) => {
++                if let Some(phone) = held.as_deref() {
++                    if cp.arbiter.as_ref().is_some_and(|a| a.0.wireless_active(phone)) {
++                        println!("[cp] wired: {phone} still runs CarPlay over Wi-Fi, the start stays held");
++                        continue;
++                    }
++                    println!("[cp] wired: the wireless session of {phone} ended, the cable sends its start");
++                    held = None;
++                    if !send_start(&mut ch, &cp, None, mutual, &events, None).await {
++                        break;
++                    }
++                    (offered, last_start) = (true, Instant::now());
++                    continue;
++                }
+                 if !offered {
+                     continue;
+                 }
+-                println!("[cp] the phone hears the start once more");
++                if restarts >= RESTARTS {
++                    println!(
++                        "[cp] another start asked for {} ms after the last one; {restarts} sent again already, not sent",
++                        last_start.elapsed().as_millis()
++                    );
++                    continue;
++                }
++                restarts += 1;
++                println!("[cp] the phone hears the start once more ({restarts}/{RESTARTS})");
+                 if !send_start(&mut ch, &cp, None, mutual, &events, None).await {
+                     break;
+                 }
++                last_start = Instant::now();
+                 continue;
+             }
+             changed = vehicle.location.changed() => {
+@@ -593,6 +693,43 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
+                     println!("[cp] {phone} runs iAP2 over the cable, no start over Bluetooth");
+                     break;
+                 }
++                let skip = if held.is_some() {
++                    println!("[cp] the phone offers CarPlay again; the start stays held");
++                    true
++                } else if offered {
++                    let skip = restarts >= RESTARTS;
++                    if skip {
++                        println!(
++                            "[cp] the phone offers CarPlay again {} ms after the last start; {restarts} sent again already, not sent",
++                            last_start.elapsed().as_millis()
++                        );
++                    } else {
++                        restarts += 1;
++                    }
++                    skip
++                } else {
++                    match arbitrate(&cp, &frame).await {
++                        Pick::Start => false,
++                        Pick::Cable(phone) => {
++                            println!("[cp] {phone} came up on the cable while Bluetooth waited, no start over Bluetooth");
++                            break;
++                        }
++                        Pick::Hold(phone) => {
++                            held = Some(phone);
++                            true
++                        }
++                    }
++                };
++                if skip {
++                    if events
++                        .send(BringupEvent::Incoming { msg_id, frame })
++                        .await
++                        .is_err()
++                    {
++                        return;
++                    }
++                    continue;
++                }
+                 if cp.transport == Transport::Wired && cp.av_iface.is_none() {
+                     cp.av_iface = late_av_iface(&cp).await;
+                 }
+@@ -604,7 +741,7 @@ pub async fn run_accessory<C: ControlChannel, A: AsyncAuth>(
+                 if !send_start(&mut ch, &cp, live, mutual, &events, Some(&frame)).await {
+                     break;
+                 }
+-                offered = true;
++                (offered, last_start) = (true, Instant::now());
+             }
+             _ => {}
+         }
+@@ -830,9 +967,88 @@ mod tests {
+             on_cable: None,
+             start_again: None,
+             theme: None,
++            arbiter: None,
+         }
+     }
+ 
++    fn offered_by(phone: &str) -> Vec<u8> {
++        CarPlayAvailability {
++            wired_attributes: None,
++            wireless_attributes: Some(CarPlayAvailabilityWirelessAttributes {
++                available: Some(true),
++                bluetooth_transport_identifier: Some(phone.to_string()),
++            }),
++        }
++        .encode()
++    }
++
++    fn arbitrated(transport: Transport, state: &Arc<crate::state::HelperState>) -> CpConfig {
++        CpConfig {
++            transport,
++            arbiter: Some(Arbiter(state.clone())),
++            on_cable: Some(OnCable::dropping(state.clone(), |_| {})),
++            ..dongle_ap(|| None)
++        }
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn the_cable_holds_its_start_while_the_phone_runs_wireless() {
++        let state = Arc::new(crate::state::HelperState::default());
++        let cp = arbitrated(Transport::Wired, &state);
++        let offer = offered_by("0c:6a:c4:4e:f3:2a");
++        assert_eq!(arbitrate(&cp, &offer).await, Pick::Start);
++        state.wireless_up("0C:6A:C4:4E:F3:2A");
++        assert_eq!(
++            arbitrate(&cp, &offer).await,
++            Pick::Hold("0c:6a:c4:4e:f3:2a".into())
++        );
++        assert_eq!(arbitrate(&cp, &offered_by("aa:bb:cc:dd:ee:ff")).await, Pick::Start);
++        assert_eq!(arbitrate(&dongle_ap(|| None), &offer).await, Pick::Start);
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn bluetooth_waits_for_a_wired_setup_and_gives_way_when_it_comes_up() {
++        let state = Arc::new(crate::state::HelperState::default());
++        let cp = arbitrated(Transport::Wireless, &state);
++        let offer = offered_by("0c:6a:c4:4e:f3:2a");
++        assert_eq!(arbitrate(&cp, &offer).await, Pick::Start);
++
++        state.set_on_usb(["00008120".to_string()]);
++        let later = state.clone();
++        tokio::spawn(async move {
++            tokio::time::sleep(Duration::from_secs(5)).await;
++            later.carkit_started(Default::default());
++            let (restart, again) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
++            later.wired_started("00008120", restart, again);
++        });
++        assert_eq!(
++            arbitrate(&cp, &offer).await,
++            Pick::Cable("0c:6a:c4:4e:f3:2a".into())
++        );
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn bluetooth_starts_when_the_wired_setup_gives_up_or_takes_too_long() {
++        let state = Arc::new(crate::state::HelperState::default());
++        let cp = arbitrated(Transport::Wireless, &state);
++        let offer = offered_by("0c:6a:c4:4e:f3:2a");
++
++        state.set_on_usb(["00008120".to_string()]);
++        let later = state.clone();
++        tokio::spawn(async move {
++            tokio::time::sleep(Duration::from_secs(3)).await;
++            later.set_on_usb([]);
++        });
++        let begun = Instant::now();
++        assert_eq!(arbitrate(&cp, &offer).await, Pick::Start);
++        assert!(begun.elapsed() < CABLE_WAIT);
++
++        state.set_on_usb(["00008120".to_string()]);
++        let begun = Instant::now();
++        assert_eq!(arbitrate(&cp, &offer).await, Pick::Start);
++        assert!(begun.elapsed() >= CABLE_WAIT);
++    }
++
+     #[test]
+     fn a_bluetooth_session_gives_way_to_the_cable() {
+         let offer = |phone: Option<&str>| {
+diff --git a/native/crates/livi-helper-stack/src/livi_sock.rs b/native/crates/livi-helper-stack/src/livi_sock.rs
+index 431be882..cfce0a87 100644
+--- a/native/crates/livi-helper-stack/src/livi_sock.rs
++++ b/native/crates/livi-helper-stack/src/livi_sock.rs
+@@ -16,12 +16,11 @@ use iap2_link::LinkConfig;
+ use livi_core_proto::helper_events::{HelperKind, NowPlayingPatch};
+ use livi_core_proto::helper_requests::CpRequest;
+ 
+-use crate::bringup::{BringupEvent, CpConfig, run_accessory};
++use crate::bringup::{Arbiter, BringupEvent, CpConfig, run_accessory};
+ use crate::driver::{ArtworkRx, LinkChannel, spawn_link};
+ use crate::ident::Identity;
+ use crate::shared_sock::{action, bind, err_json, ok_json, read_line, reply, run_subscriber};
+ use crate::state::HelperState;
+-use crate::vehicle::VehicleFeed;
+ use crate::{AsyncAuth, BtError, events};
+ 
+ #[derive(Clone, Default)]
+@@ -143,6 +142,7 @@ where
+                 return Ok(());
+             }
+             println!("[cp-sock] tunnel up (cid={cid}, btMac={shown})");
++            let phone = bt_mac.clone().unwrap_or_default();
+             let bt_mac = match &bluez {
+                 Some(bluez) => Some(bluez.bt_mac),
+                 None => cfg.bt_mac_live.and_then(|ask| ask()),
+@@ -157,7 +157,7 @@ where
+                 },
+                 None => cfg,
+             };
+-            run_tunnel(stream, auth, cfg, bcast, cid, state.vehicle_feed());
++            run_tunnel(stream, auth, cfg, bcast, cid, state, phone);
+             return Ok(());
+         }
+         CpRequest::Certificate => {
+@@ -242,10 +242,12 @@ fn run_tunnel<A>(
+     cfg: LiviSockConfig,
+     bcast: Broadcaster,
+     cid: String,
+-    vehicle: VehicleFeed,
++    state: Arc<HelperState>,
++    phone: String,
+ ) where
+     A: AsyncAuth + Clone + Send + 'static,
+ {
++    let vehicle = state.vehicle_feed();
+     let Ok(std_stream) = stream.into_std() else {
+         return;
+     };
+@@ -266,7 +268,14 @@ fn run_tunnel<A>(
+                 .unwrap_or(base),
+             None => base,
+         };
++        // The tunnel runs inside a wireless CarPlay session: while it is up a cable
++        // plugged in for the same phone holds its start (see `bringup::Arbiter`).
++        state.wireless_up(&phone);
+         run_accessory(channel, auth, identity, cp, tx, vehicle).await;
++        state.wireless_down(&phone);
++        if !phone.is_empty() {
++            println!("[cp-sock] tunnel down (btMac={phone}), its wireless session ended");
++        }
+     });
+     let ident: SharedTag = Arc::new(Mutex::new(events::EventTag {
+         cid: (!cid.is_empty()).then_some(cid),
+@@ -298,6 +307,10 @@ pub fn run_bluetooth<A>(
+         return;
+     }
+     println!("[bt] phone connected mac={peer}");
++    let cp = CpConfig {
++        arbiter: Some(Arbiter(state.clone())),
++        ..cp
++    };
+     let (channel, art_rx) = link(LinkConfig {
+         max_outstanding: 4,
+         control_version: 2,
+diff --git a/native/crates/livi-helper-stack/src/state.rs b/native/crates/livi-helper-stack/src/state.rs
+index e0bca1b8..aa4cf408 100644
+--- a/native/crates/livi-helper-stack/src/state.rs
++++ b/native/crates/livi-helper-stack/src/state.rs
+@@ -18,6 +18,8 @@ pub struct HelperState {
+     vehicle: Vehicle,
+     wired: Mutex<HashMap<String, Wired>>,
+     redo: Mutex<HashSet<String>>,
++    on_usb: Mutex<HashSet<String>>,
++    wireless: Mutex<HashMap<String, usize>>,
+ }
+ 
+ struct Wired {
+@@ -83,6 +85,69 @@ impl HelperState {
+             .is_some()
+     }
+ 
++    /// The phones on the cable that wired CarPlay is still working on (usbmux, lockdown,
++    /// carkit). Bluetooth holds its start while one of them has no wired session yet.
++    pub fn set_on_usb(&self, serials: impl IntoIterator<Item = String>) {
++        *self.on_usb.lock().unwrap() = serials.into_iter().collect();
++    }
++
++    pub fn on_usb(&self) -> Vec<String> {
++        self.on_usb.lock().unwrap().iter().cloned().collect()
++    }
++
++    pub fn wired_setting_up(&self) -> bool {
++        let wired = self.wired.lock().unwrap();
++        self.on_usb
++            .lock()
++            .unwrap()
++            .iter()
++            .any(|serial| !wired.contains_key(serial))
++    }
++
++    /// A wireless CarPlay session runs for this phone (its iAP2 tunnel is up).
++    pub fn wireless_up(&self, bt_mac: &str) {
++        *self
++            .wireless
++            .lock()
++            .unwrap()
++            .entry(bt_mac.to_uppercase())
++            .or_default() += 1;
++    }
++
++    /// The phone's wireless session ended; wired sessions that held their start for it
++    /// are asked again.
++    pub fn wireless_down(&self, bt_mac: &str) {
++        let key = bt_mac.to_uppercase();
++        let last = {
++            let mut wireless = self.wireless.lock().unwrap();
++            match wireless.get_mut(&key) {
++                Some(n) if *n > 1 => {
++                    *n -= 1;
++                    false
++                }
++                Some(_) => {
++                    wireless.remove(&key);
++                    true
++                }
++                None => false,
++            }
++        };
++        if last {
++            for w in self.wired.lock().unwrap().values() {
++                w.again.notify_one();
++            }
++        }
++    }
++
++    pub fn wireless_active(&self, bt_mac: &str) -> bool {
++        !bt_mac.is_empty()
++            && self
++                .wireless
++                .lock()
++                .unwrap()
++                .contains_key(&bt_mac.to_uppercase())
++    }
++
+     pub fn take_redo(&self, serial: &str) -> bool {
+         self.redo.lock().unwrap().remove(serial)
+     }
+@@ -213,6 +278,39 @@ mod tests {
+         assert!(!state.carkit_claims("0c:6a:c4:4e:f3:2a"));
+     }
+ 
++    #[test]
++    fn bluetooth_waits_only_while_a_phone_on_the_cable_has_no_wired_session() {
++        let state = HelperState::default();
++        assert!(!state.wired_setting_up());
++        state.set_on_usb(["00008120".to_string()]);
++        assert!(state.wired_setting_up());
++        let (restart, again) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
++        state.wired_started("00008120", restart, again);
++        assert!(!state.wired_setting_up());
++        state.wired_ended("00008120");
++        assert!(state.wired_setting_up());
++        state.set_on_usb([]);
++        assert!(!state.wired_setting_up());
++    }
++
++    #[tokio::test]
++    async fn the_last_wireless_session_ending_asks_the_wired_ones_again() {
++        let state = HelperState::default();
++        let (restart, again) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
++        state.wired_started("00008120", restart, again.clone());
++        assert!(!state.wireless_active("0c:6a:c4:4e:f3:2a"));
++        assert!(!state.wireless_active(""));
++        state.wireless_up("0c:6a:c4:4e:f3:2a");
++        state.wireless_up("0C:6A:C4:4E:F3:2A");
++        assert!(state.wireless_active("0C:6A:C4:4E:F3:2A"));
++        state.wireless_down("0c:6a:c4:4e:f3:2a");
++        assert!(state.wireless_active("0c:6a:c4:4e:f3:2a"));
++        state.wireless_down("0c:6a:c4:4e:f3:2a");
++        assert!(!state.wireless_active("0c:6a:c4:4e:f3:2a"));
++        again.notified().await;
++        state.wireless_down("0c:6a:c4:4e:f3:2a");
++    }
++
+     #[tokio::test]
+     async fn a_wired_session_is_asked_for_another_start_without_being_ended() {
+         let state = HelperState::default();
+diff --git a/native/crates/livi-helper-stack/tests/bringup.rs b/native/crates/livi-helper-stack/tests/bringup.rs
+index 00c90b7a..33fb0f1e 100644
+--- a/native/crates/livi-helper-stack/tests/bringup.rs
++++ b/native/crates/livi-helper-stack/tests/bringup.rs
+@@ -102,6 +102,7 @@ fn cp_config() -> CpConfig {
+         on_cable: None,
+         start_again: None,
+         theme: None,
++        arbiter: None,
+     }
+ }
+ 
+diff --git a/native/crates/livi-helper-stack/tests/livi_sock.rs b/native/crates/livi-helper-stack/tests/livi_sock.rs
+index a159f469..4d592922 100644
+--- a/native/crates/livi-helper-stack/tests/livi_sock.rs
++++ b/native/crates/livi-helper-stack/tests/livi_sock.rs
+@@ -63,6 +63,7 @@ fn config(path: &str) -> LiviSockConfig {
+             on_cable: None,
+             start_again: None,
+             theme: None,
++            arbiter: None,
+         },
+         disconnect: None,
+         targets: None,
+diff --git a/native/crates/livi-helper/src/lib.rs b/native/crates/livi-helper/src/lib.rs
+index aed142a9..76fb4255 100644
+--- a/native/crates/livi-helper/src/lib.rs
++++ b/native/crates/livi-helper/src/lib.rs
+@@ -75,6 +75,7 @@ pub fn carplay(start: &HelperStart, transport: Transport) -> (Identity, CpConfig
+         on_cable: None,
+         start_again: None,
+         theme: theme.clone(),
++        arbiter: None,
+     };
+     let identity = Identity {
+         name: name.clone(),
+diff --git a/native/crates/livi-helper/src/wired.rs b/native/crates/livi-helper/src/wired.rs
+index 48c438a7..43ae1094 100644
+--- a/native/crates/livi-helper/src/wired.rs
++++ b/native/crates/livi-helper/src/wired.rs
+@@ -15,7 +15,7 @@ use iap2_usbmux::{MuxRegistry, find_iphones};
+ #[cfg(any(target_os = "linux", target_os = "android"))]
+ use iap2_wired::open_carkit;
+ use livi_core_proto::helper_events::{DeviceSource, HelperEvent, HelperKind};
+-use livi_helper_stack::bringup::{CpConfig, run_accessory};
++use livi_helper_stack::bringup::{Arbiter, CpConfig, run_accessory};
+ use livi_helper_stack::driver::spawn_link_stream;
+ use livi_helper_stack::ident::Identity;
+ use livi_helper_stack::livi_sock::{Broadcaster, SharedTag, pump_artwork, pump_events_for};
+@@ -62,6 +62,24 @@ pub async fn watch(wired: Wired) {
+             .map(|d| d.serial)
+             .collect();
+         failed.retain(|serial, _| present.contains(serial));
++        let setting_up: Vec<String> = if wired.link.is_present() {
++            present
++                .iter()
++                .filter(|s| failed.get(*s).is_none_or(|n| *n < GIVE_UP_ATTEMPTS))
++                .cloned()
++                .collect()
++        } else {
++            Vec::new()
++        };
++        for serial in &setting_up {
++            if !seen.contains(serial) {
++                println!(
++                    "[wired] {}: on the cable; a Bluetooth start for a phone waits for wired CarPlay",
++                    short(serial)
++                );
++            }
++        }
++        wired.state.set_on_usb(setting_up);
+         for serial in std::mem::replace(&mut seen, present.clone()) {
+             if !present.contains(&serial) {
+                 println!("[wired] {} unplugged", short(&serial));
+@@ -94,9 +112,16 @@ pub async fn watch(wired: Wired) {
+                     *n += 1;
+                     if *n >= GIVE_UP_ATTEMPTS {
+                         eprintln!(
+-                            "[wired] {}: giving up after {n} attempts ({e}) — ignored until replug",
++                            "[wired] {}: giving up after {n} attempts ({e}) — ignored until replug; Bluetooth may start CarPlay",
+                             short(&serial)
+                         );
++                        let left: Vec<String> = wired
++                            .state
++                            .on_usb()
++                            .into_iter()
++                            .filter(|s| *s != serial)
++                            .collect();
++                        wired.state.set_on_usb(left);
+                     } else {
+                         eprintln!("[wired] {}: usbmux failed: {e}", short(&serial));
+                     }
+@@ -406,6 +431,7 @@ async fn run_wired_session<S>(
+     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+ {
+     let mut cp = ctx.cp;
++    cp.arbiter = Some(Arbiter(ctx.state.clone()));
+     if let Some(name) = ncm.ifname() {
+         cp.av_iface = Some(name.to_string());
+     }

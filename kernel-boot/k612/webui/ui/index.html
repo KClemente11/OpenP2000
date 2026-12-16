@@ -59,6 +59,8 @@ ol.steps{padding-left:20px;margin:6px 0}ol.steps li{margin:4px 0}
 .method h3{font-size:14px;margin:0 0 4px;font-weight:600}
 ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
 #pair{max-width:420px;margin:40px auto;text-align:center}
+.icons img{width:60px;height:60px;border-radius:14px;border:1px solid var(--line);background:var(--bg)}
+.icons figure{margin:0;text-align:center}.icons figcaption{font-size:12px;color:var(--dim)}
 </style>
 </head>
 <body>
@@ -81,6 +83,7 @@ ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
   <button data-t="car">Car</button>
   <button data-t="storage">Storage</button>
   <button data-t="sound">Sound</button>
+  <button data-t="wifi">Wi-Fi</button>
   <button data-t="logs">Logs</button>
 </nav>
 <main>
@@ -100,6 +103,23 @@ ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
       <div class="card"><h2>Session</h2><dl class="kv" id="cp"></dl></div>
       <div class="card"><h2>Now playing</h2><dl class="kv" id="np"></dl></div>
       <div class="card"><h2>Known phones</h2><table id="devs"></table></div>
+    </div>
+    <div class="card">
+      <h2>Driving side</h2>
+      <p class="muted">The phone puts CarPlay's side dock on the driver's side.</p>
+      <div class="row"><label class="muted">Driving side <select id="dsside"><option value="default">As installed (the USB stick's CP_HAND)</option><option value="lhd">Left-hand drive: dock on the left</option><option value="rhd">Right-hand drive: dock on the right</option></select></label><button class="b" id="dssave" disabled>Save</button><span class="muted" id="dsstat"></span></div>
+      <p class="muted" id="dsnow">Loading...</p>
+      <p class="muted">Saved here, it applies at the next start of the unit (switch the car off, wait until the unit has shut down, start again). On the unit's own screen, Settings &gt; CarPlay &gt; Driving side changes it at once: the phone disconnects and connects again.</p>
+    </div>
+    <div class="card">
+      <h2>CarPlay button</h2>
+      <p class="muted">The name and picture of the button in CarPlay that leads back to the unit's own screens. Without your own, they are "OpenP2000" and the OpenP2000 ring.</p>
+      <div class="row"><label class="muted">Name <input id="cbname" maxlength="20" size="22" placeholder="OpenP2000" autocomplete="off"></label></div>
+      <div class="row"><label class="muted">Picture <input id="cbfile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"></label></div>
+      <div class="row icons" id="cbicons"></div>
+      <div class="row"><button class="b" id="cbsave" disabled>Save</button><button class="b sec" id="cbreset">Back to the defaults</button><span class="muted" id="cbstat"></span></div>
+      <p class="muted" id="cbnow">Loading...</p>
+      <p class="muted">The picture is cut to a square from its centre and made in the three sizes CarPlay asks for (120, 180 and 256 pixels), here in the browser; each must stay under 24 KB, so a simple logo works better than a photo. Up to 20 characters for the name: letters, digits, spaces and . , : ' &amp; + ( ) / ! ? _ -. Both apply at the next start of the unit, as the driving side. Use only a picture you have the right to use: OpenP2000 comes with no car maker's logo.</p>
     </div>
   </section>
   <section data-p="car" class="hide">
@@ -151,6 +171,17 @@ ul.pos{margin:6px 0;padding-left:20px}ul.pos li{margin:3px 0}
       <div class="method"><span class="muted" id="npos">No positions measured.</span><ul class="pos" id="poslist"></ul></div>
       <div class="row"><button class="b" id="fit" disabled>Propose EQ</button><button class="b" id="apply" disabled>Apply</button><button class="b sec" id="undo" disabled>Undo</button><button class="b sec" id="clear">Clear</button></div>
       <p class="muted" id="fitnote"></p>
+    </div>
+  </section>
+  <section data-p="wifi" class="hide">
+    <div class="card">
+      <h2>Wi-Fi country</h2>
+      <p class="muted" id="wcnow">Loading...</p>
+      <div class="row"><label class="muted">Country <select id="wccc"></select></label><button class="b" id="wcsave" disabled>Save</button><span class="muted" id="wcstat"></span></div>
+      <dl class="kv" id="wcwill"></dl>
+      <p class="muted" id="wcnote"></p>
+      <p class="muted">The access point changes at the next start of the unit, not now: switch the car off, wait until the unit has shut down, and start again. The network name and passphrase stay the same, so the phone should not need to pair again.</p>
+      <p><strong>Choosing the country where the car is driven is your responsibility.</strong> The table is a summary of the radio rules for a Wi-Fi access point inside a car, not legal advice. Without a country the unit uses 2.4 GHz channel 6, which is allowed in a car in every market checked.</p>
     </div>
   </section>
   <section data-p="logs" class="hide">
@@ -218,6 +249,8 @@ $('tabs').addEventListener('click',function(e){
   [].forEach.call(document.querySelectorAll('section[data-p]'),function(s){s.classList.toggle('hide',s.getAttribute('data-p')!==t);});
   if(t==='logs')loadLogList();
   if(t==='sound')loadDsp();
+  if(t==='wifi')loadWifi();
+  if(t==='carplay'){loadSide();loadButton();}
 });
 
 /* ---- polling: only while visible ---- */
@@ -489,6 +522,110 @@ function demoRecording(k){
   x=Tune.filterPeaking(x,90+k*7,8,1.4,sr);x=Tune.filterPeaking(x,400,-6,2,sr);x=Tune.filterPeaking(x,2500-k*90,5,2.5,sr);x=Tune.filterPeaking(x,12000,-8,0.7,sr);
   return{levels:Tune.bandLevels(Tune.welchPSD(x,8192),sr,C),floor:null};
 }
+
+/* ---- Wi-Fi country (research/wifi-country-20261212.md) ---- */
+var wc=null;
+function wcDesc(r){return r?r.band+' GHz, channel '+r.channel+', '+r.width_mhz+' MHz':'-';}
+function wcRow(cc){return wc?wc.countries.filter(function(r){return r.cc===cc;})[0]:null;}
+function wcShow(){
+  var r=wcRow($('wccc').value);
+  kv($('wcwill'),[['Band and channel',wcDesc(r)],['Power cap',r&&r.cap_dbm!=null?r.cap_dbm+' dBm':'none of its own (the Wi-Fi driver\'s limits)'],['Country code sent',r&&r.country_code?r.cc:'none (worldwide domain 00)']]);
+  $('wcnote').textContent=r?r.note:'';
+  $('wcsave').disabled=!r||r.cc===wc.saved;
+}
+function wcRender(j){
+  wc=j;
+  if(!j.available){$('wcnow').textContent='This unit has no in-car table (an older kernel): the country cannot be chosen here.';$('wccc').innerHTML='';$('wcwill').innerHTML='';$('wcsave').disabled=true;return;}
+  var run=j.running,cur=wcRow(j.effective);
+  $('wcnow').textContent='Now: '+(run?run.band+' GHz channel '+run.channel+(run.country==='00'?', no country set':', country '+run.country):'not known')+'. Saved choice: '+(cur?cur.name:'-')+'.'+(j.pending?' It takes effect at the next start.':'');
+  $('wccc').innerHTML=j.countries.map(function(r){return'<option value="'+esc(r.cc)+'">'+esc(r.cc==='00'?r.name:r.name+' ('+r.cc+')')+'</option>';}).join('');
+  $('wccc').value=j.effective;wcShow();
+}
+function loadWifi(){api('GET','/api/wifi-country').then(function(j){if(j._status===200)wcRender(j);else $('wcnow').textContent='Not available: '+errText(j);});}
+$('wccc').addEventListener('change',function(){$('wcstat').textContent='';wcShow();});
+$('wcsave').addEventListener('click',function(){
+  var cc=$('wccc').value;$('wcsave').disabled=true;
+  api('POST','/api/wifi-country',{country:cc}).then(function(j){
+    if(j._status!==200){$('wcstat').textContent='Not saved: '+errText(j);wcShow();return;}
+    wcRender(j);$('wcstat').textContent='Saved. It takes effect at the next start of the unit.';
+  });
+});
+
+/* ---- CarPlay: driving side and the button back to the car (research/carplay-hand-and-button-20261216.md) ---- */
+var ds=null;
+function dsRender(j){
+  ds=j;$('dsside').value=j.saved||'default';$('dssave').disabled=true;
+  $('dsnow').textContent='Saved here: '+(j.saved==='rhd'?'right-hand drive':j.saved==='lhd'?'left-hand drive':'nothing (the USB stick\'s setting counts)')+'.';
+}
+function loadSide(){api('GET','/api/driving-side').then(function(j){if(j._status===200)dsRender(j);else $('dsnow').textContent='Not available: '+errText(j);});}
+$('dsside').addEventListener('change',function(){$('dsstat').textContent='';$('dssave').disabled=!ds||$('dsside').value===(ds.saved||'default');});
+$('dssave').addEventListener('click',function(){
+  $('dssave').disabled=true;
+  api('POST','/api/driving-side',{side:$('dsside').value}).then(function(j){
+    if(j._status!==200){$('dsstat').textContent='Not saved: '+errText(j);return;}
+    dsRender(j);$('dsstat').textContent='Saved. It applies at the next start of the unit.';
+  });
+});
+var cb=null,cbPics=null,CB_SIZES=[120,180,256],CB_MAX=24576;
+function cbNameOk(v){return v===''||(/^[A-Za-z0-9 .,:'&+()\/!?_-]{1,20}$/.test(v)&&v.charAt(0)!==' '&&v.charAt(v.length-1)!==' ');}
+function cbShowIcons(list){$('cbicons').innerHTML=list.map(function(p){return'<figure><img alt="" src="data:image/png;base64,'+p[1]+'"><figcaption>'+esc(p[0])+'</figcaption></figure>';}).join('');}
+function cbRender(j){
+  cb=j;cbPics=null;$('cbfile').value='';$('cbname').value=j.label||'';
+  $('cbnow').textContent='Saved: name '+(j.label?'"'+j.label+'"':'"'+j.default_label+'" (the default)')+', picture '+(j.icons?'your own':'the OpenP2000 ring (the default)')+'.';
+  cbShowIcons(j.icon120?[['now',j.icon120]]:[]);cbCheck();
+}
+function cbCheck(){
+  var v=$('cbname').value,ok=cbNameOk(v);
+  $('cbstat').textContent=ok?'':'The name: up to 20 of the characters below, no space at either end.';
+  $('cbsave').disabled=!cb||!ok||(v===(cb.label||'')&&!cbPics);
+}
+function loadButton(){api('GET','/api/carplay-brand').then(function(j){if(j._status===200)cbRender(j);else $('cbnow').textContent='Not available: '+errText(j);});}
+$('cbname').addEventListener('input',cbCheck);
+/* the owner's picture: centre square, each size drawn down in halving steps (smoother than one step) */
+function cbScale(img,sx,sy,side,n){
+  var src=img,w=side,c;
+  while(w/2>=n){c=document.createElement('canvas');c.width=c.height=Math.round(w/2);var g=c.getContext('2d');g.imageSmoothingQuality='high';
+    if(src===img)g.drawImage(img,sx,sy,side,side,0,0,c.width,c.height);else g.drawImage(src,0,0,c.width,c.height);src=c;w=c.width;}
+  c=document.createElement('canvas');c.width=c.height=n;var g2=c.getContext('2d');g2.imageSmoothingQuality='high';
+  if(src===img)g2.drawImage(img,sx,sy,side,side,0,0,n,n);else g2.drawImage(src,0,0,n,n);
+  return c.toDataURL('image/png').replace(/^data:image\/png;base64,/,'');
+}
+$('cbfile').addEventListener('change',function(){
+  var f=this.files&&this.files[0];cbPics=null;$('cbstat').textContent='';
+  if(!f){cbCheck();return;}
+  var rd=new FileReader();
+  rd.onload=function(){
+    var img=new Image();
+    img.onload=function(){
+      var w=img.naturalWidth||img.width,h=img.naturalHeight||img.height,side=Math.min(w,h);
+      if(!side){$('cbstat').textContent='The picture could not be read.';return;}
+      var pics={},big=[];
+      CB_SIZES.forEach(function(n){var b=cbScale(img,(w-side)/2,(h-side)/2,side,n);pics[n]=b;if(Math.floor(b.length*3/4)-(b.match(/=*$/)[0].length)>CB_MAX)big.push(n);});
+      cbShowIcons(CB_SIZES.map(function(n){return[n+' px',pics[n]];}));
+      if(big.length){$('cbstat').textContent='Too detailed: the '+big.join(', ')+' px picture is over 24 KB. Try a simpler picture.';cbCheck();$('cbsave').disabled=true;return;}
+      cbPics=pics;cbCheck();
+    };
+    img.onerror=function(){$('cbstat').textContent='The picture could not be read.';};
+    img.src=rd.result;
+  };
+  rd.readAsDataURL(f);
+});
+$('cbsave').addEventListener('click',function(){
+  var body={},v=$('cbname').value;
+  if(v!==(cb.label||''))body.label=v;
+  if(cbPics)body.icons={'120':cbPics[120],'180':cbPics[180],'256':cbPics[256]};
+  $('cbsave').disabled=true;
+  api('POST','/api/carplay-brand',body).then(function(j){
+    if(j._status!==200){$('cbstat').textContent='Not saved: '+errText(j);cbCheck();return;}
+    cbRender(j);$('cbstat').textContent='Saved. It applies at the next start of the unit.';
+  });
+});
+$('cbreset').addEventListener('click',function(){
+  api('POST','/api/carplay-brand',{reset:true}).then(function(j){
+    if(j._status!==200){$('cbstat').textContent='Not reset: '+errText(j);return;}
+    cbRender(j);$('cbstat').textContent='Back to the defaults at the next start of the unit.';
+  });
+});
 
 start();
 })();

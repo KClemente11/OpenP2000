@@ -34,7 +34,7 @@
 	model = "P2000 Linux 6.12 install";
 
 	chosen {
-		bootargs = "console=tty0 loglevel=8 mem=180M rdinit=/init oops=panic fbcon=font:VGA8x8 cfg80211.ieee80211_regdom=AU ark1668_lcdfb.boot=0";
+		bootargs = "console=tty0 loglevel=8 mem=180M rdinit=/init oops=panic fbcon=font:VGA8x8 cfg80211.ieee80211_regdom=00 ark1668_lcdfb.boot=0";
 	};
 
 	/*

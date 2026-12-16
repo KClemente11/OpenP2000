@@ -45,9 +45,11 @@ In the car, you are responsible for:
 - **Driving.** Keep your attention on the road. Follow the rules where you
   drive on screens and phones. The reverse view, its guide lines and the
   parking sensor display are aids only and can be wrong, late or missing.
-- **Radio.** The unit transmits on Wi-Fi and Bluetooth. The release images
-  are set for Australia. Whether that setting is allowed where you are is
-  for you to check ([SAFETY.md](SAFETY.md#radio)).
+- **Radio.** The unit transmits on Wi-Fi and Bluetooth. Without a country
+  chosen it uses 2.4 GHz Wi-Fi only. You choose the Wi-Fi country in the web
+  interface; choosing the one where the car is driven, and checking that
+  its setting is allowed there, is your responsibility
+  ([SAFETY.md](SAFETY.md#radio)).
 - **Your car.** Whether a change to in-car electronics matters for your
   insurance, a warranty or an inspection depends on where you live. Ask if
   you are unsure.

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 09:47:12 +1100
-Subject: [PATCH 8/9] OpenP2000: Raspberry Pi 5 install and trial scripts
+Subject: [PATCH 08/16] OpenP2000: Raspberry Pi 5 install and trial scripts
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---

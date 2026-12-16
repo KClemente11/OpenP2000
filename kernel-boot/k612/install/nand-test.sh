@@ -57,12 +57,13 @@ run() {
 	    -e "s#/proc/uptime#@R@/uptime#g" -e 's#-b "\$nand_blk"#-e "$nand_blk"#g' -e "s#@R@#$R#g" \
 	    "$K/install/nand-root.sh" > "$T/nand-root.sh"
 	cp "$K/install/flash-carry.sh" "$T/flash-carry.sh"
+	rm -f "$T/wifi-country.tab"; TABSRC=${FCTAB:-$K/install/wifi-country.tab}; [ ! -e "$TABSRC" ] || cp "$TABSRC" "$T/wifi-country.tab"
 	# (in a file of its own: the stream below goes through the /carry rewrite)
 	cat > "$T/fcenv" <<FCENV
 FC_SYS_MTD=$R/mtd FC_SYS_UBI=$R/ubi FC_SYS_NET=$R/net FC_MNT=$R/flash FC_WORK=$R/carry.flash FC_OUT=$R/carry
 FC_STARTED=$R/run/carry.started FC_NETSTATUS=$R/net.status FC_WLAN_WAIT_S=$WLANWAIT
 FC_OWN=$R/r/ro/usr/share/p2000-stock FC_ROOT_SRC=$R/run/root.src FC_WHY=$R/run/carry.why
-FC_STATE=$R/r/state FC_MOUNTS=$T/fcmounts FC_RANDOM=/dev/urandom
+FC_STATE=$R/r/state FC_MOUNTS=$T/fcmounts FC_RANDOM=/dev/urandom FC_COUNTRY_TAB=$T/wifi-country.tab FC_AP_INFO=$R/run/ap.info
 DIAG_DIR=$R/diag DIAG_RUN=$R/run DIAG_CARRY=$R/carry DIAG_LOGS=$R/logs DIAG_TMPROOT=$R/tmp DIAG_SYS=$R/sys DIAG_ROOT=$R/newroot
 DIAG_MNT=$R/mnt DIAG_DEV=$R/dev DIAG_STATUS=$R/run/diag.status
 FCENV
@@ -220,11 +221,34 @@ fake; stick; mkstate var/lib/bluetooth/../../../etc/x 2>/dev/null; run
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/call-audio.conf (allowed by state_path_ok)" || bad "call-audio.conf not in NAND_STATE_COPY"
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/webui.conf "*) state_path_ok var/lib/openp2000/webui.conf ;; *) false ;; esac) &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/webui.conf (the web interface on/off setting)" || bad "webui.conf not in NAND_STATE_COPY"
+# the owner's Wi-Fi country (research/wifi-country-20261212.md): the file the web interface
+# writes in the root, and its flash state copy that flash-carry.sh reads at the next start
+(. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/wifi-country.conf "*) state_path_ok var/lib/openp2000/wifi-country.conf ;; *) false ;; esac) &&
+	grep -q '^FC_COUNTRY_FILE=\${FC_COUNTRY_FILE:-\$FC_STATE/root/var/lib/openp2000/wifi-country.conf}$' "$K/install/flash-carry.sh" &&
+	grep -q '"/var/lib/openp2000/wifi-country.conf"' "$K/webui/src/wifi.c" &&
+	ok "NAND_STATE_COPY keeps var/lib/openp2000/wifi-country.conf: the file the web interface writes and the flash carry reads" ||
+	bad "wifi-country.conf: NAND_STATE_COPY, flash-carry.sh and the web interface disagree"
+# the first-start setup's record (research/first-start-setup-20261215.md): the file the UI
+# writes beside the Wi-Fi country (its default paths; the autostart's ROOT), kept so that the
+# setup shows once
+(. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/setup.conf "*) state_path_ok var/lib/openp2000/setup.conf ;; *) false ;; esac) &&
+	grep -q '^ROOT=/newroot$' "$K/initramfs/p2000-autostart" &&
+	grep -q '^+pub const FILE: &str = "/newroot/var/lib/openp2000/setup.conf";$' "$K"/research/patches-proposed/openp2000-0011-*.patch &&
+	grep -q '^+pub const FILE: &str = "/newroot/var/lib/openp2000/wifi-country.conf";$' "$K"/research/patches-proposed/openp2000-0011-*.patch &&
+	ok "NAND_STATE_COPY keeps var/lib/openp2000/setup.conf: the file the UI writes (its default, in the root the autostart uses)" || bad "setup.conf: NAND_STATE_COPY and the UI's default paths disagree"
 # the settings of LIVI's configuration that the settings pages keep (research/settings-simplify-and-persist.md)
 (. "$K/install/nand-root.sh"; case " $NAND_STATE_COPY " in *" var/lib/openp2000/ui-settings.conf "*) state_path_ok var/lib/openp2000/ui-settings.conf ;; *) false ;; esac) &&
 	grep -q '^		OPENP2000_UI_SETTINGS_FILE=\$ROOT/var/lib/openp2000/ui-settings.conf \\$' "$K/initramfs/p2000-autostart" &&
 	grep -q '^UI_SETTINGS=\${UI_SETTINGS:-/newroot/var/lib/openp2000/ui-settings.conf}$' "$K/rootfs/outer/carplay-config.sh" &&
 	ok "NAND_STATE_COPY keeps var/lib/openp2000/ui-settings.conf: the file the UI is told to write and carplay-config.sh reads" || bad "ui-settings.conf: NAND_STATE_COPY, the UI's environment and carplay-config.sh disagree"
+# CarPlay's button back to the car: the files the web interface writes, in the root the
+# autostart uses, kept; carplay-config.sh reads them from there
+(. "$K/install/nand-root.sh"; for f in var/lib/openp2000/carplay-label.conf var/lib/openp2000/carplay-icon-120.png var/lib/openp2000/carplay-icon-180.png var/lib/openp2000/carplay-icon-256.png; do
+	case " $NAND_STATE_COPY " in *" $f "*) state_path_ok "$f" || exit 1 ;; *) exit 1 ;; esac; done) &&
+	grep -q '^CARPLAY_BUTTON_DIR=\${CARPLAY_BUTTON_DIR:-/newroot/var/lib/openp2000}$' "$K/rootfs/outer/carplay-config.sh" &&
+	grep -q '"/var/lib/openp2000"' "$K/webui/src/carplay.c" &&
+	ok "NAND_STATE_COPY keeps carplay-label.conf and carplay-icon-{120,180,256}.png: the files the web interface writes and carplay-config.sh reads" ||
+	bad "CarPlay button files: NAND_STATE_COPY, carplay-config.sh and the web interface disagree"
 # LIVI's CarPlay accessory identity and pairings (approved 2026-12-07): kept, allowed; its config never
 (. "$K/install/nand-root.sh"; for f in root/.config/LIVI/cp/identity.json root/.config/LIVI/cp/pairings.json root/.config/LIVI/cp/accessory-id; do
 	case " $NAND_STATE_COPY " in *" $f "*) state_path_ok "$f" || exit 1 ;; *) exit 1 ;; esac; done
@@ -475,11 +499,13 @@ leaks() {	# leaks: which fake secrets reached the output (labels only, never the
 	grep -qF -- "${OKEY#ssh-ed25519 }" "$T/out" && echo owner-key; grep -qF -- "${IKEY#ssh-ed25519 }" "$T/out" && echo image-key
 	return 0
 }
-aplines() {	# every line the stock UI's CarPlay rule and the template must give, exactly once
-	for l in ssid=carplay_eeff preamble=1 hw_mode=a channel=36 dtim_period=1 'ht_capab=[SHORT-GI-20][SHORT-GI-40]' ieee80211n=1 wmm_enabled=1 \
+aplines() {	# every line the stock UI's CarPlay rule and the template must give, exactly once;
+	# without a country setting: 2.4 GHz channel 6, no country (research/wifi-country-20261212.md)
+	for l in ssid=carplay_eeff preamble=1 hw_mode=g channel=6 dtim_period=1 'ht_capab=[SHORT-GI-20][SHORT-GI-40]' ieee80211n=1 wmm_enabled=1 \
 		vendor_elements=DD0800A0400000020023 interface=wlan0 driver=nl80211 ctrl_interface=/var/run/hostapd wpa=2 rsn_pairwise=CCMP; do
 		[ "$(grep -cxF "$l" "$1")" = 1 ] || return 1
 	done
+	[ "$(grep -c '^hw_mode=\|^channel=\|^ht_capab=' "$1")" = 3 ] && ! grep -q '^country_code=\|^ieee80211d=' "$1"
 }
 mode() { ls -ld "$1" 2>/dev/null | cut -c1-10; }
 newc() {	# newc NAME... : a newc archive of dummy entries (as init-test.sh)
@@ -517,8 +543,10 @@ fi
 	bad "flash carry contents"
 H=$C/hostapd.conf
 [ "$(grep -c '^wpa_passphrase=' "$H")" = 1 ] && [ "$(sed -n 's/^wpa_passphrase=//p' "$H")" = "$PASS" ] &&
-	aplines "$H" && ! grep -q '^ssid=carplay_wifi\|^hw_mode=g\|^channel=11\|^vendor_elements=dd30\|^#\|^$\|^bssid=' "$H" &&
-	ok "flash carry: hostapd.conf = the stock template with the stock UI's CarPlay settings (5 GHz ch 36, ssid carplay_ + wlan0), its passphrase kept" ||
+	aplines "$H" && ! grep -q '^ssid=carplay_wifi\|^channel=11\|^vendor_elements=dd30\|^#\|^$\|^bssid=' "$H" &&
+	has "SAY wifi country: access point on 2.4 GHz channel 6, 20 MHz, no country set (worldwide domain 00)" &&
+	[ "$(tr '\n' ' ' < "$R/run/ap.info")" = "country=00 band=2.4 channel=6 " ] &&
+	ok "flash carry: hostapd.conf = the stock template with the stock UI's CarPlay settings (no country set: 2.4 GHz ch 6; ssid carplay_ + wlan0), its passphrase kept" ||
 	bad "flash carry hostapd.conf"
 [ "$(cnt '^MOUNT -t ubifs')" = 2 ] && [ "$(cnt "^MOUNT -t ubifs -o ro,nosuid,nodev,noexec ubi1:userdata $R/flash/v\$")" = 1 ] &&
 	[ "$(cnt "^MOUNT -t ubifs -o ro,nosuid,nodev,noexec ubi0:rootfs $R/flash/v\$")" = 1 ] && [ "$(cnt "^UMOUNT $R/flash/v")" = 2 ] &&
@@ -696,6 +724,95 @@ fake; flashfake; echo static > "$R/ubi/ubi0_0/type"; rm -rf "$R/stock/etc/p2000-
 has "passphrase from the template)" && [ "$(appass)" = "$PASS" ] && [ "$(cat "$R/r/state/wifi/passphrase")" = otherpassphrase1 ] && [ -z "$(leaks)" ] &&
 	ok "a template with its own passphrase (stock root, AP_PASSPHRASE_FILE image) is used as before; the flash state is neither read nor changed" ||
 	bad "template passphrase over state: $(grep 'flash carry' "$T/out" | sed 's/wpa_passphrase=.*//')"
+
+# ---- the Wi-Fi country (research/wifi-country-20261212.md) ---------------------------
+# ccset VALUE: the owner's setting as the flash state holds it (written by the web
+# interface in the root, copied by p2000-state flash-sync)
+CCF=root/var/lib/openp2000/wifi-country.conf
+ccset() { mkdir -p "$R/r/state/${CCF%/*}"; printf '%s\n' "$1" > "$R/r/state/$CCF"; }
+ccband() {	# ccband HW CH [CC]: the band lines of the carry's hostapd.conf, exactly
+	h=$R/carry/hostapd.conf
+	[ "$(grep -cx "hw_mode=$1" "$h")" = 1 ] && [ "$(grep -cx "channel=$2" "$h")" = 1 ] &&
+	[ "$(grep -c '^hw_mode=\|^channel=\|^ht_capab=' "$h")" = 3 ] || return 1
+	if [ -n "${3:-}" ]; then [ "$(grep -cx "country_code=$3" "$h")" = 1 ] && [ "$(grep -cx ieee80211d=1 "$h")" = 1 ]
+	else ! grep -q '^country_code=\|^ieee80211d=' "$h"; fi
+}
+apfake; stfake; ccset country=AU; MAXS=8; run
+ccband a 36 AU && has "SAY wifi country: access point on 5 GHz channel 36, 20 MHz, country AU" && [ "$(cnt '^NET_UP')" = 1 ] &&
+	[ "$(tr '\n' ' ' < "$R/run/ap.info")" = "country=AU band=5 channel=36 " ] && apshape && ! apleak &&
+	ok "wifi country AU: 5 GHz channel 36 with country_code=AU and ieee80211d=1 (hostapd sets the regulatory domain); ap.info says so" ||
+	bad "country AU: $(grep 'wifi country' "$T/out") [$(grep '^hw_mode\|^channel\|^country' "$R/carry/hostapd.conf" | tr '\n' ' ')]"
+for cc in NZ US; do
+	apfake; stfake; ccset "country=$cc"; MAXS=8; run
+	ccband a 36 "$cc" || bad "country $cc: not 5 GHz channel 36 with country_code=$cc"
+done
+ok "wifi country NZ, US: 5 GHz channel 36 with their country code"
+for cc in DE FR GB CH JP CA NO; do
+	apfake; stfake; ccset "country=$cc"; MAXS=8; run
+	ccband g 6 "$cc" && has "SAY wifi country: access point on 2.4 GHz channel 6, 20 MHz, country $cc" || bad "country $cc: not 2.4 GHz channel 6 with country_code=$cc"
+done
+ok "wifi country DE, FR, GB, CH, JP, CA, NO: 2.4 GHz channel 6 with their country code (no power cap possible on rtw88; CA: indoor only)"
+# not set, or a value that is not a usable choice: the worldwide default, with the reason in the log
+apfake; stfake; ccset country=00; MAXS=8; run
+ccband g 6 && has "SAY wifi country: access point on 2.4 GHz channel 6, 20 MHz, no country set (worldwide domain 00)$" &&
+	ok "wifi country 00 (set back to not set): 2.4 GHz channel 6, no country code" || bad "country 00: $(grep 'wifi country' "$T/out")"
+apfake; stfake; ccset country=ZZ; MAXS=8; run
+ccband g 6 && has "SAY wifi country: access point on 2.4 GHz channel 6, 20 MHz, no country set (worldwide domain 00) (no usable row for ZZ in the in-car table)" &&
+	ok "wifi country not in the table (ZZ): the worldwide default, the log says why" || bad "country ZZ: $(grep 'wifi country' "$T/out")"
+for v in 'country=au' 'country=AUS' 'country=A1' 'country=$(reboot)'; do
+	apfake; stfake; ccset "$v"; MAXS=8; run
+	ccband g 6 && has "(the setting is not a country code)" || bad "country setting '$v' not refused: $(grep 'wifi country' "$T/out")"
+done
+ok "wifi country: a malformed setting (lower case, three letters, a digit, shell text) is refused: worldwide default"
+apfake; stfake; mkdir -p "$R/r/state/${CCF%/*}"; printf 'country=US\n' > "$T/cclink"; ln -s "$T/cclink" "$R/r/state/$CCF"; MAXS=8; run
+ccband g 6 && has "(the setting is not a regular file)" && ok "wifi country: a setting that is a link is not followed" || bad "country link: $(grep 'wifi country' "$T/out")"
+apfake; stfake; ccset "country=US$(printf '%0300d' 0)"; MAXS=8; run
+ccband g 6 && has "(the setting file is too large)" && ok "wifi country: an oversized setting file is refused" || bad "country large: $(grep 'wifi country' "$T/out")"
+# a broken table: a 5 GHz row with a power cap, a DFS channel, no table at all
+sed -e 's/^AU|Australia|5|36|-|/AU|Australia|5|36|16|/' -e 's/^US|United States|5|36|/US|United States|5|52|/' "$K/install/wifi-country.tab" > "$T/bad.tab"
+# (FCTAB: the table run() gives the flash carry, instead of the repository's)
+FCTAB=$T/bad.tab; apfake; stfake; ccset country=AU; MAXS=8; run
+ccband g 6 && has "(no usable row for AU in the in-car table)" || bad "country AU with a power cap in the table: $(grep 'wifi country' "$T/out")"
+apfake; stfake; ccset country=US; MAXS=8; run
+ccband g 6 && has "(no usable row for US in the in-car table)" && ok "wifi country: a table row with a power cap or a DFS channel is refused: worldwide default" ||
+	bad "country US with channel 52 in the table: $(grep 'wifi country' "$T/out")"
+FCTAB=$T/no-table; apfake; stfake; ccset country=AU; MAXS=8; run; unset FCTAB
+ccband g 6 && [ "$(cnt '^NET_UP')" = 1 ] && has "(no usable row for AU in the in-car table; no usable worldwide row in the in-car table)" &&
+	ok "wifi country: without the table the access point still starts, 2.4 GHz channel 6" || bad "country no table: $(grep 'wifi country' "$T/out")"
+# every source of the carry gets the setting: a kboot carry and a stick's p2000-carry.cpio with 5 GHz lines
+fake; flashfake; stfake; ccset country=DE; mkdir -m 700 "$R/carry"
+printf '%s\n' interface=wlan0 ssid=x hw_mode=a channel=44 'ht_capab=[HT40+][SHORT-GI-40]' ieee80211ac=1 vht_oper_chwidth=1 country_code=AU ieee80211d=1 \
+	"wpa_passphrase=$PASS" > "$R/carry/hostapd.conf"; chmod 600 "$R/carry/hostapd.conf"; run
+ccband g 6 DE && ! grep -q '^ieee80211ac=\|^vht_oper_chwidth=\|HT40' "$R/carry/hostapd.conf" && grep -qx ssid=x "$R/carry/hostapd.conf" &&
+	[ "$(appass)" = "$PASS" ] && [ "$(mode "$R/carry/hostapd.conf")" = -rw------- ] && ! has "flash carry:" && [ -z "$(leaks)" ] &&
+	ok "wifi country: a kboot carry's 5 GHz/HT40/VHT lines are replaced by the setting (DE: 2.4 GHz ch 6), the rest kept, 0600" ||
+	bad "country kboot carry: $(grep 'wifi country' "$T/out") [$(grep -v passphrase "$R/carry/hostapd.conf" | tr '\n' ' ')]"
+fake; flashfake; mkdir -m 700 "$R/carry"; run
+[ "$(cnt '^NET_UP')" = 1 ] && has "SAY wifi country: no hostapd.conf in the carry, nothing to set" &&
+	ok "wifi country: a carry without hostapd.conf is left alone, net_up still runs" || bad "country empty carry"
+# the round trip: the web interface writes the file in the root, p2000-state flash-sync copies it to
+# the flash state, the next start's flash carry reads it, carplay-config.sh describes it to LIVI
+apfake; stfake; mkdir -p "$R/newroot/var/lib/openp2000"; printf 'country=US\n' > "$R/newroot/var/lib/openp2000/wifi-country.conf"
+echo "ubi2:p2000-state $R/r/state ubifs rw,sync,relatime 0 0" > "$T/smounts"
+sed "s#/proc/mounts#$T/smounts#g" "$K/install/p2000-state" > "$T/p2000-state-sync"
+(NEWROOT=$R/newroot NAND_STATE_FLASH_DIR=$R/r/state P2000_NAND_ROOT_LIB=$K/install/nand-root.sh P2000_HYGIENE_LIB=$K/install/stick-hygiene.sh \
+	sh "$T/p2000-state-sync" flash-sync-once) > "$T/syncout" 2>&1
+cp -R "$R/r/state" "$T/ccstate"
+apfake; stfake; rm -rf "$R/r/state"; cp -R "$T/ccstate" "$R/r/state"; MAXS=8; run
+HOSTAPD_CONFS=$R/carry/hostapd.conf OUT=$T/cc-config.json UI_SETTINGS=$T/none UI_SETTINGS_LOG=$T/ui.log sh "$K/rootfs/outer/carplay-config.sh" > "$T/ccout" 2>&1
+if [ "$(cat "$R/r/state/$CCF" 2>/dev/null)" = country=US ] && ccband a 36 US &&
+   grep -qx '  "wifiType": "5ghz",' "$T/cc-config.json" && grep -qx '  "wifiChannel": 36,' "$T/cc-config.json" &&
+   grep -qx '  "wifiChannelWidth": 20,' "$T/cc-config.json" && grep -qx '  "country": "US",' "$T/cc-config.json" && ! grep -qF -- "$(appass)" "$T/ccout"; then
+	ok "wifi country round trip: written in the root, kept in the flash state by flash-sync, read at the next start, LIVI told 5ghz/36/20/US"
+else
+	bad "country round trip: $(cat "$T/syncout") $(grep 'wifi country' "$T/out") $(cat "$T/ccout" | sed 's/wpa_passphrase.*//')"
+fi
+apfake; MAXS=8; run
+HOSTAPD_CONFS=$R/carry/hostapd.conf OUT=$T/cc-config.json UI_SETTINGS=$T/none UI_SETTINGS_LOG=$T/ui.log sh "$K/rootfs/outer/carplay-config.sh" > /dev/null 2>&1
+grep -qx '  "wifiType": "2.4ghz",' "$T/cc-config.json" && grep -qx '  "wifiChannel": 6,' "$T/cc-config.json" &&
+	grep -qx '  "wifiChannelWidth": 20,' "$T/cc-config.json" && ! grep -q '"country"' "$T/cc-config.json" &&
+	ok "wifi country default: LIVI is told 2.4ghz, channel 6, 20 MHz and no country (what the access point runs)" ||
+	bad "country default LIVI config: $(grep wifi "$T/cc-config.json" | tr '\n' ' ')"
 # the stock root still in mtd6 wins over a trimmed stick root that has the copy too
 fake; flashfake; stick; mkdir -p "$R/stickimg"; ownfake "$R/stickimg"; run
 [ "$(src)" = "USB stick p2000-root.sqsh (NAND root not used: volume rootfs is dynamic, not static (stock UBIFS?))" ] &&

@@ -29,7 +29,7 @@ IMGS=$IMG
 for i in $IMGS; do
   [ -f "$OUT/$i" ] || bad "no $i (oversize: $(wc -c < "$OUT/$i.oversize" 2>/dev/null || echo none) bytes, limit $LIMIT)"
 done
-CMDLINE="console=tty0 $LOGARGS mem=180M rdinit=/init oops=panic fbcon=font:VGA8x8 cfg80211.ieee80211_regdom=AU ark1668_lcdfb.boot=0$NANDARGS"
+CMDLINE="console=tty0 $LOGARGS mem=180M rdinit=/init oops=panic fbcon=font:VGA8x8 cfg80211.ieee80211_regdom=00 ark1668_lcdfb.boot=0$NANDARGS"
 VM="6.12.118$LV mod_unload ARMv7 p2v8"
 
 # ---- configuration -------------------------------------------------------------------
@@ -379,7 +379,7 @@ if nand:
              ("lib/p2000/diag.sh", "install/diag.sh"), ("lib/p2000/wifi-watch.sh", "install/wifi-watch.sh"),
              ("bin/p2000-state", "install/p2000-state"), ("lib/p2000/addon-root.sh", "install/addon-root.sh"),
              ("bin/p2000-ssh", "install/p2000-ssh"), ("lib/p2000/bootlog.sh", "install/bootlog.sh"),
-             ("bin/p2000-bootlog", "install/p2000-bootlog"))
+             ("bin/p2000-bootlog", "install/p2000-bootlog"), ("bin/p2000-wifi-country", "install/p2000-wifi-country"))
 else:
     say(r.returncode == 0 and files.get("init") == rd(pinit), "initramfs /init is initramfs/init + install/init.patch")
     extra = (("bin/p2000-autostart", "install/p2000-autostart"),)
@@ -550,13 +550,21 @@ printf '%s\n' "$t" | grep '^ok: \|^FAIL: '
 if [ "$VARIANT" = nand ]; then
   sh -n "$K612/install/nand-root.sh" && sh -n "$K612/install/addon-root.sh" && sh -n "$K612/install/flash-carry.sh" && sh -n "$K612/install/p2000-autostart-nand" &&
     sh -n "$K612/install/p2000-state" && sh -n "$K612/install/diag.sh" && sh -n "$K612/install/wifi-watch.sh" && sh -n "$K612/install/p2000-ssh" &&
-    sh -n "$K612/install/bootlog.sh" && sh -n "$K612/install/p2000-bootlog" &&
-    ok "nand: nand-root.sh, flash-carry.sh, diag.sh, bootlog.sh, wifi-watch.sh, the NAND autostart, p2000-state, p2000-bootlog and p2000-ssh parse" || bad "nand: syntax error"
+    sh -n "$K612/install/bootlog.sh" && sh -n "$K612/install/p2000-bootlog" && sh -n "$K612/install/p2000-wifi-country" &&
+    ok "nand: nand-root.sh, flash-carry.sh, diag.sh, bootlog.sh, wifi-watch.sh, the NAND autostart, p2000-state, p2000-bootlog, p2000-ssh and p2000-wifi-country parse" || bad "nand: syntax error"
   t=$(sh "$K612/install/nand-test.sh" "$K612" 2>&1); rc=$?
   printf '%s\n' "$t" | grep '^ok: \|^FAIL: '
   [ "$rc" = 0 ] && printf '%s\n' "$t" | grep -q "^ok: nand: NAND root first" && printf '%s\n' "$t" | grep -q "^ok: nand: flash carry: cold start" &&
     printf '%s\n' "$t" | grep -q "^ok: nand: flash carry: none of the fake secrets" && ok "nand: NAND init, flash carry and autostart offline checks pass" ||
     bad "nand: NAND init and autostart offline checks: $rc failed"
+  t=$(sh "$K612/install/wifi-country-test.sh" "$K612" 2>&1); rc=$?
+  printf '%s\n' "$t" | grep '^ok: \|^FAIL: '
+  [ "$rc" = 0 ] && printf '%s\n' "$t" | grep -q "^ok: 5 GHz only for AU, NZ, US" && printf '%s\n' "$t" | grep -q "^ok: the install and NAND kernels start in the worldwide domain 00" &&
+    ok "nand: Wi-Fi country table and its use by the flash carry offline checks pass" || bad "nand: Wi-Fi country offline checks: $rc failed"
+  t=$(sh "$K612/install/wifi-country-apply-test.sh" "$K612" 2>&1); rc=$?
+  printf '%s\n' "$t" | grep '^ok: \|^FAIL: '
+  [ "$rc" = 0 ] && printf '%s\n' "$t" | grep -q "^ok: apply: no phone on the Wi-Fi" && printf '%s\n' "$t" | grep -q "^ok: apply: a phone on the Wi-Fi: later" &&
+    ok "nand: the setup's live Wi-Fi country switch (p2000-wifi-country) offline checks pass" || bad "nand: p2000-wifi-country offline checks: $rc failed"
   t=$(sh "$K612/install/wifi-test.sh" "$K612" 2>&1); rc=$?
   printf '%s\n' "$t" | grep '^ok: \|^FAIL: '
   [ "$rc" = 0 ] && printf '%s\n' "$t" | grep -q "^ok: wifi: good boot" && printf '%s\n' "$t" | grep -q "^ok: wifi: cap" &&

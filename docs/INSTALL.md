@@ -45,13 +45,16 @@ the unit, do not install.
   equalizer frames for the audio DSP. The equalizer only has an effect with
   the DSP option fitted. See
   [SAFETY.md](SAFETY.md#what-openp2000-sends-to-the-mcu).
-- The release images set the Wi-Fi country to **Australia** and use 5 GHz
-  channel 36. There is no setting for it on the unit. Outside Australia this
-  may not match your local radio rules, and that is your responsibility as
-  the person operating the unit; see [SAFETY.md](SAFETY.md#radio).
+- Without a Wi-Fi country chosen, the access point uses 2.4 GHz channel 6,
+  which is allowed in a car in every market checked. Set your country in the
+  setup the screen shows at the first start, or in the web interface (see [4. First start](#4-first-start));
+  choosing the right one is your responsibility as the person operating the
+  unit. See [SAFETY.md](SAFETY.md#radio). (Release 0.3.0 was fixed to
+  Australia, 5 GHz channel 36.)
 - The seller and the vendor of the unit do not support OpenP2000. Expect no
   help from them with a unit that runs it.
-- Only wireless CarPlay works. Wired CarPlay and Android Auto do not.
+- CarPlay works wirelessly and, since 2026-12-16, over the cable (the
+  iPhone in the unit's USB port). Android Auto does not.
 
 ## What the install changes
 
@@ -173,6 +176,11 @@ stick.
 ## 4. First start
 
 - The first start after an install takes longer than later ones.
+- The screen then shows a short setup: a welcome, the country where the car
+  is driven (it sets the Wi-Fi band), and a note on the clock. Use the knob
+  or touch; do it while parked. **Later** shows it again at the next start,
+  and **Settings > System > Setup** runs it again at any time. A unit updated
+  from 0.3.0 shows it once too. Built, not yet confirmed on the car.
 - The unit makes its own Wi-Fi access point password at the first start.
   The release images carry none. To see it, open **Settings > System > Web
   interface > Show Wi-Fi password**.
@@ -183,6 +191,20 @@ stick.
   from **Settings > System > Web interface** and reached at
   `http://openp2000.local` or `http://192.168.43.1` over the unit's Wi-Fi.
   Plain http only.
+- **Set your Wi-Fi country** in the setup, or later on the web interface's
+  **Wi-Fi** page: choose the country where the car is driven and press Save.
+  From the web page it takes effect at the next start (switch the car off,
+  wait until the unit has shut down, start again); from the setup at once if
+  no phone is on the Wi-Fi, otherwise at the next start. The network name
+  and passphrase stay the same. Without a country
+  the unit stays on 2.4 GHz channel 6, which works with CarPlay and is
+  allowed in a car in every market checked. In Australia, New Zealand and
+  the United States the unit then uses 5 GHz channel 36; everywhere else it
+  stays on 2.4 GHz ([SAFETY.md](SAFETY.md#radio) says why). Built, not yet
+  confirmed on the car.
+- **Driving side:** Settings > CarPlay > steering wheel position (or the
+  web interface's CarPlay page) puts CarPlay's dock on the driver's side.
+  It is kept across power-offs; `CP_HAND` on the stick is only the default.
 - SSH is off by default; see [SSH.md](SSH.md).
 - Before you drive with it, read [Driving](SAFETY.md#driving). The reverse
   view and the parking sensor display are aids only, the live camera picture

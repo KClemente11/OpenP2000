@@ -1,0 +1,156 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# p2000-wifi-country (NAND install kernel, /bin/p2000-wifi-country): puts the
+# owner's Wi-Fi country (the root's /var/lib/openp2000/wifi-country.conf,
+# research/wifi-country-20261212.md) on the running access point, when that
+# is safe; otherwise the next start does it, as before. Called by the UI's
+# first-start setup (LIVI fork patch 0011) after it has saved a country, and
+# only while no phone session exists. research/first-start-setup-20261215.md.
+#
+#   p2000-wifi-country apply
+#
+# One line on stdout, the first word for the UI:
+#   applied          hostapd runs again with the country's band settings
+#   unchanged        the access point already runs with them
+#   later <why>      not now (the next start applies it): the network start
+#                    has not finished, the access point is not up, the watcher
+#                    is recovering it, a phone is on the Wi-Fi, another change
+#                    runs, or the radio would keep the old country
+#   failed <what>    the new settings did not come up; the old ones are back
+#                    (or the watcher takes over); the next start tries again
+#
+# Safe means: init's network start has finished, the watcher is not in a
+# step (and is held off while this runs: /run/p2000-wifi-watch.off, removed
+# again unless it was there before), hostapd runs and the access point is up,
+# and no station is associated (hostapd's log: AP-STA-CONNECTED without a
+# later AP-STA-DISCONNECTED since the access point last came up; read only,
+# no address leaves this tool). A phone that has joined is never cut off.
+# Moving to "no country" (00) from a country is left to the next start:
+# hostapd sets a regulatory domain but never clears one.
+#
+# The switch itself is the watcher's step 1 (install/wifi-watch.sh) after the
+# flash carry's band rewrite (install/flash-carry.sh fc_ap_apply): the band
+# keys of /carry/hostapd.conf replaced, hostapd stopped, wlan0 up, hostapd
+# started as init starts it. Nothing here writes NAND or talks to the MCU.
+# Tests: install/wifi-country-apply-test.sh.
+
+PATH=/bin:/sbin:/usr/bin:/usr/sbin${PATH:+:$PATH}
+WC_LIB=${WC_LIB:-/lib/p2000}
+WC_ROOT_FILE=${WC_ROOT_FILE:-/newroot/var/lib/openp2000/wifi-country.conf}
+WC_LOCK=${WC_LOCK:-/run/p2000-wifi-country.lock}
+WC_WAIT_S=${WC_WAIT_S:-20}	# for the access point to come up after the restart
+
+. "$WC_LIB/flash-carry.sh"
+. "$WC_LIB/wifi-watch.sh"
+
+# the root's setting (just written by the UI) before the state partition's copy
+[ -e "$WC_ROOT_FILE" ] && FC_COUNTRY_FILE=$WC_ROOT_FILE
+FC_OUT=$WW_CARRY
+
+wc_log() { echo "$(ww_up) s: $*" >> "$WW_LOGS/wifi-country.log" 2>/dev/null; }
+say() { wc_log "$*"; }
+type diag_note > /dev/null 2>&1 || diag_note() { :; }
+
+# stations associated now, from hostapd's log (a count; no address is printed)
+wc_stations() {
+	awk '
+		/AP-ENABLED|AP-DISABLED|CTRL-EVENT-TERMINATING|INTERFACE-DISABLED/ { split("", s); next }
+		/AP-STA-CONNECTED/ { for (i = 1; i < NF; i++) if ($i ~ /AP-STA-CONNECTED$/) s[$(i + 1)] = 1; next }
+		/AP-STA-DISCONNECTED/ { for (i = 1; i < NF; i++) if ($i ~ /AP-STA-DISCONNECTED$/) delete s[$(i + 1)]; next }
+		END { n = 0; for (k in s) n++; print n }
+	' "$WW_LOGS/hostapd.log" 2>/dev/null
+}
+
+# the access point is up (as the watcher judges it)
+wc_ap_up() {
+	ww_alive "$WW_VARRUN/hostapd.pid" || return 1
+	wv_os=$(ww_read "$WW_SYS/class/net/wlan0/operstate")
+	[ "$wv_os" = up ] || [ "$wv_os" = unknown ] || ww_ap_enabled
+}
+
+# after a restart: hostapd alive and AP-ENABLED its last event, within WC_WAIT_S
+wc_wait_up() {
+	wv_i=0
+	while [ "$wv_i" -lt "$WC_WAIT_S" ]; do
+		ww_alive "$WW_VARRUN/hostapd.pid" && ww_ap_enabled && return 0
+		sleep 1; wv_i=$((wv_i + 1))
+	done
+	return 1
+}
+
+wc_restart() {
+	ww_kill hostapd "$WW_VARRUN/hostapd.pid"
+	ww_ifup || return 1
+	ww_hostapd_start || return 1
+	wc_wait_up
+}
+
+# wc_check: why the switch cannot run now (wc_why), 1; 0 = it can
+wc_check() {
+	wc_why=
+	if [ ! -f "$WW_RUN/p2000-net.status" ]; then wc_why="the Wi-Fi is still starting"
+	elif [ ! -f "$WW_CARRY/hostapd.conf" ] || [ -L "$WW_CARRY/hostapd.conf" ]; then wc_why="there are no access point settings"
+	elif case $(ww_read "$WW_RUN/p2000-wifi.status") in recovering*) true ;; *) false ;; esac; then wc_why="the Wi-Fi watcher is recovering it"
+	elif ! wc_ap_up; then wc_why="the access point is not up"
+	elif [ ! -r "$WW_LOGS/hostapd.log" ]; then wc_why="it cannot tell whether a phone is on the Wi-Fi"
+	elif [ "$(wc_stations)" != 0 ]; then wc_why="a phone is on the Wi-Fi"
+	fi
+	[ -z "$wc_why" ]
+}
+
+wc_apply() {
+	fc_ap_band
+	run_cc=$(sed -n 's/^country=//p' "$FC_AP_INFO" 2>/dev/null | head -n 1)
+	run_band=$(sed -n 's/^band=//p' "$FC_AP_INFO" 2>/dev/null | head -n 1)
+	run_chan=$(sed -n 's/^channel=//p' "$FC_AP_INFO" 2>/dev/null | head -n 1)
+	if [ "$fc_ap_cc:$fc_band:$fc_chan" = "$run_cc:$run_band:$run_chan" ]; then
+		wc_log "unchanged: $fc_ap_desc"
+		echo unchanged; return 0
+	fi
+	if [ "$fc_ap_cc" = 00 ] && [ -n "$run_cc" ] && [ "$run_cc" != 00 ]; then
+		wc_log "later: to no country from $run_cc (the regulatory domain is set only at a start)"
+		echo "later the radio keeps its country until a start"; return 0
+	fi
+	# Hold the watcher off; give a step it may be starting a moment to show.
+	wc_off=$WW_RUN/p2000-wifi-watch.off wc_mine=
+	[ -e "$wc_off" ] || { : > "$wc_off" && wc_mine=1; }
+	trap '[ -z "$wc_mine" ] || rm -f "$wc_off"; rmdir "$WC_LOCK" 2>/dev/null' EXIT
+	sleep 1
+	if ! wc_check; then
+		wc_log "later: $wc_why"
+		echo "later $wc_why"; return 0
+	fi
+	h=$WW_CARRY/hostapd.conf
+	(umask 077; cp -p "$h" "$h.before") || { echo "later the access point settings cannot be kept"; return 0; }
+	cp -p "$FC_AP_INFO" "$FC_AP_INFO.before" 2>/dev/null
+	wc_log "switching: from ${run_band:-?} GHz channel ${run_chan:-?} (country ${run_cc:-?}) to $fc_ap_desc"
+	fc_ap_apply
+	if wc_restart; then
+		rm -f "$h.before" "$FC_AP_INFO.before"
+		wc_log "applied: access point on $fc_ap_desc"
+		diag_note "wifi country: access point switched live to $fc_ap_desc"
+		echo applied; return 0
+	fi
+	wc_log "the access point did not come up on $fc_ap_desc (last: $(ww_hostapd_last)); back to the settings before"
+	mv -f "$h.before" "$h"
+	[ -f "$FC_AP_INFO.before" ] && mv -f "$FC_AP_INFO.before" "$FC_AP_INFO"
+	if wc_restart; then
+		echo "failed the access point stayed on ${run_band:-its} GHz"
+	else
+		echo "failed the Wi-Fi watcher restarts the access point"
+	fi
+	return 0
+}
+
+wc_main() {
+	case ${1:-} in
+	apply) ;;
+	*) echo "usage: p2000-wifi-country apply" >&2; return 2 ;;
+	esac
+	mkdir "$WC_LOCK" 2>/dev/null || { echo "later another change is running"; return 0; }
+	trap 'rmdir "$WC_LOCK" 2>/dev/null' EXIT
+	wc_apply
+}
+
+[ "${WC_LIBRARY:-}" = 1 ] || { wc_main "$@"; exit $?; }

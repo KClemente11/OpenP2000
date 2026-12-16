@@ -16,7 +16,13 @@
 # anew here at every start and is not in the NAND state) come from a small file the UI writes,
 # $UI_SETTINGS (research/settings-simplify-and-persist.md): its valid lines are added to the
 # generated values, see ui_settings below. Without that file the output is what it always was.
-# Test hooks (offline test on the host): HOSTAPD_CONFS, OUT, UI_SETTINGS, UI_SETTINGS_LOG.
+# The driving side is one of them: a valid hand= line of that file wins over CP_HAND, which is
+# then only the default (research/carplay-hand-and-button-20261216.md).
+# The picture and name of the phone's button back to the car (oemName, carplayIcon120/180/256)
+# come from files the web interface writes, see carplay_button below; without them LIVI's
+# defaults stay (the name OpenP2000, the OpenP2000 ring).
+# Test hooks (offline test on the host): HOSTAPD_CONFS, OUT, UI_SETTINGS, UI_SETTINGS_LOG,
+# CARPLAY_BUTTON_DIR.
 set -eu
 OUT=${OUT:-/newroot/root/.config/LIVI/config.json}
 CONFS=${HOSTAPD_CONFS:-"/carry/hostapd.conf /tmp/hostapd-essential.conf"}
@@ -27,6 +33,7 @@ CONFS=${HOSTAPD_CONFS:-"/carry/hostapd.conf /tmp/hostapd-essential.conf"}
 #   CP_DOCK=side|bottom|auto   where the phone puts its bar of recent apps (LIVI's own default is
 #                              bottom, which crowds the icon rows on a 480-line screen)
 #   CP_HAND=lhd|rhd            driving side; the phone puts a side dock on the driver's side
+#                              (the default only: ui-settings.conf's hand= line wins)
 #   CP_INPUT=knob|touch        the car's main input, told to the phone (carPlayPrimaryInput)
 CP_DOCK=${CP_DOCK:-side}
 CP_HAND=${CP_HAND:-lhd}
@@ -46,11 +53,15 @@ four() {
 	a=$2 b=$3 c=$4 d=$5
 }
 # ui_settings: the JSON lines ('  "key": value,') for the valid lines of $UI_SETTINGS, in the
-# fixed order below; nothing without the file. Only these seven keys, none of which this script
-# writes itself, and only these values (the same list as the UI's settings/kept.rs):
+# fixed order below; nothing without the file. Only these eight keys and only these values
+# (the same list as the UI's settings/kept.rs):
 #   autoConn, autoSwitchOnReverse                        true | false
 #   appearanceMode                                        auto | day | night
 #   audioVolume navVolume voiceAssistantVolume callVolume 0 to 1, at most two decimals
+#   hand                                                  0 (left-hand drive) | 1 (right-hand)
+# hand is the one key this script also writes itself (from CP_HAND): it is not a JSON line but
+# a first line "hand=0" or "hand=1", which the caller takes off and puts in its own place, so
+# that config.json never has the key twice.
 # Any other key, a value outside that, a line without '=', a file that is not a regular file
 # or is longer than 1024 bytes is ignored with a note (stderr and $UI_SETTINGS_LOG) and is
 # never an error: a damaged file costs the kept settings, not CarPlay. The last valid line of
@@ -70,7 +81,7 @@ ui_settings() (
 	size=$(wc -c < "$UI_SETTINGS" 2> /dev/null | tr -d ' ')
 	case "$size" in '' | *[!0-9]*) note "the size of $UI_SETTINGS is unknown: ignored"; exit 0 ;; esac
 	[ "$size" -le 1024 ] || { note "$UI_SETTINGS has $size bytes (more than 1024): ignored"; exit 0; }
-	autoConn= appearanceMode= audioVolume= navVolume= voiceAssistantVolume= callVolume= autoSwitchOnReverse=
+	autoConn= appearanceMode= audioVolume= navVolume= voiceAssistantVolume= callVolume= hand= autoSwitchOnReverse=
 	while IFS= read -r line || [ -n "$line" ]; do
 		case "$line" in '' | '#'*) continue ;; esac
 		case "$line" in *=*) ;; *) note "a line without = ignored"; continue ;; esac
@@ -82,6 +93,8 @@ ui_settings() (
 			case "$v" in auto | day | night) ;; *) note "$k: not auto, day or night, ignored"; continue ;; esac ;;
 		audioVolume | navVolume | voiceAssistantVolume | callVolume)
 			case "$v" in 0 | 1 | 0.[0-9] | 0.[0-9][0-9] | 1.0 | 1.00) ;; *) note "$k: not 0 to 1 with at most two decimals, ignored"; continue ;; esac ;;
+		hand)
+			case "$v" in 0 | 1) ;; *) note "$k: not 0 or 1, ignored"; continue ;; esac ;;
 		*)
 			case "$k" in '' | *[!A-Za-z0-9_.-]*) note "a line with an unreadable key ignored" ;; *) note "unknown key $k ignored" ;; esac
 			continue ;;
@@ -93,9 +106,11 @@ ui_settings() (
 		navVolume) navVolume=$v ;;
 		voiceAssistantVolume) voiceAssistantVolume=$v ;;
 		callVolume) callVolume=$v ;;
+		hand) hand=$v ;;
 		autoSwitchOnReverse) autoSwitchOnReverse=$v ;;
 		esac
 	done < "$UI_SETTINGS"
+	[ -z "$hand" ] || printf 'hand=%s\n' "$hand"
 	[ -z "$autoConn" ] || printf '  "autoConn": %s,\n' "$autoConn"
 	[ -z "$appearanceMode" ] || printf '  "appearanceMode": "%s",\n' "$appearanceMode"
 	[ -z "$audioVolume" ] || printf '  "audioVolume": %s,\n' "$audioVolume"
@@ -103,7 +118,61 @@ ui_settings() (
 	[ -z "$voiceAssistantVolume" ] || printf '  "voiceAssistantVolume": %s,\n' "$voiceAssistantVolume"
 	[ -z "$callVolume" ] || printf '  "callVolume": %s,\n' "$callVolume"
 	[ -z "$autoSwitchOnReverse" ] || printf '  "autoSwitchOnReverse": %s,\n' "$autoSwitchOnReverse"
-	note "applied:${autoConn:+ autoConn=$autoConn}${appearanceMode:+ appearanceMode=$appearanceMode}${audioVolume:+ audioVolume=$audioVolume}${navVolume:+ navVolume=$navVolume}${voiceAssistantVolume:+ voiceAssistantVolume=$voiceAssistantVolume}${callVolume:+ callVolume=$callVolume}${autoSwitchOnReverse:+ autoSwitchOnReverse=$autoSwitchOnReverse}"
+	note "applied:${autoConn:+ autoConn=$autoConn}${appearanceMode:+ appearanceMode=$appearanceMode}${audioVolume:+ audioVolume=$audioVolume}${navVolume:+ navVolume=$navVolume}${voiceAssistantVolume:+ voiceAssistantVolume=$voiceAssistantVolume}${callVolume:+ callVolume=$callVolume}${hand:+ hand=$hand}${autoSwitchOnReverse:+ autoSwitchOnReverse=$autoSwitchOnReverse}"
+	exit 0
+)
+# carplay_button: the JSON lines for the phone's button back to the car, from the files the web
+# interface writes (webui/src/carplay.c) into $CARPLAY_BUTTON_DIR; nothing without them.
+#   carplay-label.conf    one line "label=NAME": 1 to 20 of A-Z a-z 0-9 space . , : ' & + ( ) / ! ? _ -
+#                         (no leading or trailing space) -> "oemName"
+#   carplay-icon-N.png    N = 120, 180, 256: a PNG (signature, IHDR first) of N x N pixels, at
+#                         most 24576 bytes -> "carplayIconN", base64; all three or none
+# What does not pass is left out with a note on stderr, never an error (LIVI's defaults stay).
+# The picture is not decoded here: the phone gets the bytes as they are, as LIVI gives its own.
+# A subshell, like ui_settings.
+CARPLAY_BUTTON_DIR=${CARPLAY_BUTTON_DIR:-/newroot/var/lib/openp2000}
+carplay_button() (
+	set +eu
+	note() { echo "carplay-config: carplay button: $*" >&2; }
+	d=$CARPLAY_BUTTON_DIR
+	f=$d/carplay-label.conf
+	if [ -e "$f" ]; then
+		line=
+		{ [ -f "$f" ] && [ -r "$f" ] && [ "$(wc -c < "$f" | tr -d ' ')" -le 64 ]; } 2> /dev/null && IFS= read -r line < "$f"
+		v=${line#label=} ok=1
+		case "$line" in label=*) ;; *) ok=0 ;; esac
+		case "$v" in '' | ' '* | *' ' | *[!A-Za-z0-9\ .,:\'\&+\(\)/!?_-]*) ok=0 ;; esac
+		[ "${#v}" -le 20 ] || ok=0
+		if [ "$ok" = 1 ]; then
+			printf '  "oemName": "%s",\n' "$v"
+			note "name $v"
+		else
+			note "carplay-label.conf is not one label= line of 1 to 20 allowed characters: ignored"
+		fi
+	fi
+	have=0 good=0
+	for n in 120 180 256; do
+		f=$d/carplay-icon-$n.png
+		[ -e "$f" ] || continue
+		have=$((have + 1))
+		size=$( { wc -c < "$f" | tr -d ' '; } 2> /dev/null)
+		case "$size" in '' | *[!0-9]*) size=0 ;; esac
+		head=$( { head -c 24 "$f" | od -An -v -tx1 | tr -d ' \n'; } 2> /dev/null)
+		if [ -f "$f" ] && [ "$size" -ge 33 ] && [ "$size" -le 24576 ] &&
+			[ "$head" = "89504e470d0a1a0a0000000d49484452$(printf '%08x%08x' "$n" "$n")" ]; then
+			good=$((good + 1))
+		else
+			note "carplay-icon-$n.png is not a $n x $n PNG of at most 24576 bytes"
+		fi
+	done
+	[ "$have" = 0 ] && exit 0
+	[ "$good" = 3 ] || { note "the pictures need all three sizes: LIVI's own picture stays"; exit 0; }
+	for n in 120 180 256; do
+		printf '  "carplayIcon%s": "' "$n"
+		base64 < "$d/carplay-icon-$n.png" | tr -d '\n'
+		printf '",\n'
+	done
+	note "own picture (120, 180, 256)"
 	exit 0
 )
 num "$CP_DPI" CP_DPI
@@ -141,9 +210,18 @@ ap_json=
 "
 [ -n "$cc" ] && ap_json="$ap_json  \"country\": \"$cc\",
 "
-# the kept settings (command substitution drops the last newline; an empty result adds nothing)
+# the kept settings (command substitution drops the last newline; an empty result adds nothing);
+# a first line hand=0|1 is the driving side, which takes CP_HAND's place
+NL='
+'
 ui_json=$(ui_settings) || ui_json=
+first=${ui_json%%"$NL"*}
+case "$first" in hand=0 | hand=1) hand=${first#hand=} ui_json=${ui_json#"$first"} ui_json=${ui_json#"$NL"} ;; esac
 [ -z "$ui_json" ] || ui_json="$ui_json
+"
+# the button back to the car (same form)
+button_json=$(carplay_button) || button_json=
+[ -z "$button_json" ] || button_json="$button_json
 "
 {
 	cat <<'EOT'
@@ -178,6 +256,7 @@ EOT
   "projectionViewAreaRight": $vr,
 EOT
 	printf '%s' "$ui_json"
+	printf '%s' "$button_json"
 	cat <<'EOT'
   "audioInputDevice": "ark_adc",
   "huVolumeLinkSystem": false

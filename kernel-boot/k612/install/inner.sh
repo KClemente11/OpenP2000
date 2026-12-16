@@ -286,7 +286,7 @@ if [ "$VARIANT" = nand ]; then
     die "install/init-nand.patch does not apply to the install init"
   sed -i -e "s#^file /init $O/p2000-initramfs/init-install 0755 0 0\$#file /init $O/p2000-initramfs/init-nand 0755 0 0#" \
       -e 's#^file /bin/p2000-autostart /k612/install/p2000-autostart #file /bin/p2000-autostart /k612/install/p2000-autostart-nand #' \
-      -e 's#^file /lib/p2000/stick-hygiene.sh .*$#&\nfile /lib/p2000/p2000-autostart-install.sh /k612/install/p2000-autostart 0644 0 0\nfile /lib/p2000/nand-root.sh /k612/install/nand-root.sh 0644 0 0\nfile /lib/p2000/flash-carry.sh /k612/install/flash-carry.sh 0644 0 0\nfile /lib/p2000/diag.sh /k612/install/diag.sh 0644 0 0\nfile /lib/p2000/wifi-watch.sh /k612/install/wifi-watch.sh 0644 0 0\nfile /lib/p2000/bootlog.sh /k612/install/bootlog.sh 0644 0 0#' \
+      -e 's#^file /lib/p2000/stick-hygiene.sh .*$#&\nfile /lib/p2000/p2000-autostart-install.sh /k612/install/p2000-autostart 0644 0 0\nfile /lib/p2000/nand-root.sh /k612/install/nand-root.sh 0644 0 0\nfile /lib/p2000/flash-carry.sh /k612/install/flash-carry.sh 0644 0 0\nfile /lib/p2000/diag.sh /k612/install/diag.sh 0644 0 0\nfile /lib/p2000/wifi-watch.sh /k612/install/wifi-watch.sh 0644 0 0\nfile /lib/p2000/bootlog.sh /k612/install/bootlog.sh 0644 0 0\nfile /lib/p2000/wifi-country.tab /k612/install/wifi-country.tab 0644 0 0#' \
       "$O/initramfs-install-base.list"
   echo "file /bin/p2000-state /k612/install/p2000-state 0755 0 0" >> "$O/initramfs-install-base.list"
   # The boot history and the records of failed boots in the flash state (bootlog.sh,
@@ -321,6 +321,10 @@ if [ "$VARIANT" = nand ]; then
   arm-linux-gnueabihf-strip "$O/p2000-initramfs/p2000-sshkey"
   echo "file /bin/p2000-sshkey $O/p2000-initramfs/p2000-sshkey 0755 0 0" >> "$O/initramfs-install-base.list"
   echo "file /bin/p2000-ssh /k612/install/p2000-ssh 0755 0 0" >> "$O/initramfs-install-base.list"
+  # The UI's first-start setup puts the chosen Wi-Fi country on the running access point
+  # when no phone is on it (research/first-start-setup-20261215.md). Offline checks:
+  # install/wifi-country-apply-test.sh.
+  echo "file /bin/p2000-wifi-country /k612/install/p2000-wifi-country 0755 0 0" >> "$O/initramfs-install-base.list"
   # The MCU listener (k419/tools/mculisten.c) with nolibc too: about 9 KB instead of the
   # spike's static glibc build (387,456 B, 234 KB gzip; research/install-kernel-size.md
   # section 11). The host test runs on the host build (as the spike's inner.sh) and, where
@@ -360,8 +364,10 @@ if [ "$VARIANT" = nand ]; then
     grep -q '^file /lib/p2000/diag.sh /k612/install/diag.sh 0644 0 0$' "$O/initramfs-install-base.list" &&
     grep -q '^file /lib/p2000/wifi-watch.sh /k612/install/wifi-watch.sh 0644 0 0$' "$O/initramfs-install-base.list" &&
     grep -q '^file /lib/p2000/bootlog.sh /k612/install/bootlog.sh 0644 0 0$' "$O/initramfs-install-base.list" &&
+    grep -q '^file /lib/p2000/wifi-country.tab /k612/install/wifi-country.tab 0644 0 0$' "$O/initramfs-install-base.list" &&
     grep -q '^file /bin/p2000-bootlog /k612/install/p2000-bootlog 0755 0 0$' "$O/initramfs-install-base.list" &&
     grep -q '^file /bin/p2000-ssh /k612/install/p2000-ssh 0755 0 0$' "$O/initramfs-install-base.list" &&
+    grep -q '^file /bin/p2000-wifi-country /k612/install/p2000-wifi-country 0755 0 0$' "$O/initramfs-install-base.list" &&
     grep -q "^file /bin/p2000-sshkey $O/p2000-initramfs/p2000-sshkey 0755 0 0\$" "$O/initramfs-install-base.list" ||
     die "rewriting the initramfs list for the NAND variant failed"
 fi

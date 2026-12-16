@@ -129,8 +129,10 @@ third step's CMA pool and decoder node and the fourth step's LCD driver) adds:
 - **Mainline as is:** MUSB core, usb-storage, SCSI disk, VFAT, cfg80211,
   mac80211 and `rtw88` with `rtw88_8821cu` (access-point mode is supported over
   USB; only SDIO is station-only). For a chip whose EFUSE says "worldwide", as
-  ours does, `rtw88` accepts a user regulatory hint, so the command line passes
-  `cfg80211.ieee80211_regdom=AU`, the setting channel 36 needed under 4.19.
+  ours does, `rtw88` accepts a user regulatory hint. The command line passes
+  `cfg80211.ieee80211_regdom=00` (worldwide; it was `AU` until the Wi-Fi
+  country setting) and hostapd sets the owner's country before the access
+  point starts (`research/wifi-country-20261212.md`).
 - **Pinned inputs:** the RTL8821C firmware from linux-firmware tag `20261019`
   (`2ef409bc…`; linux-firmware publishes no per-file hash, so this is the hash
   downloaded from kernel.org) and wireless-regdb `2026.09.03` (`b22e0901…`, from

@@ -86,6 +86,8 @@ mark() {
 # KEY=value lines, '#' comments, CR tolerated (FAT, any editor). Never sourced:
 # each known key is matched and its value checked; anything else is reported
 # and ignored, and a bad value keeps the default. No secrets belong in it.
+# CP_HAND is only the default driving side: carplay-config.sh takes a valid
+# hand= line of the UI's ui-settings.conf (screen or web interface) over it.
 CP_HAND=lhd CP_DOCK=side CP_DPI=0 CP_SAFE=0,0,0,0 CP_VIEW=0,0,0,0 CP_INPUT=knob CP_UI=1
 # four_ok VALUE: four whole numbers 0..9999, comma separated
 four_ok() {

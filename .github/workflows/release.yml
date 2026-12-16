@@ -41,7 +41,7 @@ jobs:
           K=$PWD/kernel-boot/k612
           fail=0
           for t in "install/init-test.sh $K" "install/bootlog-test.sh $K" "install/wifi-test.sh $K" \
-                   "install/nand-test.sh $K" "install/autostart-test.sh $K" "initramfs/autostart-test.sh $K/initramfs" \
+                   "install/nand-test.sh $K" "install/wifi-country-test.sh $K" "install/wifi-country-apply-test.sh $K" "install/autostart-test.sh $K" "initramfs/autostart-test.sh $K/initramfs" \
                    rootfs/test-webui-service.sh rootfs/test-carplay-config.sh rootfs/test-webui-outside.sh; do
             set -- $t
             echo "::group::$1"

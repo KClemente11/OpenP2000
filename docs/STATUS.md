@@ -47,12 +47,18 @@ a release's notes say otherwise, that exact image has not been run on a car
 | Media page | Confirmed on the car | Upstream LIVI's new layout. Build r6: the knob reaches Back, previous, play/pause and next, the buttons control the phone, and the page has a back chevron. On r5 only two buttons were reachable and they did nothing. |
 | About page | Confirmed on the car | Build r6: the knob scrolls through every row. On r5 the rows below the first screen could not be reached. |
 | Show Wi-Fi password | Confirmed on the car | Build r6: Settings > System > Web interface shows the unit's network name and access point passphrase, so a user can join the unit's Wi-Fi for the web interface. |
+| Wired CarPlay | Confirmed on the car (2026-12-16) | The iPhone in the USB port: CarPlay over the cable with music and Siri (test build `wired-all-4a4bbbc`). The external port's USB driver gives each of the phone's streams its own hardware endpoint (`musb_hdrc.ark_bigfifo`, set when CarPlay starts) and the USB network reads the phone's notifications; Siri's uncompressed answers pass a jitter buffer. A cable whose network stays silent for 30 s is given up until the phone is unplugged, so wireless CarPlay can start: built, not yet needed on the car. Calls over the cable not checked separately. Details: [wired-carplay-r7-20261216.md](../kernel-boot/k612/research/wired-carplay-r7-20261216.md); earlier attempt: [wired-carplay-r6-20261211.md](../kernel-boot/k612/research/wired-carplay-r6-20261211.md). |
+| Driving side (steering wheel position) | Confirmed on the car (2026-12-16) | Settings > CarPlay; CarPlay reconnects with its dock on that side; kept across power-offs, the stick's `CP_HAND` is only the default. The web interface's CarPlay page has the same setting (applied at the next start): built, not yet confirmed. See [the note](../kernel-boot/k612/research/carplay-hand-and-button-20261216.md). |
+| CarPlay's button back to the car | Confirmed on the car (2026-12-16) | Shows the OpenP2000 ring instead of LIVI's logo. Your own label and picture from the web interface (shown from the next start): built, not yet confirmed. |
+| Wi-Fi country setting and 2.4 GHz default | Built, not yet confirmed on the car | Without a country the access point runs on 2.4 GHz channel 6 in the worldwide domain; the web interface's Wi-Fi page saves the owner's country for the next start (AU, NZ, US: 5 GHz channel 36; every other country: 2.4 GHz channel 6). Offline tests only. Release 0.3.0's fixed Australia setting (5 GHz channel 36) is the only one that ran on the car. See [SAFETY.md](SAFETY.md#radio). |
+| First-start setup on the screen | Partly confirmed on the car | Shown at the first start of a test build on the car (2026-12-16); with a phone already paired, CarPlay came up over it. The rest: Shown once at the first start (and on a unit updated from 0.3.0): welcome, Wi-Fi country, a note on the clock. Knob and touch. Settings > System > Setup runs it again. The country it saves is the web interface's; with no phone on the Wi-Fi the band changes at once, otherwise at the next start. Simulator and offline tests only. |
+| Clock from the iPhone | Built, not yet confirmed on the car | The top bar shows the iPhone's local time after CarPlay has connected, blank before; it used to show a fixed 11:05. The unit has no clock that runs while the car is off. Simulator and offline tests only. |
+| Bounded call delay and quicker first speech streams | Built, not yet confirmed on the car | Calls, Siri and navigation prompts: a bound on how late the car plays the downlink and sends the microphone audio, so a stall leaves a short gap instead of the 2 to 3 s lasting delay heard in both directions on build r6; one ready output serves Siri, calls and prompts of its rate; the microphone path is started once when music first plays. Reproducer and unit tests only. See [the notes](../kernel-boot/k612/research/audio-first-stream-and-call-delay-20261215.md). |
 | Per-unit Wi-Fi passphrase | Built, not yet confirmed on the car | Each unit makes its own access point passphrase at first start. The images carry none. |
 | Boot logo shown by U-Boot | Offline/simulator only | The tool and the picture exist. The logo partition (mtd8) has not been flashed; the unit still shows the original logo first. |
 | Over-the-air updates | Offline/simulator only | A signed add-on package format (Ed25519, Monocypher) with an update tool, tested in QEMU with simulated NAND including power cuts. No signing key is deployed and nothing has run on the unit. |
 | Restoring the complete original system (kernel and root) from a stick | Offline/simulator only | The stick mode exists. It has never been run on the unit. |
 | Android Auto | Not working | LIVI supports it, but it is switched off in the P2000 build and no session has been tried. |
-| Wired CarPlay | Not working | Switched off on main. Tried in build r6: the phone was detected and the USB link came up, but the Bluetooth path started a wireless session at the same time, the screen flickered, and the unit's USB controller dropped the link after about 20 s. A userspace fix tried over SSH did not work yet. The work continues on the branch `feature/wired-carplay`. Details: [wired-carplay-r6-20261211.md](../kernel-boot/k612/research/wired-carplay-r6-20261211.md). |
 | Touch input | Not working | Untested: my car has no touchscreen. Touch stays a configuration option. |
 
 ## Known gaps and risks
@@ -70,19 +76,33 @@ a release's notes say otherwise, that exact image has not been run on a car
 - The Wi-Fi access point has sometimes failed to come up after a cold start.
 - The access point runs at 20 MHz; the wider 80 MHz channel is not set up
   in OpenP2000 yet.
+- A Wi-Fi country saved in the web interface is applied at the next start.
+  The screen's first-start setup applies it at once only when no phone is on
+  the Wi-Fi; restarting the access point live has not been tried on the
+  car. OpenP2000 sets no transmit power limit of its own: the Wi-Fi driver ignores it, so
+  the countries that limit 5 GHz in a car to 40 mW stay on 2.4 GHz. The
+  unit's radio output has not been measured.
+- Bluetooth and the 2.4 GHz access point share the band. The UI keeps the
+  unit discoverable during a CarPlay session; whether that disturbs CarPlay
+  on 2.4 GHz has not been checked on the car.
 - The CPU is close to full load during calls and Siri, and the Bluetooth
   serial link can lose bytes under load.
 
 **Not working or not done**
 
 - Android Auto: switched off, no session ever tried.
-- Wired CarPlay: switched off. On build r6, which has it on, a plugged-in
-  phone makes the screen flicker before CarPlay settles on Wi-Fi. Work on the
-  branch `feature/wired-carplay`.
+- Wired CarPlay runs on a kernel that still carries the USB driver's
+  debugging trace (rate-limited lines in the kernel log) and `usbmon`; both go
+  once wired CarPlay has run longer. Calls over the cable and the fallback to
+  wireless after a silent cable have not been checked on the car.
+- With a phone already paired, CarPlay can come up over the first-start
+  setup screen.
 - Touch input: untested.
 - The live reverse camera picture is not confirmed (no camera signal in my
   car).
 - The U-Boot boot logo and over-the-air updates have never run on a unit.
+- The clock is blank after each start until CarPlay connects: the unit
+  keeps no time while the car is off.
 
 **Not tested**
 
@@ -110,8 +130,8 @@ a release's notes say otherwise, that exact image has not been run on a car
 - The reverse view is an aid only, and its live camera picture is not
   confirmed. The guide lines and the parking sensor display have not been
   measured against real distances.
-- The Wi-Fi country is fixed to Australia in the images, on 5 GHz channel
-  36. Outside Australia that may not match the local radio rules
-  ([SAFETY.md](SAFETY.md#radio)).
+- The Wi-Fi country is the owner's choice, in the first-start setup or the
+  web interface; without one the access point stays on 2.4 GHz channel 6. A wrong country can break the
+  local radio rules ([SAFETY.md](SAFETY.md#radio)).
 
 See [SAFETY.md](SAFETY.md) and [RECOVERY.md](RECOVERY.md).

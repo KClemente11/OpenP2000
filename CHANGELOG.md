@@ -12,7 +12,74 @@ the About page shows `0.3.0-alpha`. An empty `release/STAGE` ends that.
 
 ## Unreleased
 
-Nothing yet.
+- **Wired CarPlay works.** Plugging the iPhone into the unit's USB port
+  starts CarPlay over the cable, with music and Siri; confirmed on the car
+  (2026-12-16). Two fixes made it work: the USB driver of the external port
+  gives each of the phone's streams a hardware endpoint of its own
+  (`musb_hdrc.ark_bigfifo`, switched on when CarPlay starts), and the USB
+  network now reads the phone's status notifications. Siri's answers over
+  the cable come as uncompressed audio and now pass a jitter buffer, so they
+  are no longer cut. If the phone sends nothing over the cable's network for
+  30 s, the unit gives up on the cable until the phone is unplugged, so
+  wireless CarPlay can start (built, not yet needed on the car). The kernel
+  still carries the USB driver's debugging trace and `usbmon` from this work.
+  Details: [the notes](https://github.com/gozmanyoni/OpenP2000/blob/main/kernel-boot/k612/research/wired-carplay-r7-20261216.md).
+- **Driving side setting.** Settings > CarPlay has the steering wheel
+  position; CarPlay reconnects with its dock on the driver's side, and the
+  choice is kept across power-offs. The stick's `CP_HAND` is now only the
+  default. Confirmed on the car; the same setting on the web interface's
+  CarPlay page is built, not yet confirmed.
+- **OpenP2000 icon on CarPlay's button back to the car.** It replaces LIVI's
+  logo; confirmed on the car. The web interface can set your own label and
+  picture for that button, shown from the next start (built, not yet
+  confirmed). Only the OpenP2000 mark ships; no third-party logo is included
+  or offered.
+- **Wi-Fi country setting; 2.4 GHz by default.** Without a country chosen the
+  access point now runs on 2.4 GHz channel 6, 20 MHz, in the worldwide radio
+  domain: allowed inside a car in every market checked, and CarPlay works on
+  it with no setup. The web interface has a new Wi-Fi page to choose the
+  country where the car is driven; it takes effect at the next start, and the
+  network name and passphrase stay the same. Australia, New Zealand and the
+  United States then get 5 GHz channel 36; Canada, the EU/EEA, the UK,
+  Switzerland, Japan and every other country stay on 2.4 GHz channel 6,
+  because the unit's Wi-Fi driver cannot hold the 40 mW in-car limit for
+  5 GHz (details and sources:
+  [docs/SAFETY.md](https://github.com/gozmanyoni/OpenP2000/blob/main/docs/SAFETY.md#radio)).
+  A unit updated from 0.3.0 (fixed to Australia, 5 GHz channel 36) runs on
+  2.4 GHz until a country is chosen. Choosing the right country is the
+  owner's responsibility. Built, not yet confirmed on the car.
+- **First-start setup on the screen.** At the first start, and once on a
+  unit updated from 0.3.0, the car screen shows a short setup: a welcome
+  (OpenP2000 is experimental; the road comes first), the country where the
+  car is driven (the same in-car table as the web interface, with the Wi-Fi
+  band beside each country; the knob's tilt jumps a letter), a note on the
+  clock, done. It works with the knob and with touch. **Later** leaves it
+  for the next start; **Settings > System > Setup** runs it again. If a
+  country is already set in the web interface, that step is left out. With
+  no phone on the Wi-Fi the new band is used at once; while a phone is
+  connected, or CarPlay runs, it changes at the next start and the screen
+  says so. The reverse view stays on top of the setup, and a phone that
+  connects during it gets CarPlay as usual: the setup waits behind it and
+  comes back where it was. Built, not yet confirmed on the car.
+- **Clock from the iPhone.** The top bar's clock showed a fixed 11:05. It
+  now shows the iPhone's local time once CarPlay has connected and is blank
+  before: the unit keeps no time while the car is off. Built, not yet
+  confirmed on the car.
+
+- **Calls no longer stay late after a hiccup; quicker first Siri and
+  navigation prompts.** On build r6 a call could be 2 to 3 s late in both
+  directions. Offline, a short stall of the call audio reproduced exactly
+  that: the car kept the delay in the earpiece for the rest of the call, and
+  the time stamps of the microphone audio sent to the phone fell behind by
+  the same amount. Both directions now have a bound on how late audio may be:
+  after a stall the call has a short gap instead of a lasting delay. Audio
+  outputs kept ready for speech now also serve navigation prompts, one more
+  is kept ready, and the microphone path is started once when music first
+  plays, so the first Siri request and the first prompt start with less work.
+  Each part can be switched off in `/etc/openp2000/carplay.env` (see
+  `carplay.env.example`). Built and tested offline, not yet confirmed on the
+  car
+  ([notes](kernel-boot/k612/research/audio-first-stream-and-call-delay-20261215.md)).
 
 ## 0.3.0 (2026-12-12)
 

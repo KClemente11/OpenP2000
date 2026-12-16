@@ -46,7 +46,7 @@ CONFIG_LOCALVERSION="-install-nand"
 #   Without a built-in hci_uart the name matches nothing at boot (an insmod of the
 #   module would probe asynchronously too; the autostart waits for hci0 either way).
 # oops=panic, mem=, the regulatory domain and the rest are the install line's.
-CONFIG_CMDLINE="console=tty0 loglevel=4 lpj=2297856 mem=180M rdinit=/init oops=panic fbcon=font:VGA8x8 cfg80211.ieee80211_regdom=AU ark1668_lcdfb.boot=0 ark_nand_ro.register_mtd=1 ubi.mtd=rootfs ubi.mtd=userdata,0,0,1 ubi.block=0,rootfs driver_async_probe=hci_uart_h5"
+CONFIG_CMDLINE="console=tty0 loglevel=4 lpj=2297856 mem=180M rdinit=/init oops=panic fbcon=font:VGA8x8 cfg80211.ieee80211_regdom=00 ark1668_lcdfb.boot=0 ark_nand_ro.register_mtd=1 ubi.mtd=rootfs ubi.mtd=userdata,0,0,1 ubi.block=0,rootfs driver_async_probe=hci_uart_h5"
 
 # ---- MTD core and the read-only controller driver (built in) -------------------
 CONFIG_MTD=y

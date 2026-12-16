@@ -1,0 +1,2460 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 21:31:02 +1100
+Subject: [PATCH 11/16] OpenP2000: first-start setup (Wi-Fi country, clock) and
+ the phone's time on the clock
+
+At a start the P2000 UI shows a short setup until it has been finished
+once: a welcome (experimental software, the driver's attention first), the
+country the car is driven in (the in-car table /lib/p2000/wifi-country.tab,
+by name, "Other / not listed" for the worldwide row; the band beside each),
+a note on the clock, done. The knob turns between the stops, tilting jumps a
+first letter, Back goes one step back; touch has the buttons, the rows, a
+letter strip and the back chevron. "Later" leaves it for the next start.
+
+The country is written to the root's /var/lib/openp2000/wifi-country.conf
+as the web interface writes it (same checks of the table, a new file
+renamed over the old); the setup's record is setup.conf beside it. Without
+a phone session the UI asks /bin/p2000-wifi-country to switch the access
+point now; that tool refuses while a phone is on the Wi-Fi, and the screen
+says the band changes at the next start. While a session exists the switch
+is not asked for. A country already set (web interface) leaves the country
+step out at the first start. Settings > System > Setup shows the country and
+runs the setup again.
+
+The reverse view stays over the setup and takes its keys. A phone session
+that starts during the setup takes the screen as before; the setup waits
+behind CarPlay and is back, where it was, with the UI.
+
+The top bar's clock (--core) shows the phone's local time: the system clock
+the helper sets from the phone, plus core's system.utcOffsetMinutes. Before
+the phone has set them it is blank, not a fixed 11:05; the loop wakes once
+a minute for it. The other modes keep the fixed time for their pictures.
+
+Checks: setup_checks in --check (knob, touch, shown once, country already
+set, reverse, a phone during the setup, Run again) and unit tests of the
+flow, the clock, the table and the record.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../livi-ui-model/src/settings/custom/mod.rs  |   1 +
+ .../livi-ui-model/src/settings/first_setup.rs | 217 +++++++
+ .../crates/livi-ui-model/src/settings/mod.rs  |   2 +
+ .../crates/livi-ui-model/src/settings/node.rs |   3 +
+ .../src/settings/schemas/system.rs            |   7 +
+ .../src/settings/wifi_country.rs              | 368 +++++++++++
+ .../livi-ui/examples/openp2000/clock.rs       | 116 ++++
+ .../livi-ui/examples/openp2000/setup.rs       | 575 +++++++++++++++++
+ .../livi-ui/examples/openp2000_simulator.rs   | 592 +++++++++++++++++-
+ .../crates/livi-ui/src/settings_ui/render.rs  |   1 +
+ native/crates/livi-ui/ui/app.slint            |  12 +-
+ native/crates/livi-ui/ui/setup.slint          | 251 ++++++++
+ 12 files changed, 2140 insertions(+), 5 deletions(-)
+ create mode 100644 native/crates/livi-ui-model/src/settings/first_setup.rs
+ create mode 100644 native/crates/livi-ui-model/src/settings/wifi_country.rs
+ create mode 100644 native/crates/livi-ui/examples/openp2000/clock.rs
+ create mode 100644 native/crates/livi-ui/examples/openp2000/setup.rs
+ create mode 100644 native/crates/livi-ui/ui/setup.slint
+
+diff --git a/native/crates/livi-ui-model/src/settings/custom/mod.rs b/native/crates/livi-ui-model/src/settings/custom/mod.rs
+index ce3d457d..ce1b33f3 100644
+--- a/native/crates/livi-ui-model/src/settings/custom/mod.rs
++++ b/native/crates/livi-ui-model/src/settings/custom/mod.rs
+@@ -63,6 +63,7 @@ pub fn rows(page: CustomPage, state: &Value, t: &Strings, facts: &Facts) -> Opti
+         CustomPage::EqProfiles => eq::profiles(state, t),
+         CustomPage::SshAccess => crate::settings::ssh_access::rows(),
+         CustomPage::WifiPassword => crate::settings::web_setting::wifi_rows(),
++        CustomPage::FirstSetup => crate::settings::first_setup::rows(),
+         _ => return None,
+     })
+ }
+diff --git a/native/crates/livi-ui-model/src/settings/first_setup.rs b/native/crates/livi-ui-model/src/settings/first_setup.rs
+new file mode 100644
+index 00000000..96a64235
+--- /dev/null
++++ b/native/crates/livi-ui-model/src/settings/first_setup.rs
+@@ -0,0 +1,217 @@
++// SPDX-FileCopyrightText: 2026 Yoni Gozman
++// SPDX-License-Identifier: GPL-3.0-or-later
++//
++// OpenP2000 (fork only): the first-start setup on the P2000 (welcome, the
++// Wi-Fi country, the clock; the flow itself is the P2000 UI's,
++// examples/openp2000/setup.rs). This is its record and its Settings page.
++//
++//   /var/lib/openp2000/setup.conf   `done=1` once the setup has been finished;
++//                                   kept in the NAND state like the other
++//                                   settings (NAND_STATE_COPY). Without it the
++//                                   setup shows at the start.
++//
++// Settings > System > Setup shows the Wi-Fi country in use and runs the setup
++// again ("Run again": a change `openp2000Setup.run` that `take` hands to the
++// UI, never to core).
++//
++// The setup exists where the in-car table does (`wifi_country::available`:
++// the P2000's NAND kernel); OPENP2000_SETUP=1 or 0 forces it on or off.
++// The record's path can be moved for tests: OPENP2000_SETUP_FILE.
++
++use std::io::Write;
++use std::path::{Path, PathBuf};
++
++use serde_json::{Value, json};
++
++use crate::settings::custom::info;
++use crate::settings::node::{CustomPage, Kind, Label, Node};
++use crate::settings::view::{Change, Row, RowKind};
++use crate::settings::wifi_country;
++
++pub const FILE: &str = "/newroot/var/lib/openp2000/setup.conf";
++/// The config object of the page's button (never sent to core).
++pub const CONFIG_KEY: &str = "openp2000Setup";
++pub const ROUTE: &str = "setup";
++
++pub fn file_path() -> PathBuf {
++    std::env::var_os("OPENP2000_SETUP_FILE")
++        .filter(|v| !v.is_empty())
++        .map_or_else(|| PathBuf::from(FILE), PathBuf::from)
++}
++
++/// Whether this system has the setup.
++pub fn available() -> bool {
++    match std::env::var("OPENP2000_SETUP").as_deref() {
++        Ok("1") => true,
++        Ok("0") => false,
++        _ => wifi_country::available(),
++    }
++}
++
++/// `done=1` on a line of its own.
++pub fn parse(text: &str) -> bool {
++    text.lines().any(|l| l.trim_end_matches('\r') == "done=1")
++}
++
++/// Whether the setup has been finished on this unit.
++pub fn done() -> bool {
++    std::fs::read_to_string(file_path()).is_ok_and(|t| parse(&t))
++}
++
++pub fn render() -> String {
++    "# Written by the OpenP2000 first-start setup; without it the setup shows at the start.\n\
++     # Settings > System > Setup runs it again.\n\
++     done=1\n"
++        .into()
++}
++
++/// Records the setup as finished (a new file in the same directory, flushed, renamed).
++pub fn mark_done() -> std::io::Result<()> {
++    write_to(&file_path())
++}
++
++fn write_to(path: &Path) -> std::io::Result<()> {
++    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
++        std::fs::create_dir_all(dir)?;
++    }
++    let mut tmp = path.as_os_str().to_owned();
++    tmp.push(".new");
++    let tmp = PathBuf::from(tmp);
++    let _ = std::fs::remove_file(&tmp);
++    let result = (|| {
++        let mut f = std::fs::OpenOptions::new()
++            .write(true)
++            .create_new(true)
++            .open(&tmp)?;
++        f.write_all(render().as_bytes())?;
++        f.sync_all()?;
++        std::fs::rename(&tmp, path)
++    })();
++    if result.is_err() {
++        let _ = std::fs::remove_file(&tmp);
++    }
++    result
++}
++
++/// The page, for the System section; `None` where there is no setup.
++pub fn node() -> Option<Node> {
++    // (not in this crate's own tests: the tree they compare is LIVI's)
++    (!cfg!(test) && available()).then(page)
++}
++
++pub fn page() -> Node {
++    Node::route(
++        ROUTE,
++        Label::plain("Setup"),
++        vec![Node::new(
++            Kind::Custom(CustomPage::FirstSetup),
++            Label::plain("Setup"),
++            "",
++        )],
++    )
++    .icon("wifiCountry")
++}
++
++/// The page's rows (`custom::rows` for `CustomPage::FirstSetup`).
++pub fn rows() -> Vec<Row> {
++    let table = wifi_country::load_table();
++    let mut rows = vec![info(
++        "Wi-Fi country".into(),
++        None,
++        wifi_country::describe(&table, &wifi_country::saved()),
++    )];
++    if let Some(now) = wifi_country::running() {
++        rows.push(info(
++            "Wi-Fi now".into(),
++            None,
++            format!("{} channel {}", now.band.text(), now.channel),
++        ));
++    }
++    rows.push(Row {
++        kind: RowKind::Button,
++        label: "First-start setup".into(),
++        button: "Run again".into(),
++        outlined: true,
++        enabled: true,
++        change: Some(Change::Config(json!({ CONFIG_KEY: { "run": true } }))),
++        ..Row::default()
++    });
++    rows
++}
++
++/// Takes the page's changes out of `changes` (they are not core's); the
++/// second value says whether the setup was asked for.
++pub fn take(changes: Vec<Change>) -> (Vec<Change>, bool) {
++    let mut run = false;
++    let rest = changes
++        .into_iter()
++        .filter(|change| {
++            let Change::Config(patch) = change else {
++                return true;
++            };
++            match patch.get(CONFIG_KEY) {
++                Some(ours) => {
++                    run |= ours.get("run").and_then(Value::as_bool) == Some(true);
++                    false
++                }
++                None => true,
++            }
++        })
++        .collect();
++    (rest, run)
++}
++
++/// Whether the node is the page.
++pub fn is_page(node: &Node) -> bool {
++    matches!(&node.kind, Kind::Route { route, .. } if *route == ROUTE)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_record_is_one_line() {
++        assert!(parse(&render()));
++        assert!(parse("done=1\r\n"));
++        assert!(!parse("done=0\n"));
++        assert!(!parse("# done=1\n"));
++        assert!(!parse(""));
++    }
++
++    #[test]
++    fn the_record_is_written_whole() {
++        let dir = std::env::temp_dir().join(format!("first-setup-test-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        let path = dir.join("var/lib/openp2000/setup.conf");
++        write_to(&path).unwrap();
++        assert!(parse(&std::fs::read_to_string(&path).unwrap()));
++        assert!(!dir.join("var/lib/openp2000/setup.conf.new").exists());
++        write_to(&path).unwrap();
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn run_again_is_taken_and_never_reaches_core() {
++        let mine = Change::Config(json!({ CONFIG_KEY: { "run": true } }));
++        let other = Change::Config(json!({ "darkMode": true }));
++        let (rest, run) = take(vec![other.clone(), mine]);
++        assert!(run);
++        assert_eq!(rest, vec![other.clone()]);
++        let (rest, run) = take(vec![other.clone()]);
++        assert!(!run);
++        assert_eq!(rest, vec![other]);
++    }
++
++    #[test]
++    fn the_page_has_the_button_last() {
++        let rows = rows();
++        let last = rows.last().unwrap();
++        assert_eq!(
++            (last.kind, last.button.as_str()),
++            (RowKind::Button, "Run again")
++        );
++        assert!(matches!(&last.change, Some(Change::Config(p)) if p[CONFIG_KEY]["run"] == true));
++        assert!(is_page(&page()));
++    }
++}
+diff --git a/native/crates/livi-ui-model/src/settings/mod.rs b/native/crates/livi-ui-model/src/settings/mod.rs
+index b9c23430..8e671316 100644
+--- a/native/crates/livi-ui-model/src/settings/mod.rs
++++ b/native/crates/livi-ui-model/src/settings/mod.rs
+@@ -8,6 +8,7 @@ pub mod color;
+ pub mod custom;
+ pub mod mask;
+ pub mod dsp_eq;
++pub mod first_setup;
+ pub mod kept;
+ pub mod node;
+ pub mod profile;
+@@ -18,6 +19,7 @@ pub mod sysinfo;
+ pub mod value;
+ pub mod view;
+ pub mod web_setting;
++pub mod wifi_country;
+ 
+ use node::{Label, Node};
+ 
+diff --git a/native/crates/livi-ui-model/src/settings/node.rs b/native/crates/livi-ui-model/src/settings/node.rs
+index db82ff46..443e0606 100644
+--- a/native/crates/livi-ui-model/src/settings/node.rs
++++ b/native/crates/livi-ui-model/src/settings/node.rs
+@@ -142,6 +142,9 @@ pub enum CustomPage {
+     /// OpenP2000 (fork only): the Wi-Fi network and its password on
+     /// Settings > System > Web interface, shown on request (`settings::web_setting`).
+     WifiPassword,
++    /// OpenP2000 (fork only): Settings > System > Setup on the P2000, the
++    /// Wi-Fi country and "Run again" (`settings::first_setup`).
++    FirstSetup,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq)]
+diff --git a/native/crates/livi-ui-model/src/settings/schemas/system.rs b/native/crates/livi-ui-model/src/settings/schemas/system.rs
+index 1b73a231..7103f895 100644
+--- a/native/crates/livi-ui-model/src/settings/schemas/system.rs
++++ b/native/crates/livi-ui-model/src/settings/schemas/system.rs
+@@ -79,5 +79,12 @@ pub fn schema() -> Node {
+     {
+         children.push(ssh);
+     }
++    // OpenP2000 (fork only): the first-start setup's page, where the setup exists
++    // (the in-car Wi-Fi table of the P2000's NAND kernel).
++    if let (Some(setup), Kind::Route { children, .. }) =
++        (crate::settings::first_setup::node(), &mut page.kind)
++    {
++        children.push(setup);
++    }
+     page
+ }
+diff --git a/native/crates/livi-ui-model/src/settings/wifi_country.rs b/native/crates/livi-ui-model/src/settings/wifi_country.rs
+new file mode 100644
+index 00000000..8b86ba25
+--- /dev/null
++++ b/native/crates/livi-ui-model/src/settings/wifi_country.rs
+@@ -0,0 +1,368 @@
++// SPDX-FileCopyrightText: 2026 Yoni Gozman
++// SPDX-License-Identifier: GPL-3.0-or-later
++//
++// OpenP2000 (fork only): the owner's Wi-Fi country on the P2000 (the P2000
++// research tree: research/wifi-country-20261212.md).
++//
++// One source of truth, shared with the unit's own scripts and its web page:
++//
++//   /lib/p2000/wifi-country.tab   the in-car table of the NAND kernel's
++//                                 initramfs (install/wifi-country.tab): per
++//                                 country the band, channel and power cap the
++//                                 access point uses inside a car, `|` fields
++//   /var/lib/openp2000/wifi-country.conf   the owner's choice in the root, one
++//                                 line `country=XX` (00 = not set), kept in the
++//                                 NAND state by `p2000-state flash-sync`
++//   /run/p2000-ap.info            what the access point runs now (country,
++//                                 band, channel), written by the flash carry
++//
++// The rows are checked exactly as the flash carry (`flash-carry.sh fc_row`)
++// and the web interface (`webui/src/wifi.c`) check them, so that no screen
++// offers a country the unit would refuse: band 2.4 with channel 1, 6 or 11,
++// or band 5 with channel 36, and no power cap ("-"); the first row of a code
++// counts. The choice is written like the web interface writes it (a new
++// file in the same directory, flushed, renamed over the old one).
++//
++// The UI runs outside the root (mounted at /newroot), so the default paths
++// are seen from there. Tests move them: OPENP2000_WIFI_COUNTRY_TAB,
++// OPENP2000_WIFI_COUNTRY_FILE, OPENP2000_AP_INFO.
++
++use std::io::Write;
++use std::path::{Path, PathBuf};
++
++pub const TABLE: &str = "/lib/p2000/wifi-country.tab";
++pub const FILE: &str = "/newroot/var/lib/openp2000/wifi-country.conf";
++pub const AP_INFO: &str = "/run/p2000-ap.info";
++/// The code of "no country chosen" (the regulatory database's worldwide domain).
++pub const NOT_SET: &str = "00";
++/// The largest setting file the flash carry reads (`fc_country`).
++const FILE_MAX: u64 = 256;
++/// The largest table the web interface reads (`TAB_MAX`).
++const TABLE_MAX: u64 = 32768;
++
++fn env_path(var: &str, default: &str) -> PathBuf {
++    std::env::var_os(var)
++        .filter(|v| !v.is_empty())
++        .map_or_else(|| PathBuf::from(default), PathBuf::from)
++}
++
++pub fn table_path() -> PathBuf {
++    env_path("OPENP2000_WIFI_COUNTRY_TAB", TABLE)
++}
++
++pub fn file_path() -> PathBuf {
++    env_path("OPENP2000_WIFI_COUNTRY_FILE", FILE)
++}
++
++fn info_path() -> PathBuf {
++    env_path("OPENP2000_AP_INFO", AP_INFO)
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Band {
++    Ghz24,
++    Ghz5,
++}
++
++impl Band {
++    fn parse(text: &str) -> Option<Self> {
++        match text {
++            "2.4" => Some(Self::Ghz24),
++            "5" => Some(Self::Ghz5),
++            _ => None,
++        }
++    }
++
++    pub fn text(self) -> &'static str {
++        match self {
++            Self::Ghz24 => "2.4 GHz",
++            Self::Ghz5 => "5 GHz",
++        }
++    }
++}
++
++/// One usable row of the in-car table.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Country {
++    pub code: String,
++    pub name: String,
++    pub band: Band,
++    pub channel: u8,
++    /// One sentence for the screen (the table's note).
++    pub note: String,
++}
++
++/// A code as the unit takes it: `00`, or two capital letters.
++pub fn code_ok(code: &str) -> bool {
++    let b = code.as_bytes();
++    b.len() == 2 && (b == b"00" || b.iter().all(u8::is_ascii_uppercase))
++}
++
++fn row_ok(band: Band, channel: u8, cap: &str) -> bool {
++    cap == "-"
++        && match band {
++            Band::Ghz24 => matches!(channel, 1 | 6 | 11),
++            Band::Ghz5 => channel == 36,
++        }
++}
++
++/// The usable rows of a table, in file order, each code once (its first row).
++pub fn parse_table(text: &str) -> Vec<Country> {
++    let mut out: Vec<Country> = Vec::new();
++    for line in text.lines() {
++        let line = line.trim_start_matches([' ', '\t']);
++        if line.is_empty() || line.starts_with('#') {
++            continue;
++        }
++        let f: Vec<&str> = line.splitn(7, '|').collect();
++        if f.len() < 7 {
++            continue;
++        }
++        let (Some(band), Ok(channel)) = (Band::parse(f[2]), f[3].parse::<u8>()) else {
++            continue;
++        };
++        if !code_ok(f[0]) || !row_ok(band, channel, f[4]) || out.iter().any(|c| c.code == f[0]) {
++            continue;
++        }
++        out.push(Country {
++            code: f[0].to_string(),
++            name: f[1].to_string(),
++            band,
++            channel,
++            note: f[5].to_string(),
++        });
++    }
++    out
++}
++
++/// The table of this system; empty without one.
++pub fn load_table() -> Vec<Country> {
++    let path = table_path();
++    let fits = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= TABLE_MAX);
++    if !fits {
++        return Vec::new();
++    }
++    std::fs::read_to_string(path).map_or_else(|_| Vec::new(), |t| parse_table(&t))
++}
++
++/// Whether this system has the table (the P2000's NAND kernel).
++pub fn available() -> bool {
++    table_path().is_file()
++}
++
++/// The code a setting file holds as the flash carry reads it: the first
++/// `country=` line's value without a CR, if it is a code; `00` otherwise.
++pub fn parse_saved(text: &str) -> String {
++    text.lines()
++        .find_map(|l| l.strip_prefix("country="))
++        .map(|v| v.trim_end_matches('\r'))
++        .filter(|v| code_ok(v))
++        .unwrap_or(NOT_SET)
++        .to_string()
++}
++
++/// The saved choice (`00` when there is none, or the file is not a plain
++/// file of at most 256 bytes).
++pub fn saved() -> String {
++    let path = file_path();
++    match std::fs::symlink_metadata(&path) {
++        Ok(m) if m.file_type().is_file() && m.len() <= FILE_MAX => {
++            std::fs::read_to_string(path).map_or_else(|_| NOT_SET.into(), |t| parse_saved(&t))
++        }
++        _ => NOT_SET.into(),
++    }
++}
++
++/// Writes `country=CODE` as the web interface does. The code must be a row of
++/// `table` (the caller's copy of the table of this system).
++pub fn write(code: &str, table: &[Country]) -> std::io::Result<()> {
++    if !code_ok(code) || !table.iter().any(|c| c.code == code) {
++        return Err(std::io::Error::new(
++            std::io::ErrorKind::InvalidInput,
++            "not a country of the in-car table",
++        ));
++    }
++    write_to(&file_path(), code)
++}
++
++fn write_to(path: &Path, code: &str) -> std::io::Result<()> {
++    use std::os::unix::fs::OpenOptionsExt;
++    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
++        // the root's /var/lib exists in every image; only the last directory is made here
++        match std::fs::create_dir(dir) {
++            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
++            _ => {}
++        }
++    }
++    let mut tmp = path.as_os_str().to_owned();
++    tmp.push(".new");
++    let tmp = PathBuf::from(tmp);
++    let _ = std::fs::remove_file(&tmp);
++    let result = (|| {
++        // create_new: O_CREAT|O_EXCL, which never follows a link left at the name
++        let mut f = std::fs::OpenOptions::new()
++            .write(true)
++            .create_new(true)
++            .mode(0o644)
++            .open(&tmp)?;
++        f.write_all(format!("country={code}\n").as_bytes())?;
++        f.sync_all()?;
++        std::fs::rename(&tmp, path)
++    })();
++    if result.is_err() {
++        let _ = std::fs::remove_file(&tmp);
++    }
++    result
++}
++
++/// What the access point runs now (`/run/p2000-ap.info`).
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Running {
++    pub code: String,
++    pub band: Band,
++    pub channel: u8,
++}
++
++pub fn parse_running(text: &str) -> Option<Running> {
++    let val = |key: &str| {
++        text.lines()
++            .find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
++            .map(str::trim)
++    };
++    let code = val("country").filter(|c| code_ok(c))?;
++    let band = Band::parse(val("band")?)?;
++    let channel = val("channel")?.parse().ok().filter(|&c| c > 0)?;
++    Some(Running {
++        code: code.to_string(),
++        band,
++        channel,
++    })
++}
++
++pub fn running() -> Option<Running> {
++    std::fs::read_to_string(info_path())
++        .ok()
++        .and_then(|t| parse_running(&t))
++}
++
++/// The row of a code; `00` when the code has none (as the flash carry falls back).
++pub fn row<'a>(table: &'a [Country], code: &str) -> Option<&'a Country> {
++    table
++        .iter()
++        .find(|c| c.code == code)
++        .or_else(|| table.iter().find(|c| c.code == NOT_SET))
++}
++
++/// "Australia: Wi-Fi 5 GHz", or "Not chosen: Wi-Fi 2.4 GHz".
++pub fn describe(table: &[Country], code: &str) -> String {
++    match (code == NOT_SET, row(table, code)) {
++        (false, Some(c)) if c.code == code => format!("{}: Wi-Fi {}", c.name, c.band.text()),
++        (_, Some(c)) => format!("Not chosen: Wi-Fi {}", c.band.text()),
++        (_, None) => "Not chosen".into(),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const TAB: &str = "# a comment\n\
++        \n\
++        00|Not set (worldwide)|2.4|6|-|No country chosen: 2.4 GHz.|src\n\
++        AU|Australia|5|36|-|5 GHz channel 36 is allowed in a car.|src\n\
++        \t# indented comment\n\
++        DE|Germany|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW.|src|extra|fields\n\
++        AU|Australia again|2.4|6|-|second row of a code|src\n\
++        US|United States|5|36|17|capped|src\n\
++        NZ|New Zealand|5|52|-|DFS|src\n\
++        CA|Canada|2.4|13|-|channel 13|src\n\
++        JP|Japan|5 |36|-|bad band|src\n\
++        de|lower|2.4|6|-|lower case|src\n\
++        GB|United Kingdom|2.4|6|-\n\
++        FR|France|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW.|src\n";
++
++    #[test]
++    fn the_table_is_read_as_the_flash_carry_and_the_web_page_read_it() {
++        let t = parse_table(TAB);
++        let codes: Vec<&str> = t.iter().map(|c| c.code.as_str()).collect();
++        assert_eq!(
++            codes,
++            ["00", "AU", "DE", "FR"],
++            "capped, DFS, channel 13, bad band, lower case and short rows are refused"
++        );
++        assert_eq!(t[1].name, "Australia", "the first row of a code counts");
++        assert_eq!((t[1].band, t[1].channel), (Band::Ghz5, 36));
++        assert_eq!(t[2].note, "In a car 5 GHz is allowed only up to 40 mW.");
++    }
++
++    #[test]
++    fn a_saved_choice_is_read_as_the_flash_carry_reads_it() {
++        assert_eq!(parse_saved("country=AU\n"), "AU");
++        assert_eq!(parse_saved("x=1\ncountry=US\r\ncountry=DE\n"), "US");
++        for bad in [
++            "",
++            "country=de",
++            "country=DEU",
++            "country=A",
++            "country=`id`",
++            "country=AU;reboot",
++            "country= AU",
++        ] {
++            assert_eq!(parse_saved(bad), "00", "{bad:?}");
++        }
++        assert_eq!(parse_saved("country=00"), "00");
++    }
++
++    #[test]
++    fn the_running_access_point_is_read() {
++        assert_eq!(
++            parse_running("country=AU\nband=5\nchannel=36\n"),
++            Some(Running {
++                code: "AU".into(),
++                band: Band::Ghz5,
++                channel: 36
++            })
++        );
++        assert_eq!(
++            parse_running("country=00\nband=2.4\nchannel=6\n").map(|r| r.band),
++            Some(Band::Ghz24)
++        );
++        assert_eq!(parse_running("country=00\nband=3\nchannel=6\n"), None);
++        assert_eq!(parse_running("band=5\nchannel=36\n"), None);
++    }
++
++    #[test]
++    fn the_choice_is_written_as_the_web_page_writes_it() {
++        let dir = std::env::temp_dir().join(format!("wifi-country-test-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        std::fs::create_dir_all(&dir).unwrap();
++        let path = dir.join("openp2000/wifi-country.conf");
++        write_to(&path, "AU").unwrap();
++        assert_eq!(std::fs::read_to_string(&path).unwrap(), "country=AU\n");
++        write_to(&path, "DE").unwrap();
++        assert_eq!(std::fs::read_to_string(&path).unwrap(), "country=DE\n");
++        assert!(!dir.join("openp2000/wifi-country.conf.new").exists());
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn only_a_row_of_the_table_can_be_saved() {
++        let t = parse_table(TAB);
++        assert!(write("US", &t).is_err(), "a refused row");
++        assert!(write("ZZ", &t).is_err());
++        assert!(write("au", &t).is_err());
++    }
++
++    #[test]
++    fn a_choice_is_described_with_its_band() {
++        let t = parse_table(TAB);
++        assert_eq!(describe(&t, "AU"), "Australia: Wi-Fi 5 GHz");
++        assert_eq!(describe(&t, "00"), "Not chosen: Wi-Fi 2.4 GHz");
++        assert_eq!(
++            describe(&t, "ZZ"),
++            "Not chosen: Wi-Fi 2.4 GHz",
++            "a code without a row runs as 00"
++        );
++        assert_eq!(describe(&[], "AU"), "Not chosen");
++    }
++}
+diff --git a/native/crates/livi-ui/examples/openp2000/clock.rs b/native/crates/livi-ui/examples/openp2000/clock.rs
+new file mode 100644
+index 00000000..6f276c5f
+--- /dev/null
++++ b/native/crates/livi-ui/examples/openp2000/clock.rs
+@@ -0,0 +1,116 @@
++// SPDX-FileCopyrightText: 2026 Yoni Gozman
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! The top bar's clock on the P2000 (`--core`).
++//!
++//! The unit has no clock that runs while the car is off: the kernel has no
++//! RTC driver and nothing saves the time, so every start begins at the Unix
++//! epoch. The time comes from the iPhone at each CarPlay start: the helper
++//! steps the system clock to the phone's UTC time (`livi-helper-stack`
++//! `clock.rs`, iAP2 DeviceTimeUpdate), and core publishes the phone's offset
++//! from UTC as `system.utcOffsetMinutes` (no zone is set on the unit: there
++//! is no `livi-set-time.sh`). This UI used to show a fixed "11:05".
++//!
++//! Shown: the phone's local time (UTC plus that offset), once the system
++//! clock is plausible and an offset is known; until then nothing, rather than
++//! a wrong time. The text changes once a minute; the caller wakes for it at
++//! [`until_next_minute`].
++
++use std::time::Duration;
++
++/// 2026-01-01T00:00:00Z: a system clock before this has not been set.
++pub const PLAUSIBLE: i64 = 1_767_225_600;
++
++/// "HH:MM" for `now` (Unix seconds) at `offset` minutes from UTC.
++pub fn text(now: i64, offset: Option<i32>) -> Option<String> {
++    let offset = offset.filter(|m| m.abs() <= 18 * 60)?;
++    if now < PLAUSIBLE {
++        return None;
++    }
++    let day = (now + i64::from(offset) * 60).rem_euclid(86_400);
++    Some(format!("{:02}:{:02}", day / 3600, day % 3600 / 60))
++}
++
++/// The wait until the next minute starts (a few milliseconds after it).
++pub fn until_next_minute(now_ms: i64) -> Duration {
++    let into = now_ms.rem_euclid(60_000);
++    Duration::from_millis((60_000 - into) as u64 + 20)
++}
++
++pub fn now_ms() -> i64 {
++    std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map_or(0, |d| d.as_millis() as i64)
++}
++
++/// The offset in core's state (`system.utcOffsetMinutes`), if there is one.
++pub fn offset_of(state: &serde_json::Value) -> Option<i32> {
++    state["system"]["utcOffsetMinutes"]
++        .as_i64()
++        .and_then(|m| i32::try_from(m).ok())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    // 2026-12-15T03:04:05Z
++    const T: i64 = 1_765_767_845 + 365 * 86_400;
++
++    #[test]
++    fn the_phones_local_time_is_shown() {
++        assert_eq!(text(T, Some(0)).as_deref(), Some("03:04"));
++        assert_eq!(
++            text(T, Some(600)).as_deref(),
++            Some("13:04"),
++            "Sydney, standard time"
++        );
++        assert_eq!(
++            text(T, Some(660)).as_deref(),
++            Some("14:04"),
++            "Sydney, summer time"
++        );
++        assert_eq!(
++            text(T, Some(-300)).as_deref(),
++            Some("22:04"),
++            "the day before in New York"
++        );
++        assert_eq!(text(T, Some(345)).as_deref(), Some("08:49"), "Nepal");
++    }
++
++    #[test]
++    fn nothing_without_a_set_clock_or_an_offset() {
++        assert_eq!(
++            text(T, None),
++            None,
++            "no offset yet: UTC would be wrong almost everywhere"
++        );
++        assert_eq!(
++            text(12, Some(600)),
++            None,
++            "the clock at the epoch after a start"
++        );
++        assert_eq!(text(PLAUSIBLE - 1, Some(0)), None);
++        assert_eq!(text(T, Some(24 * 60)), None, "not an offset");
++    }
++
++    #[test]
++    fn the_wait_ends_just_after_the_minute() {
++        assert_eq!(until_next_minute(T * 1000), Duration::from_millis(55_020));
++        assert_eq!(until_next_minute(60_000), Duration::from_millis(60_020));
++    }
++
++    #[test]
++    fn the_offset_comes_from_cores_system_state() {
++        assert_eq!(
++            offset_of(&serde_json::json!({"system": {"utcOffsetMinutes": 600}})),
++            Some(600)
++        );
++        assert_eq!(
++            offset_of(&serde_json::json!({"system": {"utcOffsetMinutes": null}})),
++            None
++        );
++        assert_eq!(offset_of(&serde_json::json!({})), None);
++    }
++}
+diff --git a/native/crates/livi-ui/examples/openp2000/setup.rs b/native/crates/livi-ui/examples/openp2000/setup.rs
+new file mode 100644
+index 00000000..5f8b3282
+--- /dev/null
++++ b/native/crates/livi-ui/examples/openp2000/setup.rs
+@@ -0,0 +1,575 @@
++// SPDX-FileCopyrightText: 2026 Yoni Gozman
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! The first-start setup of the P2000 UI: a welcome, the country the car is
++//! driven in (its Wi-Fi band, from the in-car table), a note on the clock,
++//! done. Shown over the UI at a start until it has been finished once
++//! (`livi_ui_model::settings::first_setup`), and again from Settings >
++//! System > Setup. Nothing here draws or writes: the caller shows the
++//! [`View`] (`ui/setup.slint`), saves what the [`Outcome`]s say and applies
++//! the Wi-Fi band.
++//!
++//! The knob: turning (Left/Right) moves between the stops, pushing chooses,
++//! Back goes one step back. On the country list tilting (Up/Down) jumps to
++//! the previous or next first letter, wrapping round, so that every country
++//! of the long list is a few moves away. Touch: the buttons, the rows, the
++//! letters beside the list and the back chevron do what the knob would.
++
++use livi_ui_model::settings::wifi_country::{self, Country, NOT_SET};
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Step {
++    Welcome,
++    Country,
++    Time,
++    Done,
++}
++
++/// The knob, as the UI's keys give it.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Key {
++    Prev,
++    Next,
++    Up,
++    Down,
++    Push,
++    Back,
++}
++
++impl Key {
++    /// The simulator's key codes (`key_code` in the simulator).
++    pub fn of(code: &str) -> Option<Self> {
++        Some(match code {
++            "ArrowLeft" => Self::Prev,
++            "ArrowRight" => Self::Next,
++            "ArrowUp" => Self::Up,
++            "ArrowDown" => Self::Down,
++            "Enter" => Self::Push,
++            "Escape" => Self::Back,
++            _ => return None,
++        })
++    }
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum Outcome {
++    /// Nothing changed.
++    Nothing,
++    /// The focus or the step changed: draw again.
++    Moved,
++    /// A country was chosen (the caller saves it); the flow moved on.
++    Chosen(String),
++    /// The last step was reached: the caller records the setup as done and
++    /// applies the Wi-Fi band.
++    Finished,
++    /// "Done": the setup ends.
++    Close,
++    /// "Later": the setup ends for this start, not recorded.
++    Later,
++}
++
++/// One row of the country list.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Entry {
++    pub code: String,
++    pub name: String,
++    /// "Wi-Fi 5 GHz"
++    pub detail: String,
++    /// The table's note for the row.
++    pub note: String,
++    /// The first letter, the group the tilt jumps between ('\0' for "Other").
++    pub letter: char,
++}
++
++pub const OTHER: &str = "Other / not listed";
++
++/// The list: the table's countries by name, then "Other / not listed" (the
++/// worldwide row 00, the band allowed in a car everywhere checked).
++pub fn entries(table: &[Country]) -> Vec<Entry> {
++    let entry = |c: &Country, name: &str, letter| Entry {
++        code: c.code.clone(),
++        name: name.to_string(),
++        detail: format!("Wi-Fi {}", c.band.text()),
++        note: c.note.clone(),
++        letter,
++    };
++    let mut out: Vec<Entry> = table
++        .iter()
++        .filter(|c| c.code != NOT_SET)
++        .map(|c| {
++            entry(
++                c,
++                &c.name,
++                c.name.chars().next().unwrap_or('?').to_ascii_uppercase(),
++            )
++        })
++        .collect();
++    out.sort_by(|a, b| a.name.cmp(&b.name));
++    if let Some(world) = table.iter().find(|c| c.code == NOT_SET) {
++        out.push(entry(world, OTHER, '\0'));
++    }
++    out
++}
++
++/// What the screen shows.
++#[derive(Debug, Clone, PartialEq)]
++pub struct View {
++    pub step: Step,
++    /// "Step 2 of 4"
++    pub step_text: String,
++    pub title: String,
++    pub lines: Vec<String>,
++    pub note: String,
++    pub buttons: Vec<String>,
++    /// The back chevron (every step but the first).
++    pub can_back: bool,
++    /// The letters beside the list, and the row each one jumps to.
++    pub letters: Vec<(String, usize)>,
++}
++
++#[derive(Debug, Clone)]
++pub struct Flow {
++    steps: Vec<Step>,
++    at: usize,
++    /// The focused stop: a button, or a row of the list.
++    pub focus: usize,
++    pub entries: Vec<Entry>,
++    /// The code saved when the flow started, or chosen since.
++    pub country: String,
++    /// What the done step says about the Wi-Fi (set by the caller).
++    pub wifi: String,
++    /// CarPlay has the screen: the setup waits behind it, where it was.
++    pub hidden: bool,
++    /// Started from Settings (not at the start).
++    pub again: bool,
++}
++
++impl Flow {
++    /// `saved`: the choice already made (`00`: none). At the first start the
++    /// country step is left out when a country is already set (from the web
++    /// interface); run again from Settings it is always there. Without a
++    /// table there is no country step.
++    pub fn new(table: &[Country], saved: &str, again: bool) -> Self {
++        let entries = entries(table);
++        let mut steps = vec![Step::Welcome];
++        if !entries.is_empty() && (again || saved == NOT_SET) {
++            steps.push(Step::Country);
++        }
++        steps.extend([Step::Time, Step::Done]);
++        Self {
++            steps,
++            at: 0,
++            focus: 0,
++            entries,
++            country: saved.to_string(),
++            wifi: String::new(),
++            hidden: false,
++            again,
++        }
++    }
++
++    pub fn step(&self) -> Step {
++        self.steps[self.at]
++    }
++
++    pub fn steps(&self) -> &[Step] {
++        &self.steps
++    }
++
++    /// The knob stops of the step.
++    pub fn stops(&self) -> usize {
++        match self.step() {
++            Step::Welcome => 2,
++            Step::Country => self.entries.len(),
++            Step::Time | Step::Done => 1,
++        }
++    }
++
++    /// The row the country list opens on: the saved country, else the first.
++    fn country_focus(&self) -> usize {
++        self.entries
++            .iter()
++            .position(|e| e.code == self.country && self.country != NOT_SET)
++            .unwrap_or(0)
++    }
++
++    fn go(&mut self, to: usize) -> Outcome {
++        self.at = to;
++        self.focus = if self.step() == Step::Country {
++            self.country_focus()
++        } else {
++            0
++        };
++        if self.step() == Step::Done {
++            Outcome::Finished
++        } else {
++            Outcome::Moved
++        }
++    }
++
++    fn forward(&mut self) -> Outcome {
++        self.go((self.at + 1).min(self.steps.len() - 1))
++    }
++
++    /// The first row of the letter group before or after the focused row's,
++    /// wrapping round ("Other" is a group of its own, the last).
++    fn jump(&self, down: bool) -> usize {
++        let starts: Vec<usize> = (0..self.entries.len())
++            .filter(|&i| i == 0 || self.entries[i].letter != self.entries[i - 1].letter)
++            .collect();
++        let Some(group) = starts.iter().rposition(|&s| s <= self.focus) else {
++            return 0;
++        };
++        let n = starts.len();
++        let to = if down {
++            (group + 1) % n
++        } else if starts[group] < self.focus {
++            group
++        } else {
++            (group + n - 1) % n
++        };
++        starts[to]
++    }
++
++    pub fn key(&mut self, key: Key) -> Outcome {
++        let last = self.stops().saturating_sub(1);
++        let step = self.step();
++        let moved = |flow: &mut Self, to: usize| {
++            if flow.focus == to {
++                Outcome::Nothing
++            } else {
++                flow.focus = to;
++                Outcome::Moved
++            }
++        };
++        match (step, key) {
++            (_, Key::Back) if self.at > 0 => self.go(self.at - 1),
++            (_, Key::Back) => Outcome::Nothing,
++            (Step::Country, Key::Up | Key::Down) => {
++                let to = self.jump(key == Key::Down);
++                moved(self, to)
++            }
++            (_, Key::Prev | Key::Up) => moved(self, self.focus.saturating_sub(1)),
++            (_, Key::Next | Key::Down) => moved(self, (self.focus + 1).min(last)),
++            (Step::Welcome, Key::Push) if self.focus == 1 => Outcome::Later,
++            (Step::Welcome | Step::Time, Key::Push) => self.forward(),
++            (Step::Country, Key::Push) => {
++                let Some(code) = self.entries.get(self.focus).map(|e| e.code.clone()) else {
++                    return Outcome::Nothing;
++                };
++                self.country = code.clone();
++                self.forward();
++                Outcome::Chosen(code)
++            }
++            (Step::Done, Key::Push) => Outcome::Close,
++        }
++    }
++
++    /// A touch on a button or a row: the focus goes there and it is pushed.
++    pub fn touch(&mut self, index: usize) -> Outcome {
++        if index >= self.stops() {
++            return Outcome::Nothing;
++        }
++        self.focus = index;
++        self.key(Key::Push)
++    }
++
++    /// A touch on a letter beside the list: its first row gets the focus.
++    pub fn touch_letter(&mut self, index: usize) -> Outcome {
++        match self.view(None).letters.get(index) {
++            Some(&(_, row)) if self.step() == Step::Country && row != self.focus => {
++                self.focus = row;
++                Outcome::Moved
++            }
++            _ => Outcome::Nothing,
++        }
++    }
++
++    /// What the done step says about the country.
++    fn country_line(&self) -> String {
++        match self.entries.iter().find(|e| e.code == self.country) {
++            Some(e) if self.country != NOT_SET => format!("Wi-Fi country: {}", e.name),
++            _ => format!("Wi-Fi country: not chosen ({OTHER})"),
++        }
++    }
++
++    /// `clock`: the time to show on the clock step, if the phone has set it.
++    pub fn view(&self, clock: Option<&str>) -> View {
++        let step = self.step();
++        let mut view = View {
++            step,
++            step_text: format!("Setup {} of {}", self.at + 1, self.steps.len()),
++            title: String::new(),
++            lines: Vec::new(),
++            note: String::new(),
++            buttons: Vec::new(),
++            can_back: self.at > 0,
++            letters: Vec::new(),
++        };
++        match step {
++            Step::Welcome => {
++                view.title = "Welcome to OpenP2000".into();
++                view.lines = vec![
++                    "OpenP2000 is experimental, open source software for this unit.".into(),
++                    "In the car, you are the driver: keep your attention on the road, and do this while parked."
++                        .into(),
++                    "The reverse view and the parking sensors are aids. They can be wrong, late or missing."
++                        .into(),
++                ];
++                view.note = "Later: this shows again at the next start.".into();
++                view.buttons = vec!["Continue".into(), "Later".into()];
++            }
++            Step::Country => {
++                view.title = "Where is the car driven?".into();
++                view.lines = vec![
++                    "This sets the Wi-Fi band for wireless CarPlay, as that country allows it in a car.".into(),
++                ];
++                if let Some(e) = self.entries.get(self.focus) {
++                    view.lines.push(format!("{}: {}", e.name, e.note));
++                }
++                view.note =
++                    "Turn to move, tilt up or down to jump a letter, push to choose.".into();
++                for (i, e) in self.entries.iter().enumerate() {
++                    if e.letter != '\0' && (i == 0 || self.entries[i - 1].letter != e.letter) {
++                        view.letters.push((e.letter.to_string(), i));
++                    }
++                }
++            }
++            Step::Time => {
++                view.title = "Clock".into();
++                view.lines = vec![
++                    "The clock is set from your iPhone each time CarPlay connects.".into(),
++                    "This unit keeps no time while the car is off: the clock stays blank until CarPlay connects."
++                        .into(),
++                ];
++                if let Some(now) = clock {
++                    view.lines.push(format!("Now {now}, from your iPhone."));
++                }
++                view.buttons = vec!["Continue".into()];
++            }
++            Step::Done => {
++                view.title = "All set".into();
++                if !self.entries.is_empty() {
++                    view.lines.push(self.country_line());
++                }
++                if !self.wifi.is_empty() {
++                    view.lines.push(self.wifi.clone());
++                }
++                view.lines
++                    .push("Settings > System > Setup runs this again.".into());
++                view.buttons = vec!["Done".into()];
++            }
++        }
++        view
++    }
++}
++
++/// The band a code gets (its row, else the worldwide one), for the Wi-Fi line.
++pub fn band_of(table: &[Country], code: &str) -> Option<(wifi_country::Band, u8)> {
++    wifi_country::row(table, code).map(|c| (c.band, c.channel))
++}
++
++#[cfg(test)]
++mod tests {
++    use livi_ui_model::settings::wifi_country::parse_table;
++
++    use super::*;
++
++    const TAB: &str = "00|Not set (worldwide)|2.4|6|-|No country chosen: 2.4 GHz channel 6.|s\n\
++        AU|Australia|5|36|-|5 GHz channel 36 is allowed in a car.|s\n\
++        NZ|New Zealand|5|36|-|5 GHz channel 36 is allowed in a car.|s\n\
++        US|United States|5|36|-|5 GHz channel 36 is allowed in a car.|s\n\
++        CA|Canada|2.4|6|-|Indoor only.|s\n\
++        AT|Austria|2.4|6|-|40 mW.|s\n\
++        DE|Germany|2.4|6|-|40 mW.|s\n\
++        GB|United Kingdom|2.4|6|-|40 mW.|s\n";
++
++    fn flow(saved: &str, again: bool) -> Flow {
++        Flow::new(&parse_table(TAB), saved, again)
++    }
++
++    fn names(f: &Flow) -> Vec<&str> {
++        f.entries.iter().map(|e| e.name.as_str()).collect()
++    }
++
++    #[test]
++    fn the_list_is_by_name_with_other_last() {
++        let f = flow("00", false);
++        assert_eq!(
++            names(&f),
++            [
++                "Australia",
++                "Austria",
++                "Canada",
++                "Germany",
++                "New Zealand",
++                "United Kingdom",
++                "United States",
++                OTHER
++            ]
++        );
++        assert_eq!(f.entries[0].detail, "Wi-Fi 5 GHz");
++        assert_eq!(f.entries[7].code, "00");
++        assert_eq!(f.entries[7].detail, "Wi-Fi 2.4 GHz");
++    }
++
++    #[test]
++    fn the_first_start_asks_for_the_country_unless_one_is_set() {
++        assert_eq!(
++            flow("00", false).steps(),
++            [Step::Welcome, Step::Country, Step::Time, Step::Done]
++        );
++        assert_eq!(
++            flow("DE", false).steps(),
++            [Step::Welcome, Step::Time, Step::Done],
++            "set on the web page"
++        );
++        assert_eq!(
++            flow("DE", true).steps(),
++            [Step::Welcome, Step::Country, Step::Time, Step::Done],
++            "run again"
++        );
++        assert_eq!(
++            Flow::new(&[], "00", false).steps(),
++            [Step::Welcome, Step::Time, Step::Done],
++            "no table"
++        );
++    }
++
++    #[test]
++    fn the_knob_goes_through_the_steps() {
++        let mut f = flow("00", false);
++        assert_eq!(f.view(None).step_text, "Setup 1 of 4");
++        assert!(!f.view(None).can_back);
++        assert_eq!(f.key(Key::Next), Outcome::Moved);
++        assert_eq!(f.key(Key::Next), Outcome::Nothing, "stops at Later");
++        assert_eq!(f.key(Key::Prev), Outcome::Moved);
++        assert_eq!(
++            f.key(Key::Back),
++            Outcome::Nothing,
++            "nothing before the welcome"
++        );
++        assert_eq!(f.key(Key::Push), Outcome::Moved);
++        assert_eq!((f.step(), f.focus), (Step::Country, 0));
++        f.key(Key::Next);
++        assert_eq!(
++            f.view(None).lines[1],
++            "Austria: 40 mW.",
++            "the focused country's note"
++        );
++        assert_eq!(f.key(Key::Push), Outcome::Chosen("AT".into()));
++        assert_eq!((f.step(), f.country.as_str()), (Step::Time, "AT"));
++        assert_eq!(f.key(Key::Push), Outcome::Finished);
++        assert_eq!(f.step(), Step::Done);
++        assert_eq!(f.view(None).lines[0], "Wi-Fi country: Austria");
++        assert_eq!(f.key(Key::Back), Outcome::Moved);
++        assert_eq!(f.step(), Step::Time);
++        assert_eq!(f.key(Key::Push), Outcome::Finished);
++        assert_eq!(f.key(Key::Push), Outcome::Close);
++    }
++
++    #[test]
++    fn later_ends_the_setup_unrecorded() {
++        let mut f = flow("00", false);
++        f.key(Key::Down);
++        assert_eq!(f.key(Key::Push), Outcome::Later);
++    }
++
++    #[test]
++    fn tilting_jumps_between_letters_and_wraps() {
++        let mut f = flow("00", false);
++        f.key(Key::Push);
++        let at = |f: &Flow| f.entries[f.focus].name.clone();
++        assert_eq!(at(&f), "Australia");
++        f.key(Key::Down);
++        assert_eq!(at(&f), "Canada", "A -> C");
++        f.key(Key::Down);
++        assert_eq!(at(&f), "Germany");
++        f.key(Key::Next);
++        f.key(Key::Next);
++        assert_eq!(at(&f), "United Kingdom");
++        f.key(Key::Next);
++        assert_eq!(at(&f), "United States");
++        f.key(Key::Up);
++        assert_eq!(at(&f), "United Kingdom", "inside a group: to its first row");
++        f.key(Key::Up);
++        assert_eq!(at(&f), "New Zealand");
++        f.key(Key::Down);
++        f.key(Key::Down);
++        assert_eq!(at(&f), OTHER, "Other is the last group");
++        f.key(Key::Down);
++        assert_eq!(at(&f), "Australia", "and wraps to the first");
++        f.key(Key::Up);
++        assert_eq!(at(&f), OTHER, "and back");
++        f.key(Key::Up);
++        assert_eq!(
++            at(&f),
++            "United Kingdom",
++            "the United States are two tilts from the start"
++        );
++        f.key(Key::Next);
++        f.key(Key::Next);
++        assert_eq!(at(&f), OTHER, "turning stops at the end");
++        f.key(Key::Next);
++        assert_eq!(at(&f), OTHER);
++    }
++
++    #[test]
++    fn run_again_opens_on_the_saved_country() {
++        let mut f = flow("NZ", true);
++        f.key(Key::Push);
++        assert_eq!(f.entries[f.focus].code, "NZ");
++        assert_eq!(f.key(Key::Push), Outcome::Chosen("NZ".into()));
++    }
++
++    #[test]
++    fn touch_does_what_the_knob_does() {
++        let mut f = flow("00", false);
++        assert_eq!(f.touch(5), Outcome::Nothing, "no such button");
++        assert_eq!(f.touch(0), Outcome::Moved);
++        let letters = f.view(None).letters;
++        assert_eq!(
++            letters,
++            [
++                ("A".into(), 0),
++                ("C".into(), 2),
++                ("G".into(), 3),
++                ("N".into(), 4),
++                ("U".into(), 5)
++            ],
++            "Other has no letter"
++        );
++        assert_eq!(f.touch_letter(3), Outcome::Moved);
++        assert_eq!(f.entries[f.focus].name, "New Zealand");
++        assert_eq!(f.touch(7), Outcome::Chosen("00".into()));
++        assert_eq!(f.step(), Step::Time);
++        assert_eq!(f.touch(0), Outcome::Finished);
++        assert_eq!(
++            f.view(None).lines[0],
++            format!("Wi-Fi country: not chosen ({OTHER})")
++        );
++        assert_eq!(f.touch(0), Outcome::Close);
++        let mut g = flow("00", false);
++        assert_eq!(g.touch(1), Outcome::Later);
++    }
++
++    #[test]
++    fn the_clock_step_shows_the_time_once_the_phone_has_set_it() {
++        let mut f = flow("DE", false);
++        f.key(Key::Push);
++        assert_eq!(f.step(), Step::Time);
++        assert_eq!(f.view(None).lines.len(), 2);
++        assert_eq!(
++            f.view(Some("14:32")).lines[2],
++            "Now 14:32, from your iPhone."
++        );
++    }
++
++    #[test]
++    fn the_band_of_a_code_falls_back_to_the_worldwide_row() {
++        let t = parse_table(TAB);
++        assert_eq!(band_of(&t, "AU"), Some((wifi_country::Band::Ghz5, 36)));
++        assert_eq!(band_of(&t, "ZZ"), Some((wifi_country::Band::Ghz24, 6)));
++    }
++}
+diff --git a/native/crates/livi-ui/examples/openp2000_simulator.rs b/native/crates/livi-ui/examples/openp2000_simulator.rs
+index 8637ea0f..8e0c0f47 100644
+--- a/native/crates/livi-ui/examples/openp2000_simulator.rs
++++ b/native/crates/livi-ui/examples/openp2000_simulator.rs
+@@ -16,7 +16,9 @@ use livi_ui_model::i18n::Strings;
+ use livi_ui_model::keys::{Context, Focused, Outcome, Zone, decide};
+ use livi_ui_model::settings::profile::{self, Profile};
+ use livi_core_proto::message::{Action, MediaControl};
+-use livi_ui_model::settings::{dsp_eq, raw_schema, schema, ssh_access, web_setting};
++use livi_ui_model::settings::{
++    dsp_eq, first_setup, raw_schema, schema, ssh_access, web_setting, wifi_country,
++};
+ use livi_ui_model::settings::view::{
+     Change, Local, Presence, Row, RowKind as ModelRowKind, Screen, Settings,
+ };
+@@ -50,6 +52,12 @@ mod night_wire;
+ // The listener's reverse, steering and radar signals as the reverse view.
+ #[path = "openp2000/reverse.rs"]
+ mod reverse;
++// The first-start setup (welcome, Wi-Fi country, clock) over the UI.
++#[path = "openp2000/setup.rs"]
++mod setup;
++// `--core`: the top bar's clock, from the phone's time and offset.
++#[path = "openp2000/clock.rs"]
++mod clock;
+ 
+ mod embedded_icons {
+     include!(concat!(env!("OUT_DIR"), "/icons.rs"));
+@@ -600,6 +608,20 @@ struct Controller {
+     artwork: artwork::Tracker,
+     /// The Media page's commands in order (`--check`), whether core got them or not.
+     media_sent: Vec<MediaControl>,
++    /// The first-start setup while it is open (`setup`), and what it shows
++    /// about the Wi-Fi once a country has been chosen.
++    setup: Option<setup::Flow>,
++    setup_table: Vec<wifi_country::Country>,
++    /// Settings > System > Setup's "Run again" was pushed (`first_setup::take`).
++    setup_again: bool,
++    /// A country chosen in this run of the setup, not yet applied.
++    setup_chosen: Option<String>,
++    /// The Wi-Fi switch's answer (`p2000-wifi-country apply`), from its thread.
++    wifi_apply: std::sync::Arc<std::sync::Mutex<Option<String>>>,
++    /// The band the chosen country gets ("5 GHz"), for the Done step.
++    setup_band: String,
++    /// The clock as the top bar shows it, and the phone's last offset.
++    clock: (String, Option<i32>),
+ }
+ 
+ impl Controller {
+@@ -619,6 +641,13 @@ impl Controller {
+             status: core_state::Status::default(),
+             artwork: artwork::Tracker::default(),
+             media_sent: Vec::new(),
++            setup: None,
++            setup_table: Vec::new(),
++            setup_again: false,
++            setup_chosen: None,
++            wifi_apply: std::sync::Arc::default(),
++            setup_band: String::new(),
++            clock: (String::new(), None),
+             held: HashSet::new(),
+             pressed: 0,
+             released: 0,
+@@ -656,6 +685,9 @@ impl Controller {
+                 let _ = tx.send(core_link::Msg::Redraw);
+             }
+         });
++        // Settings > System > Setup's "Run again": this UI's, never core's.
++        let (changes, again) = first_setup::take(changes);
++        self.setup_again |= again;
+         // What the P2000 keeps across a power-off (a file of its own; core still gets the change).
+         livi_ui_model::settings::kept::observe(&changes);
+         for change in changes {
+@@ -726,6 +758,9 @@ impl Controller {
+     /// A settings helper thread is done (Car Setting, Equalizer, Web
+     /// interface, SSH access): draw the open list or Equalizer graph again.
+     fn redraw_settings(&mut self, ui: &AppWindow) {
++        if self.setup.is_some() {
++            self.show_setup(ui);
++        }
+         let kind = ui.global::<SettingsState>().get_kind();
+         if ui.get_page() == Page::Settings && (kind == ScreenKind::List || kind == ScreenKind::Equalizer) {
+             self.settings_screen(ui);
+@@ -948,6 +983,9 @@ impl Controller {
+             return;
+         };
+         self.change([change]);
++        if std::mem::take(&mut self.setup_again) {
++            return self.start_setup(ui, true);
++        }
+         self.settings_screen(ui);
+         let f = ui.global::<Focus>();
+         let last = (self.target_count(ui) - 1).max(0);
+@@ -964,6 +1002,11 @@ impl Controller {
+     }
+ 
+     fn open_page(&mut self, ui: &AppWindow, page: Page) {
++        // The setup waits behind CarPlay, where it was, and is back with Home.
++        if let Some(flow) = &mut self.setup {
++            flow.hidden = page == Page::Projection;
++            ui.global::<SetupState>().set_shown(!flow.hidden);
++        }
+         self.route.clear();
+         ui.set_simulator_replay_active(false);
+         ui.set_page(page);
+@@ -1159,6 +1202,213 @@ impl Controller {
+         self.settings_screen(ui);
+     }
+ 
++    /// The setup is open and not behind CarPlay.
++    fn setup_shown(&self) -> bool {
++        self.setup.as_ref().is_some_and(|f| !f.hidden)
++    }
++
++    /// A start of the UI: the setup opens where this system has it
++    /// (`first_setup::available`) and it has not been finished on this unit.
++    fn setup_at_start(&mut self, ui: &AppWindow) {
++        if first_setup::available() && !first_setup::done() {
++            self.start_setup(ui, false);
++        }
++    }
++
++    /// Opens the setup over the page shown (`again`: from Settings).
++    fn start_setup(&mut self, ui: &AppWindow, again: bool) {
++        self.setup_table = wifi_country::load_table();
++        self.setup_chosen = None;
++        let mut flow = setup::Flow::new(&self.setup_table, &wifi_country::saved(), again);
++        // Behind CarPlay if it has the screen now (a start with a session on).
++        flow.hidden = ui.get_page() == Page::Projection;
++        self.setup = Some(flow);
++        self.show_setup(ui);
++    }
++
++    /// The setup's knob or touch outcome.
++    fn setup_outcome(&mut self, ui: &AppWindow, outcome: setup::Outcome) {
++        match outcome {
++            setup::Outcome::Nothing => return,
++            setup::Outcome::Moved => {}
++            setup::Outcome::Chosen(code) => {
++                // Saved at once; the Wi-Fi changes at the latest at the next start.
++                match wifi_country::write(&code, &self.setup_table) {
++                    Ok(()) => self.setup_chosen = Some(code),
++                    Err(e) => {
++                        eprintln!("openp2000-ui: the Wi-Fi country was not saved: {e}");
++                        if let Some(flow) = &mut self.setup {
++                            flow.country = wifi_country::saved();
++                        }
++                    }
++                }
++            }
++            setup::Outcome::Finished => {
++                if let Err(e) = first_setup::mark_done() {
++                    eprintln!("openp2000-ui: the setup was not recorded as done: {e}");
++                }
++                self.apply_wifi(ui);
++            }
++            setup::Outcome::Close | setup::Outcome::Later => {
++                self.setup = None;
++                ui.global::<SetupState>().set_shown(false);
++                if ui.get_page() == Page::Settings {
++                    self.settings_screen(ui);
++                }
++                return;
++            }
++        }
++        self.show_setup(ui);
++    }
++
++    fn setup_key(&mut self, ui: &AppWindow, key: setup::Key) {
++        if let Some(flow) = &mut self.setup {
++            let outcome = flow.key(key);
++            self.setup_outcome(ui, outcome);
++        }
++    }
++
++    /// A touch on the setup (`which`: a button or row, a letter, the back chevron).
++    fn setup_touch(&mut self, ui: &AppWindow, which: SetupTouch) {
++        if !self.setup_shown() || ui.global::<ReverseState>().get_shown() {
++            return;
++        }
++        let Some(flow) = &mut self.setup else { return };
++        let outcome = match which {
++            SetupTouch::Stop(i) => flow.touch(i),
++            SetupTouch::Letter(i) => flow.touch_letter(i),
++            SetupTouch::Back => flow.key(setup::Key::Back),
++        };
++        self.setup_outcome(ui, outcome);
++    }
++
++    /// The band the country chosen in this run of the setup gets, now if
++    /// that is safe: never while a phone session exists (the switch is
++    /// `p2000-wifi-country apply`, which refuses too while a phone is on
++    /// the Wi-Fi). Otherwise at the next start. The answer comes from a
++    /// thread; the Done step says it.
++    fn apply_wifi(&mut self, ui: &AppWindow) {
++        let Some(code) = self.setup_chosen.take() else {
++            if let Some(flow) = &mut self.setup {
++                flow.wifi.clear();
++            }
++            return;
++        };
++        let band = setup::band_of(&self.setup_table, &code).map_or("", |(b, _)| b.text());
++        let session = ui.get_phone() != PhoneState::None || !self.status.phone.is_empty();
++        let text = if session {
++            format!("Wi-Fi changes to {band} at the next start: CarPlay is running.")
++        } else {
++            let answer = self.wifi_apply.clone();
++            *answer.lock().unwrap_or_else(|e| e.into_inner()) = None;
++            let wake = redraw_later();
++            let tool = std::env::var_os("OPENP2000_WIFI_APPLY")
++                .filter(|v| !v.is_empty())
++                .unwrap_or_else(|| "/bin/p2000-wifi-country".into());
++            let spawned = std::thread::Builder::new().name("wifi-country".into()).spawn(move || {
++                let out = std::process::Command::new(&tool)
++                    .arg("apply")
++                    .stdin(std::process::Stdio::null())
++                    .stderr(std::process::Stdio::null())
++                    .output();
++                let line = match out {
++                    Ok(o) => String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").to_string(),
++                    Err(_) => String::new(),
++                };
++                *answer.lock().unwrap_or_else(|e| e.into_inner()) = Some(line);
++                wake();
++            });
++            if spawned.is_ok() {
++                format!("Switching the Wi-Fi to {band}…")
++            } else {
++                format!("Wi-Fi changes to {band} at the next start.")
++            }
++        };
++        self.setup_band = band.to_string();
++        if let Some(flow) = &mut self.setup {
++            flow.wifi = text;
++        }
++    }
++
++    /// The setup on screen as it is now.
++    fn show_setup(&mut self, ui: &AppWindow) {
++        let s = ui.global::<SetupState>();
++        // The Wi-Fi switch's answer, once its thread has one.
++        let answer = self.wifi_apply.lock().unwrap_or_else(|e| e.into_inner()).take();
++        let Some(flow) = &mut self.setup else {
++            s.set_shown(false);
++            return;
++        };
++        if let Some(line) = answer {
++            flow.wifi = wifi_text(&line, &self.setup_band);
++        }
++        let shown_clock = Some(self.clock.0.as_str()).filter(|c| !c.is_empty());
++        let view = flow.view(shown_clock);
++        s.set_step(match view.step {
++            setup::Step::Welcome => SetupStep::Welcome,
++            setup::Step::Country => SetupStep::Country,
++            setup::Step::Time => SetupStep::Time,
++            setup::Step::Done => SetupStep::Done,
++        });
++        s.set_step_text(view.step_text.into());
++        s.set_title(view.title.into());
++        let strings = |v: Vec<String>| {
++            ModelRc::from(Rc::new(VecModel::from(
++                v.into_iter().map(slint::SharedString::from).collect::<Vec<_>>(),
++            )))
++        };
++        s.set_lines(strings(view.lines));
++        s.set_note(view.note.into());
++        s.set_buttons(strings(view.buttons));
++        s.set_can_back(view.can_back);
++        s.set_letters(strings(view.letters.into_iter().map(|(l, _)| l).collect()));
++        if view.step == setup::Step::Country {
++            // Drawn once per visit of the step; the focus moves over it.
++            if s.get_rows().row_count() != flow.entries.len() {
++                s.set_rows(ModelRc::from(Rc::new(VecModel::from(
++                    flow.entries
++                        .iter()
++                        .map(|e| SetupRow {
++                            name: e.name.as_str().into(),
++                            detail: e.detail.as_str().into(),
++                        })
++                        .collect::<Vec<_>>(),
++                ))));
++            }
++        } else if s.get_rows().row_count() > 0 {
++            s.set_rows(ModelRc::default());
++        }
++        s.set_focus(flow.focus as i32);
++        s.set_shown(!flow.hidden);
++    }
++
++    /// The setup's state for the snapshot JSON.
++    fn setup_state(&self) -> Value {
++        self.setup.as_ref().map_or(Value::Null, |f| {
++            json!({"step":format!("{:?}",f.step()),"focus":f.focus,"hidden":f.hidden,
++                "country":f.country,"again":f.again,"wifi":f.wifi,
++                "steps":f.steps().iter().map(|s|format!("{s:?}")).collect::<Vec<_>>()})
++        })
++    }
++
++    /// The top bar's clock (`--core`): the phone's local time, or nothing
++    /// before the phone has set it. Returns whether the text changed.
++    fn tick_clock(&mut self, ui: &AppWindow) -> bool {
++        if let Some(offset) = clock::offset_of(&self.state) {
++            self.clock.1 = Some(offset);
++        }
++        let text = clock::text(clock::now_ms() / 1000, self.clock.1).unwrap_or_default();
++        if text == self.clock.0 {
++            return false;
++        }
++        ui.set_clock(text.as_str().into());
++        self.clock.0 = text;
++        if self.setup.as_ref().is_some_and(|f| f.step() == setup::Step::Time) {
++            self.show_setup(ui);
++        }
++        true
++    }
++
+     fn key(&mut self, ui: &AppWindow, text: &str, down: bool) -> bool {
+         let Some(code) = key_code(text) else {
+             return false;
+@@ -1170,6 +1420,17 @@ impl Controller {
+         }
+         self.pressed += 1;
+         let repeat = !self.held.insert(code.into());
++        if self.setup_shown() {
++            // The reverse view covers the setup: its keys wait (the `--core`
++            // loop drops them before they come here). Home stays on the setup.
++            if ui.global::<ReverseState>().get_shown() || (repeat && code == "Enter") {
++                return true;
++            }
++            if let Some(key) = setup::Key::of(code) {
++                self.setup_key(ui, key);
++            }
++            return true;
++        }
+         if code == "Home" {
+             self.home(ui);
+             return true;
+@@ -1248,6 +1509,27 @@ impl Controller {
+     }
+ }
+ 
++/// What the setup's touch hit.
++#[derive(Clone, Copy)]
++enum SetupTouch {
++    Stop(usize),
++    Letter(usize),
++    Back,
++}
++
++/// The Done step's Wi-Fi line from `p2000-wifi-country apply`'s answer
++/// (`applied`, `unchanged`, `later <why>`, `failed <what>`).
++fn wifi_text(answer: &str, band: &str) -> String {
++    let (word, why) = answer.split_once(' ').unwrap_or((answer, ""));
++    match word {
++        "applied" => format!("Wi-Fi now runs on {band}. A phone may need a moment to find it again."),
++        "unchanged" => format!("Wi-Fi already runs on {band}."),
++        "later" if !why.is_empty() => format!("Wi-Fi changes to {band} at the next start: {why}."),
++        "failed" => format!("Wi-Fi could not switch to {band} now. The next start tries again."),
++        _ => format!("Wi-Fi changes to {band} at the next start."),
++    }
++}
++
+ /// For a settings helper thread: wakes the `--core` loop to draw the open
+ /// page again (`Msg::Redraw`); without `--core` nothing (the checks redraw).
+ fn redraw_later() -> impl Fn() + Send + Clone + 'static {
+@@ -1457,6 +1739,7 @@ fn state(ui: &AppWindow, c: &Controller, width: u32, height: u32) -> Value {
+         "projection":if ui.get_simulator_replay_active(){"simulator_replay"}else{"not_connected"},
+         "replay_label":ui.get_simulator_replay_label().as_str(),
+         "reverse":ui.global::<ReverseState>().get_shown(),
++        "setup":c.setup_state(),"setup_shown":ui.global::<SetupState>().get_shown(),"clock":ui.get_clock().as_str(),
+         "renderer":"Slint software","hardware_decode_qualified":false})
+ }
+ 
+@@ -2915,6 +3198,264 @@ fn ssh_access_checks(
+     Ok(())
+ }
+ 
++/// The first-start setup's files in the output directory: a short in-car
++/// table, the saved country, the setup's record, `/run/p2000-ap.info` and a
++/// fake `p2000-wifi-country` that logs its calls and answers what
++/// `apply.answer` says.
++fn setup_test_files(output: &Path) -> std::io::Result<()> {
++    let dir = output.join("setup-test");
++    let _ = std::fs::remove_dir_all(&dir);
++    std::fs::create_dir_all(dir.join("state"))?;
++    std::fs::write(
++        dir.join("wifi-country.tab"),
++        "# CC|name|band|channel|cap_dbm|note|source\n\
++         00|Not set (worldwide)|2.4|6|-|No country chosen: 2.4 GHz channel 6, allowed in a car everywhere checked.|test\n\
++         AU|Australia|5|36|-|5 GHz channel 36 is allowed in a car.|test\n\
++         AT|Austria|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW.|test\n\
++         CA|Canada|2.4|6|-|Aftermarket 5 GHz is not allowed in a car.|test\n\
++         DE|Germany|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW.|test\n\
++         JP|Japan|2.4|6|-|5 GHz channel 36 is indoor only.|test\n\
++         NZ|New Zealand|5|36|-|5 GHz channel 36 is allowed in a car.|test\n\
++         GB|United Kingdom|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW.|test\n\
++         US|United States|5|36|-|5 GHz channel 36 is allowed in a car.|test\n",
++    )?;
++    std::fs::write(dir.join("ap.info"), "country=00\nband=2.4\nchannel=6\n")?;
++    std::fs::write(dir.join("apply.answer"), "applied\n")?;
++    let tool = dir.join("p2000-wifi-country");
++    std::fs::write(&tool, "#!/bin/sh\necho \"$@\" >> \"$0.calls\"\ncat \"${0%/*}/apply.answer\"\n")?;
++    use std::os::unix::fs::PermissionsExt;
++    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))?;
++    // SAFETY: before any other thread exists (called from main, before the UI is built).
++    unsafe {
++        std::env::set_var("OPENP2000_WIFI_COUNTRY_TAB", dir.join("wifi-country.tab"));
++        std::env::set_var("OPENP2000_WIFI_COUNTRY_FILE", dir.join("state/wifi-country.conf"));
++        std::env::set_var("OPENP2000_SETUP_FILE", dir.join("state/setup.conf"));
++        std::env::set_var("OPENP2000_AP_INFO", dir.join("ap.info"));
++        std::env::set_var("OPENP2000_WIFI_APPLY", &tool);
++    }
++    Ok(())
++}
++
++/// The first-start setup, from the home page: shown at a start until it is
++/// finished, with the knob and with touch; the country step left out when a
++/// country is already set; under the reverse view; behind CarPlay when a
++/// phone's session takes the screen, and no Wi-Fi switch then; run again
++/// from Settings > System > Setup.
++fn setup_checks(
++    ui: &AppWindow,
++    c: &Rc<RefCell<Controller>>,
++    capture: &mut dyn FnMut(&str) -> Result<Value, Box<dyn std::error::Error>>,
++    home: &Value,
++) -> Result<(), Box<dyn std::error::Error>> {
++    use livi_core_proto::state::Front;
++    let tool = std::env::var_os("OPENP2000_WIFI_APPLY").map(PathBuf::from).ok_or("no setup test files")?;
++    let dir = tool.parent().map(Path::to_path_buf).ok_or("no setup test dir")?;
++    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
++    let calls = || read("p2000-wifi-country.calls");
++    let marker = dir.join("state/setup.conf");
++    let country = dir.join("state/wifi-country.conf");
++    let s = || ui.global::<SetupState>();
++    let step = || c.borrow().setup.as_ref().map(setup::Flow::step);
++    let focused = || {
++        let c = c.borrow();
++        let f = c.setup.as_ref().expect("the setup is open");
++        f.entries[f.focus].name.clone()
++    };
++    let wifi = || c.borrow().setup.as_ref().map(|f| f.wifi.clone()).unwrap_or_default();
++    // The Wi-Fi switch's thread has answered: draw it.
++    let settle = || {
++        for _ in 0..200 {
++            if c.borrow().wifi_apply.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
++                break;
++            }
++            std::thread::sleep(Duration::from_millis(10));
++        }
++        c.borrow_mut().redraw_settings(ui);
++    };
++    assert_eq!(ui.get_page(), Page::Home);
++
++    // 1. The first start: shown, the knob through every step.
++    assert!(first_setup::available(), "the table is there");
++    c.borrow_mut().setup_at_start(ui);
++    assert!(s().get_shown());
++    assert_eq!(step(), Some(setup::Step::Welcome));
++    assert_eq!(c.borrow().setup.as_ref().map(|f| f.steps().len()), Some(4));
++    let welcome = capture("setup-welcome")?;
++    assert_eq!(welcome["setup"]["step"], "Welcome");
++    assert_ne!(welcome["frame_fingerprint"], home["frame_fingerprint"], "the setup covers the page");
++    tap(ui, "Right")?;
++    assert_eq!(s().get_focus(), 1, "turned to Later");
++    assert_ne!(capture("setup-welcome-later")?["frame_fingerprint"], welcome["frame_fingerprint"]);
++    tap(ui, "Left")?;
++    tap(ui, "Home")?;
++    assert_eq!((step(), s().get_focus()), (Some(setup::Step::Welcome), 0), "Home stays on the setup");
++    tap(ui, "Escape")?;
++    assert_eq!(step(), Some(setup::Step::Welcome), "nothing before the welcome");
++    tap(ui, "Enter")?;
++    assert_eq!(step(), Some(setup::Step::Country));
++    assert_eq!(s().get_rows().row_count(), 9, "eight countries and Other");
++    assert_eq!(focused(), "Australia", "the list opens on its first row");
++    assert_eq!(s().get_letters().iter().map(|l| l.to_string()).collect::<Vec<_>>(), ["A", "C", "G", "J", "N", "U"]);
++    capture("setup-country")?;
++    tap(ui, "Down")?;
++    assert_eq!(focused(), "Canada", "a tilt jumps a letter");
++    tap(ui, "Up")?;
++    tap(ui, "Up")?;
++    assert_eq!(focused(), setup::OTHER, "and wraps round to Other");
++    tap(ui, "Up")?;
++    tap(ui, "Right")?;
++    assert_eq!(focused(), "United States");
++    let us = capture("setup-country-us")?;
++    assert!(us["setup"]["focus"] == 7);
++    tap(ui, "Escape")?;
++    assert_eq!(step(), Some(setup::Step::Welcome), "Back: one step back");
++    tap(ui, "Enter")?;
++    for _ in 0..8 {
++        tap(ui, "Left")?;
++    }
++    assert_eq!(focused(), "Australia");
++    tap(ui, "Enter")?;
++    assert_eq!(std::fs::read_to_string(&country)?, "country=AU\n", "saved when chosen");
++    assert_eq!(step(), Some(setup::Step::Time));
++    assert!(!marker.exists(), "not done yet");
++    capture("setup-time")?;
++    tap(ui, "Enter")?;
++    assert_eq!(step(), Some(setup::Step::Done));
++    assert!(first_setup::done(), "recorded as done on reaching the end");
++    settle();
++    assert_eq!(calls(), "apply\n", "no session: the Wi-Fi switches now");
++    assert_eq!(wifi(), "Wi-Fi now runs on 5 GHz. A phone may need a moment to find it again.");
++    let done = capture("setup-done")?;
++    assert_eq!(done["setup"]["country"], "AU");
++    tap(ui, "Enter")?;
++    assert!(c.borrow().setup.is_none() && !s().get_shown());
++    assert_eq!(ui.get_page(), Page::Home);
++    assert_eq!(capture("setup-closed")?["frame_fingerprint"], home["frame_fingerprint"], "the page as it was");
++
++    // 2. Shown once.
++    c.borrow_mut().setup_at_start(ui);
++    assert!(c.borrow().setup.is_none(), "finished: not at the next start");
++
++    // 3. A unit updated with a country from the web page: no country step;
++    //    Later (touch) leaves it for the next start.
++    std::fs::remove_file(&marker)?;
++    std::fs::write(&country, "country=DE\n")?;
++    c.borrow_mut().setup_at_start(ui);
++    assert_eq!(
++        c.borrow().setup.as_ref().map(|f| f.steps().to_vec()),
++        Some(vec![setup::Step::Welcome, setup::Step::Time, setup::Step::Done])
++    );
++    s().invoke_button(1);
++    assert!(c.borrow().setup.is_none(), "Later");
++    assert!(!marker.exists(), "Later records nothing");
++    assert_eq!(std::fs::read_to_string(&country)?, "country=DE\n");
++
++    // 4. Touch through every step, and a Wi-Fi switch that has to wait.
++    std::fs::remove_file(&country)?;
++    std::fs::write(dir.join("apply.answer"), "later a phone is on the Wi-Fi\n")?;
++    c.borrow_mut().setup_at_start(ui);
++    assert_eq!(c.borrow().setup.as_ref().map(|f| f.steps().len()), Some(4), "no country: asked");
++    s().invoke_button(0);
++    assert_eq!(step(), Some(setup::Step::Country));
++    s().invoke_letter(4);
++    assert_eq!(focused(), "New Zealand", "the letter N");
++    s().invoke_choose(5);
++    assert_eq!(std::fs::read_to_string(&country)?, "country=NZ\n");
++    s().invoke_back();
++    assert_eq!((step(), focused()), (Some(setup::Step::Country), "New Zealand".to_string()), "back on the choice");
++    s().invoke_choose(8);
++    assert_eq!(std::fs::read_to_string(&country)?, "country=00\n", "Other / not listed");
++    s().invoke_button(0);
++    assert_eq!(step(), Some(setup::Step::Done));
++    settle();
++    assert_eq!(calls(), "apply\napply\n");
++    assert_eq!(wifi(), "Wi-Fi changes to 2.4 GHz at the next start: a phone is on the Wi-Fi.");
++    capture("setup-done-later")?;
++    s().invoke_button(0);
++    assert!(c.borrow().setup.is_none());
++
++    // 5. Reverse during the setup: the reverse view covers it and takes no
++    //    key or touch for it; reverse off, the setup is back as it was.
++    let mut rev = reverse::Reverse::new(reverse::Config::default());
++    rev.heard(reverse::signal(&json!({"signal":"reverse","on":true})).ok_or("signal")?);
++    assert!(apply_reverse(ui, &mut rev));
++    let reverse_home = capture("setup-reverse-over-home")?;
++    rev.heard(reverse::signal(&json!({"signal":"reverse","on":false})).ok_or("signal")?);
++    apply_reverse(ui, &mut rev);
++    std::fs::remove_file(&marker)?;
++    c.borrow_mut().setup_at_start(ui);
++    let before = capture("setup-before-reverse")?;
++    rev.heard(reverse::signal(&json!({"signal":"reverse","on":true})).ok_or("signal")?);
++    assert!(apply_reverse(ui, &mut rev));
++    let over = capture("setup-reverse")?;
++    assert_eq!(over["frame_fingerprint"], reverse_home["frame_fingerprint"], "the reverse view, nothing of the setup");
++    tap(ui, "Enter")?;
++    s().invoke_button(0);
++    assert_eq!(step(), Some(setup::Step::Welcome), "no key or touch reaches the setup");
++    rev.heard(reverse::signal(&json!({"signal":"reverse","on":false})).ok_or("signal")?);
++    assert!(apply_reverse(ui, &mut rev));
++    assert_eq!(capture("setup-after-reverse")?["frame_fingerprint"], before["frame_fingerprint"]);
++
++    // 6. A phone connects during the setup: CarPlay takes the screen, the
++    //    setup waits where it was; no Wi-Fi switch while the session exists.
++    tap(ui, "Enter")?;
++    assert_eq!(step(), Some(setup::Step::Country));
++    tap(ui, "Right")?;
++    let mut seen = core_link::Seen::default();
++    let mut phone = core_link::Phone::default();
++    let session = |front| core_link::Seen { front: Some(front), streaming: true };
++    follow_core(ui, c, &mut seen, &mut phone, core_link::Seen { front: Some(Front::Livi), streaming: false });
++    follow_core(ui, c, &mut seen, &mut phone, session(Front::Livi));
++    assert_eq!(ui.get_page(), Page::Home);
++    assert!(phone.pending(), "the session asks for the screen");
++    follow_core(ui, c, &mut seen, &mut phone, session(Front::Projection));
++    assert_eq!(ui.get_page(), Page::Projection, "CarPlay wins");
++    assert!(!s().get_shown() && c.borrow().setup.as_ref().is_some_and(|f| f.hidden));
++    tap(ui, "Enter")?;
++    assert_eq!(step(), Some(setup::Step::Country), "keys are not the setup's");
++    follow_core(ui, c, &mut seen, &mut phone, session(Front::Livi));
++    assert_eq!(ui.get_page(), Page::Home);
++    assert!(s().get_shown(), "back with the UI");
++    assert_eq!((step(), focused()), (Some(setup::Step::Country), "Austria".to_string()), "where it was");
++    tap(ui, "Enter")?;
++    tap(ui, "Enter")?;
++    assert_eq!(step(), Some(setup::Step::Done));
++    assert_eq!(calls(), "apply\napply\n", "a session: no switch");
++    assert_eq!(wifi(), "Wi-Fi changes to 2.4 GHz at the next start: CarPlay is running.");
++    capture("setup-done-session")?;
++    tap(ui, "Enter")?;
++    follow_core(ui, c, &mut seen, &mut phone, core_link::Seen::default());
++    assert_eq!(ui.get_phone(), PhoneState::None);
++
++    // 7. Settings > System > Setup: the country, and Run again (the
++    //    country step always, on the saved country); Later goes back there.
++    assert!(first_setup::done());
++    tap(ui, "Home")?;
++    tap(ui, "Right")?;
++    tap(ui, "Right")?;
++    tap(ui, "Enter")?;
++    let index_of = |label: &str| c.borrow().rows.iter().position(|r| r.label == label);
++    down_enter(ui, 1 + index_of("System").ok_or("System")?)?;
++    down_enter(ui, 1 + index_of("Setup").ok_or("no Setup row (the table is there)")?)?;
++    assert_eq!(ui.global::<SettingsState>().get_title(), "Setup");
++    let value_of = |label: &str| c.borrow().rows.iter().find(|r| r.label == label).map(|r| r.value.clone());
++    assert_eq!(value_of("Wi-Fi country").as_deref(), Some("Austria: Wi-Fi 2.4 GHz"));
++    assert_eq!(value_of("Wi-Fi now").as_deref(), Some("2.4 GHz channel 6"));
++    capture("setup-settings")?;
++    down_enter(ui, 1 + index_of("First-start setup").ok_or("no Run again")?)?;
++    assert!(s().get_shown());
++    assert!(c.borrow().setup.as_ref().is_some_and(|f| f.again && f.steps().len() == 4));
++    tap(ui, "Enter")?;
++    assert_eq!(focused(), "Austria", "the saved country has the focus");
++    tap(ui, "Escape")?;
++    tap(ui, "Right")?;
++    tap(ui, "Enter")?;
++    assert!(c.borrow().setup.is_none());
++    assert_eq!((ui.get_page(), ui.global::<SettingsState>().get_title().to_string()), (Page::Settings, "Setup".into()));
++    tap(ui, "Home")?;
++    Ok(())
++}
++
+ fn check(
+     ui: &AppWindow,
+     window: &MinimalSoftwareWindow,
+@@ -3054,6 +3595,8 @@ fn check(
+     tap(ui, "Home")?;
+     reverse_checks(ui, &mut capture, &last)?;
+     reverse_auto_checks(ui, c, &mut capture, &last)?;
++    tap(ui, "Home")?;
++    setup_checks(ui, c, &mut capture, &last)?;
+     let report = json!({"result":"pass","width":width,"height":height,"input":"real Slint WindowEvent KeyPressed/KeyReleased through FocusScope and native keys::decide","checks":checks,"pressed_events":c.borrow().pressed,"released_events":c.borrow().released,"hardware_decode_qualified":false});
+     atomic(
+         &out.join("dpad-checks.json"),
+@@ -3326,7 +3869,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+     window.set_size(PhysicalSize::new(width, height));
+     ui.set_product_name("OpenP2000".into());
+     ui.set_app("OpenP2000".into());
+-    ui.set_clock("11:05".into());
++    // `--core`: the phone's time once it has set it (`clock`), blank before.
++    // The other modes keep a fixed time, for repeatable pictures.
++    ui.set_clock(if with_core { "" } else { "11:05" }.into());
+     ui.set_phone(PhoneState::None);
+     ui.set_track_title("No media playing".into());
+     ui.set_artist("".into());
+@@ -3348,6 +3893,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+         web_setting_test_files(&output)?;
+         ssh_access_test_files(&output)?;
+         info_test_files(&output)?;
++        setup_test_files(&output)?;
+     }
+     let controller = Rc::new(RefCell::new(Controller::new()));
+     trace::mark("Controller::new (settings schema)");
+@@ -3440,8 +3986,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+             c.borrow_mut().open_page(&ui, page);
+         }
+     });
++    // The first-start setup touched: the buttons and rows, the letters, the
++    // back chevron (`Controller::setup_touch`).
++    let setup_touch = |c: Rc<RefCell<Controller>>, weak: slint::Weak<AppWindow>, f: fn(i32) -> SetupTouch| {
++        move |i: i32| {
++            if let Some(ui) = weak.upgrade() {
++                c.borrow_mut().setup_touch(&ui, f(i));
++            }
++        }
++    };
++    let s = ui.global::<SetupState>();
++    s.on_button(setup_touch(controller.clone(), ui.as_weak(), |i| SetupTouch::Stop(i.max(0) as usize)));
++    s.on_choose(setup_touch(controller.clone(), ui.as_weak(), |i| SetupTouch::Stop(i.max(0) as usize)));
++    s.on_letter(setup_touch(controller.clone(), ui.as_weak(), |i| SetupTouch::Letter(i.max(0) as usize)));
++    let back = setup_touch(controller.clone(), ui.as_weak(), |_| SetupTouch::Back);
++    s.on_back(move || back(0));
+     trace::mark("callbacks");
+     controller.borrow_mut().home(&ui);
++    if !checking {
++        controller.borrow_mut().setup_at_start(&ui);
++    }
+     trace::mark("controller.home");
+     ui.show()?;
+     trace::mark("show");
+@@ -3691,9 +4255,11 @@ fn run_with_core(
+                 Err(RecvTimeoutError::Timeout) => core_link::Msg::Tick,
+                 Err(RecvTimeoutError::Disconnected) => break,
+             },
+-            None => match rx.recv() {
++            // Otherwise until the clock's next minute at the latest.
++            None => match rx.recv_timeout(clock::until_next_minute(clock::now_ms())) {
+                 Ok(msg) => msg,
+-                Err(_) => break,
++                Err(RecvTimeoutError::Timeout) => core_link::Msg::Tick,
++                Err(RecvTimeoutError::Disconnected) => break,
+             },
+         };
+         if hold.ends_with(&msg) {
+@@ -3811,6 +4377,9 @@ fn run_with_core(
+         // settings page): the view goes down or up with it.
+         reversing.set_auto(reverse_auto(&controller.borrow()));
+         apply_reverse(ui, &mut reversing);
++        // The phone's time, once it has set the clock (a new minute, or an
++        // offset from core's state).
++        controller.borrow_mut().tick_clock(ui);
+         show_connecting(
+             ui,
+             connecting.alpha(),
+@@ -4215,6 +4784,21 @@ impl LinuxFramebuffer {
+ mod framebuffer_tests {
+     use super::*;
+ 
++    #[test]
++    fn the_wifi_switchs_answer_is_said_in_one_line() {
++        assert_eq!(wifi_text("applied", "5 GHz"), "Wi-Fi now runs on 5 GHz. A phone may need a moment to find it again.");
++        assert_eq!(wifi_text("unchanged", "2.4 GHz"), "Wi-Fi already runs on 2.4 GHz.");
++        assert_eq!(
++            wifi_text("later a phone is on the Wi-Fi", "5 GHz"),
++            "Wi-Fi changes to 5 GHz at the next start: a phone is on the Wi-Fi."
++        );
++        assert_eq!(
++            wifi_text("failed the access point stayed on 2.4 GHz", "5 GHz"),
++            "Wi-Fi could not switch to 5 GHz now. The next start tries again."
++        );
++        assert_eq!(wifi_text("", "5 GHz"), "Wi-Fi changes to 5 GHz at the next start.", "no tool, no answer");
++    }
++
+     #[test]
+     fn linux_framebuffer_uapi_layouts_follow_target_word_size() {
+         assert_eq!(std::mem::size_of::<FbBitfield>(), 12);
+diff --git a/native/crates/livi-ui/src/settings_ui/render.rs b/native/crates/livi-ui/src/settings_ui/render.rs
+index b01f5c8b..adf47bc8 100644
+--- a/native/crates/livi-ui/src/settings_ui/render.rs
++++ b/native/crates/livi-ui/src/settings_ui/render.rs
+@@ -169,6 +169,7 @@ pub(super) fn custom_name(page: CustomPage) -> &'static str {
+         CustomPage::WifiLinkInfo => "Wi-Fi link",
+         CustomPage::SshAccess => "SSH access",
+         CustomPage::WifiPassword => "Wi-Fi password",
++        CustomPage::FirstSetup => "Setup",
+     }
+ }
+ 
+diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
+index 26acd7ee..9eb4463a 100644
+--- a/native/crates/livi-ui/ui/app.slint
++++ b/native/crates/livi-ui/ui/app.slint
+@@ -21,8 +21,9 @@ import { Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow } from "keyboard.slint
+ import { InteractionPage, InteractionState, InteractionChoice } from "interaction.slint";
+ import { HomePage, HomeTile } from "home.slint";
+ import { ReverseView, ReverseState, ReversePath, ReverseShape } from "reverse.slint";
++import { SetupPage, SetupState, SetupStep, SetupRow } from "setup.slint";
+ 
+-export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape }
++export { Art, HomeTile, Theme, Ui, Focus, FocusZone, Page, PhoneState, TabData, TouchPhase, SettingsState, ScreenKind, RowData, RowKind, PickData, KnobData, WheelData, MediaSource, MediaText, Press, DabState, StationData, SourceData, Band, DashState, GaugeData, CapData, TrailData, LabelData, LaneData, LaneArrowData, LampData, OverlayState, MaskData, ViewArea, TouchCalibrationState, Keyboard, KeyboardMode, KeyKind, KeyData, KeyRow, InteractionState, InteractionChoice, ReverseState, ReversePath, ReverseShape, SetupState, SetupStep, SetupRow }
+ 
+ export component AppWindow inherits Window {
+     in property <string> product-name: "OpenP2000";
+@@ -374,6 +375,15 @@ export component AppWindow inherits Window {
+         }
+     }
+ 
++    // OpenP2000: the first-start setup, over the pages and under the volume,
++    // the connecting overlay and the reverse view.
++    if SetupState.shown && !root.reversing: SetupPage {
++        x: 0px;
++        y: 0px;
++        width: root.width;
++        height: root.height;
++    }
++
+     LevelOverlay {
+         window-width: root.width;
+         visible: !root.reversing;
+diff --git a/native/crates/livi-ui/ui/setup.slint b/native/crates/livi-ui/ui/setup.slint
+new file mode 100644
+index 00000000..272bd1c0
+--- /dev/null
++++ b/native/crates/livi-ui/ui/setup.slint
+@@ -0,0 +1,251 @@
++// SPDX-FileCopyrightText: 2026 Yoni Gozman
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++// OpenP2000 (fork only): the first-start setup (examples/openp2000/setup.rs
++// holds the flow and every text; this only draws it). Over the whole window,
++// under the reverse view. The knob's stop is SetupState.focus: a button, or a
++// row of the country list. Touch: the buttons, the rows, the letters beside
++// the list and the back chevron.
++
++import { Art, Theme, Ui } from "theme.slint";
++
++export enum SetupStep { welcome, country, time, done }
++
++export struct SetupRow {
++    name: string,
++    detail: string,
++}
++
++export global SetupState {
++    in property <bool> shown;
++    in property <SetupStep> step;
++    in property <string> step-text;
++    in property <string> title;
++    in property <[string]> lines;
++    in property <string> note;
++    in property <[string]> buttons;
++    in property <bool> can-back;
++    in property <int> focus;
++    in property <[SetupRow]> rows;
++    in property <[string]> letters;
++    callback button(int);
++    callback choose(int);
++    callback letter(int);
++    callback back();
++}
++
++component SetupButton inherits Rectangle {
++    in property <string> text;
++    in property <bool> focused;
++    callback clicked();
++    property <float> s: Ui.nbt-scale;
++    property <bool> lit: root.focused || touch.pressed;
++    height: 72px * root.s;
++    background: root.lit ? Theme.selection : Theme.panel;
++    border-width: 1px;
++    border-color: root.lit ? Theme.selection-edge : #555555;
++    if root.lit: Rectangle {
++        x: 0px;
++        width: 5px * root.s;
++        background: #ff7138;
++    }
++    Text {
++        text: root.text;
++        color: root.lit ? #ffffff : Theme.text;
++        font-size: 28px * root.s;
++        letter-spacing: 0.4px;
++    }
++    touch := TouchArea {
++        clicked => { root.clicked(); }
++    }
++}
++
++component CountryList inherits Rectangle {
++    property <float> s: Ui.nbt-scale;
++    property <length> row-h: 60px * root.s;
++    property <length> strip-w: SetupState.letters.length > 0 ? 52px * root.s : 0px;
++    property <int> at: SetupState.focus;
++
++    function reveal() {
++        if (root.at * root.row-h + flick.content-y < 0) {
++            flick.content-y = -root.at * root.row-h;
++        } else if ((root.at + 1) * root.row-h + flick.content-y > flick.height) {
++            flick.content-y = flick.height - (root.at + 1) * root.row-h;
++        }
++    }
++    changed at => { root.reveal(); }
++    init => { root.reveal(); }
++
++    Rectangle {
++        width: root.width - root.strip-w;
++        x: 0px;
++        border-width: 1px;
++        border-color: #72727a66;
++        background: Theme.dark ? #0b0b0ec0 : Theme.paper;
++        flick := Flickable {
++            x: 1px;
++            y: 1px;
++            width: parent.width - 2px;
++            height: parent.height - 2px;
++            content-width: self.width;
++            content-height: SetupState.rows.length * root.row-h;
++            for r[i] in SetupState.rows: Rectangle {
++                property <bool> lit: i == root.at || touch.pressed;
++                y: i * root.row-h;
++                height: root.row-h;
++                background: self.lit ? Theme.selection : transparent;
++                border-width: self.lit ? 1px : 0px;
++                border-color: Theme.selection-edge;
++                if i == root.at || touch.pressed: Rectangle {
++                    x: 0px;
++                    width: 5px * root.s;
++                    background: #ff7138;
++                }
++                Rectangle {
++                    y: parent.height - 1px;
++                    height: 1px;
++                    background: Theme.hairline;
++                }
++                Text {
++                    x: 22px * root.s;
++                    width: parent.width * 0.62;
++                    text: r.name;
++                    color: parent.lit ? #ffffff : Theme.text;
++                    font-size: 26px * root.s;
++                    vertical-alignment: center;
++                    overflow: elide;
++                }
++                Text {
++                    x: parent.width * 0.62;
++                    width: parent.width * 0.38 - 20px * root.s;
++                    text: r.detail;
++                    color: parent.lit ? #ffffff : Theme.text-secondary;
++                    font-size: 21px * root.s;
++                    horizontal-alignment: right;
++                    vertical-alignment: center;
++                    overflow: elide;
++                }
++                touch := TouchArea {
++                    clicked => { SetupState.choose(i); }
++                }
++            }
++        }
++    }
++    // The letters: a touch jumps to the first country of that letter.
++    if SetupState.letters.length > 0: VerticalLayout {
++        x: root.width - root.strip-w;
++        width: root.strip-w;
++        for l[i] in SetupState.letters: Rectangle {
++            Text {
++                text: l;
++                color: Theme.text-secondary;
++                font-size: 19px * root.s;
++            }
++            TouchArea {
++                clicked => { SetupState.letter(i); }
++            }
++        }
++    }
++}
++
++export component SetupPage inherits Rectangle {
++    property <float> s: Ui.nbt-scale;
++    property <length> head-h: 62px * root.s;
++    property <length> pad: 40px * root.s;
++    property <length> left-w: root.width * 0.46;
++    background: Theme.backdrop;
++    // Nothing under the page takes a touch.
++    TouchArea {}
++
++    // The header: the emblem, the step and the way back.
++    Rectangle {
++        y: 0px;
++        height: root.head-h;
++        background: Theme.dark ? @linear-gradient(180deg, #18181d, #08080d 58%, #030306) : @linear-gradient(180deg, #eeeeee, #d4d4d8);
++        Rectangle {
++            y: parent.height - 1px;
++            height: 1px;
++            background: @linear-gradient(90deg, #ffffff80 0%, #77777760 70%, transparent 100%);
++        }
++        if SetupState.can-back: Rectangle {
++            x: 12px * root.s;
++            width: 88px * root.s;
++            Image {
++                width: 30px * root.s;
++                height: self.width;
++                source: @image-url("icons/ArrowBackIosOutlined.svg");
++                colorize: back-touch.pressed ? Theme.primary : Theme.text;
++            }
++            back-touch := TouchArea {
++                clicked => { SetupState.back(); }
++            }
++        }
++        if !SetupState.can-back: Image {
++            x: 24px * root.s;
++            y: 7px * root.s;
++            width: Art.emblem-size;
++            height: self.width;
++            source: Art.emblem;
++        }
++        Text {
++            x: root.width - self.width - root.pad;
++            width: 400px * root.s;
++            text: SetupState.step-text;
++            color: Theme.text-secondary;
++            font-size: 25px * root.s;
++            horizontal-alignment: right;
++            vertical-alignment: center;
++        }
++    }
++
++    // Left: what the step is about.
++    VerticalLayout {
++        x: root.pad;
++        y: root.head-h + 26px * root.s;
++        width: root.left-w - root.pad;
++        height: root.height - self.y - 24px * root.s;
++        spacing: 16px * root.s;
++        Text {
++            text: SetupState.title;
++            color: Theme.text;
++            font-size: 40px * root.s;
++            font-weight: 400;
++            wrap: word-wrap;
++        }
++        for line in SetupState.lines: Text {
++            text: line;
++            color: Theme.text-secondary;
++            font-size: 23px * root.s;
++            wrap: word-wrap;
++        }
++        Rectangle { vertical-stretch: 1; }
++        if SetupState.note != "": Text {
++            text: SetupState.note;
++            color: Theme.text-disabled;
++            font-size: 19px * root.s;
++            wrap: word-wrap;
++        }
++    }
++
++    // Right: the buttons, or the country list.
++    if SetupState.step == SetupStep.country: CountryList {
++        x: root.left-w + root.pad;
++        y: root.head-h + 20px * root.s;
++        width: root.width - self.x - root.pad;
++        height: root.height - self.y - 20px * root.s;
++    }
++    if SetupState.step != SetupStep.country: VerticalLayout {
++        x: root.left-w + root.pad * 2;
++        y: root.head-h;
++        width: root.width - self.x - root.pad * 2;
++        height: root.height - root.head-h;
++        alignment: center;
++        spacing: 20px * root.s;
++        for b[i] in SetupState.buttons: SetupButton {
++            text: b;
++            focused: i == SetupState.focus;
++            clicked => { SetupState.button(i); }
++        }
++    }
++}

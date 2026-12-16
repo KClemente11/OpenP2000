@@ -15,6 +15,11 @@ reduced so that the longer word fits the 400 px tile (`ring`: 353 px wide). The 
 `python3 -I make-brand.py render`, rebuild the install kernels, and (for U-Boot's logo) write a
 new logo stick.
 
+The default picture of CarPlay's button back to the car (2026-12-16, `carplay-icon-*.png`) is the
+`ring` variant's ring alone, so it is a proposal too, not an approved design; picking another
+variant does not change it (`carplay_icon` in `make-brand.py` always draws the ring). The owner can
+replace it on the unit from the web interface (`../research/carplay-hand-and-button-20261216.md`).
+
 | Variant | U-Boot (400x240 window, centred) | Kernel splash (1280x480) |
 | --- | --- | --- |
 | `wordmark`: "Open" light + "P2000" medium, an orange bar under "P2000" | `previews/uboot-wordmark.png` | `previews/splash-wordmark.png` |
@@ -39,6 +44,7 @@ The ring is our own shape; nothing imitates BMW's, Apple's or any other brand's 
 | `bootlogo.png` | the selected variant's 400x240 tile | same |
 | `bootlogo.jpg` | the same in the exact JPEG form U-Boot decodes (10,611 bytes) | same (`make-bootlogo.py`'s encoder) |
 | `splash.oms` | the selected kernel splash, OMS1 (9,255 bytes; the install build includes it in the device tree) | same |
+| `carplay-icon-{120,180,256}.png` | the default picture of CarPlay's button back to the car: the `ring` variant's ring and dot alone, on a dark square (RGBA, every pixel opaque; the phone rounds the corners). The LIVI fork carries the same bytes as `livi-core-proto/res/icon-*.b64` (patch 0016) | `make-brand.py carplay-icons` (and `render`) |
 | `make-brand.py` | outlines from the Roboto TTFs, SVG masters, an anti-aliased rasteriser, PNG and OMS1 writer and reader, `check` | - |
 | `make-bootlogo.py` | PNG to U-Boot's JPEG form and back, the gates, the comparison with the stock logo | - |
 

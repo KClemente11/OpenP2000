@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Yoni Gozman
+# wifi-country.tab (NAND-ROOT install kernel, /lib/p2000/wifi-country.tab): the
+# IN-CAR table of the access point. For each country the owner can choose: the
+# band, channel and transmit power cap the unit's access point uses INSIDE A
+# ROAD VEHICLE, with the source of each row in its last field. The regulatory
+# database (wireless-regdb) sets what the radio may do in a country in general;
+# it encodes no vehicle rules, so this table sits on top of it.
+# research/wifi-country-20261212.md. NOT LEGAL ADVICE: choosing the right
+# country is the owner's responsibility.
+#
+# Read by install/flash-carry.sh at every start (fc_ap_band) and by the web
+# interface (webui/src/wifi.c), checked by install/wifi-country-test.sh.
+#
+# One row per line, fields separated by "|":
+#   CC        ISO 3166-1 alpha-2 code, upper case; 00 = no country chosen
+#             (the worldwide domain "00" of the regulatory database)
+#   name      shown in the web interface
+#   band      2.4 or 5
+#   channel   2.4: 1, 6 or 11; 5: 36 (non-DFS, 20 MHz). Nothing else is accepted.
+#   cap_dbm   transmit power cap in dBm EIRP, or "-" for none of ours. Must be
+#             "-" in this version: rtw88 (the RTL8821CU driver in Linux 6.12)
+#             ignores mac80211's transmit power setting, so a cap could not be
+#             held (research/wifi-country-20261212.md, section 3). A row with
+#             anything else is refused and the unit uses the 00 row.
+#   note      one sentence for the web interface (no "|")
+#   source    where the row comes from (summary of the 2026-12-12 research)
+#
+# Channel 6 for 2.4 GHz, not 11 (the original firmware's): legal in every
+# market here (1 to 11 are allowed everywhere), and in rtw88's own power limit
+# tables for the RTL8821C (rtw8821c_table.c) channel 11 is held back at the
+# band edge: under the worldwide domain its OFDM/HT limit is 11/10 dBm against
+# 15/15 dBm on channel 6. Channel 6 is also the furthest from the LTE/NR bands
+# a phone may send on at the same time (band 40 below 2400 MHz, bands 7/41
+# above 2496 MHz). LIVI's own 2.4 GHz default is channel 6 as well.
+#
+# CC|name|band|channel|cap_dbm|note|source
+00|Not set (worldwide)|2.4|6|-|No country chosen: 2.4 GHz channel 6, which is allowed in a car in every market checked.|wireless-regdb 2026.09.03 country 00: an access point only on 2402-2472 MHz at 20 dBm, all of 5 GHz NO-IR; 2.4 GHz at up to 100 mW EIRP is allowed in vehicles in the EU (ERC/REC 70-03 annex 3), UK, US (47 CFR 15.247), CA (RSS-247), AU (LIPD class licence) and JP
+AU|Australia|5|36|-|5 GHz channel 36 is allowed in a car.|ACMA LIPD Class Licence 2025 (F2025L01047): the digital modulation item for 5150-5250 MHz allows 1 W EIRP with no indoor condition (the separate 200 mW RLAN item is indoor only); regdb AU 5150-5250 MHz 200 mW
+NZ|New Zealand|5|36|-|5 GHz channel 36 is allowed in a car.|research summary 2026-12-12 (allowed in a vehicle at normal power, General User Radio Licence for Short Range Devices); regdb NZ 5150-5250 MHz 30 dBm, no indoor flag
+US|United States|5|36|-|5 GHz channel 36 is allowed in a car.|47 CFR 15.407(a)(1), U-NII-1: outdoor and mobile use allowed since 2014; regdb US 5150-5250 MHz 23 dBm
+CA|Canada|2.4|6|-|5150-5250 MHz is indoor only for aftermarket devices, so 2.4 GHz.|ISED RSS-247 s 6.2.1: 5150-5250 MHz indoor only; the vehicle exception (s 6.3.2, 7.3.1) covers devices installed by the vehicle maker only
+AT|Austria|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+BE|Belgium|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+BG|Bulgaria|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+HR|Croatia|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+CY|Cyprus|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+CZ|Czechia|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+DK|Denmark|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+EE|Estonia|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+FI|Finland|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+FR|France|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+DE|Germany|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+GR|Greece|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+HU|Hungary|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+IE|Ireland|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+IT|Italy|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+LV|Latvia|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+LT|Lithuania|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+LU|Luxembourg|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+MT|Malta|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+NL|Netherlands|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+PL|Poland|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+PT|Portugal|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+RO|Romania|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+SK|Slovakia|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+SI|Slovenia|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+ES|Spain|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+SE|Sweden|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|Decision (EU) 2022/179 (amends 2005/513/EC): 5150-5250 MHz inside road vehicles at up to 40 mW EIRP; rtw88 cannot cap power
+IS|Iceland|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|EEA: Decision (EU) 2022/179 applies through the EEA Agreement (5150-5250 MHz in road vehicles at up to 40 mW EIRP); rtw88 cannot cap power
+LI|Liechtenstein|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|EEA: Decision (EU) 2022/179 applies through the EEA Agreement (5150-5250 MHz in road vehicles at up to 40 mW EIRP); rtw88 cannot cap power
+NO|Norway|2.4|6|-|In a car 5 GHz is allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|EEA: Decision (EU) 2022/179 applies through the EEA Agreement (5150-5250 MHz in road vehicles at up to 40 mW EIRP); rtw88 cannot cap power
+GB|United Kingdom|2.4|6|-|In a car 5 GHz is probably allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|probably as the EU (40 mW EIRP in road vehicles), not checked against Ofcom's interface requirement; rtw88 cannot cap power
+CH|Switzerland|2.4|6|-|In a car 5 GHz is probably allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|probably as the EU (40 mW EIRP in road vehicles), not checked against OFCOM's RIR 1010-07; rtw88 cannot cap power
+JP|Japan|2.4|6|-|In a car 5 GHz is probably allowed only up to 40 mW, which this unit's driver cannot hold, so 2.4 GHz.|probably 5.2 GHz inside vehicles at up to 40 mW EIRP (MIC rules for W52), not checked against the national text; rtw88 cannot cap power

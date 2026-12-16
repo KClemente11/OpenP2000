@@ -104,15 +104,24 @@ NAND_STATE_ENABLE=etc/openp2000/state-flash.enable
 # research/carplay-startup.md). Their directories are made 0700 here and in
 # the flash state; never logged, never in the diagnostic dump. NOT LIVI's config.json nor its backup
 # (~/.local/share/LIVI): they hold the access point passphrase and are
-# written at every start from p2000-openmmi.conf and the carry; the seven
+# written at every start from p2000-openmmi.conf and the carry; the eight
 # settings of it that a settings page can change (auto connect, phone
-# appearance, four volumes, camera on reverse gear) are kept in the UI's own
-# ui-settings.conf instead, which carplay-config.sh reads with a whitelist
-# (research/settings-simplify-and-persist.md). Never the
+# appearance, four volumes, driving side, camera on reverse gear) are kept in
+# the UI's own ui-settings.conf instead, which carplay-config.sh reads with a
+# whitelist (research/settings-simplify-and-persist.md); the web interface
+# rewrites its hand= line too. The name and pictures of CarPlay's button back
+# to the car that the web interface stores (carplay-label.conf and
+# carplay-icon-{120,180,256}.png, at most 24 KB each, 72 KB of the state's
+# ~244 KiB at worst; research/carplay-hand-and-button-20261216.md). The owner's Wi-Fi country
+# (wifi-country.conf, one line country=XX, written by the web interface; the
+# flash carry reads the flash state's copy at the next start:
+# research/wifi-country-20261212.md; the UI's first-start setup writes it too)
+# and the setup's record (setup.conf, done=1: the setup shows at a start until
+# then; research/first-start-setup-20261215.md). Never the
 # carry, SSH material or anything from userdata: state_path_ok refuses such
 # names here too.
 NAND_STATE_BIND="var/lib/bluetooth var/lib/lockdown root/.local/state/wireplumber"
-NAND_STATE_COPY="root/.config/LIVI/devices.json var/lib/openp2000/car-settings.conf var/lib/openp2000/call-audio.conf root/.config/LIVI/cp/identity.json root/.config/LIVI/cp/pairings.json root/.config/LIVI/cp/accessory-id var/lib/openp2000/dsp-eq.conf var/lib/openp2000/dsp-eq.conf.sent var/lib/openp2000/webui.conf var/lib/openp2000/ui-settings.conf"
+NAND_STATE_COPY="root/.config/LIVI/devices.json var/lib/openp2000/car-settings.conf var/lib/openp2000/call-audio.conf root/.config/LIVI/cp/identity.json root/.config/LIVI/cp/pairings.json root/.config/LIVI/cp/accessory-id var/lib/openp2000/dsp-eq.conf var/lib/openp2000/dsp-eq.conf.sent var/lib/openp2000/webui.conf var/lib/openp2000/ui-settings.conf var/lib/openp2000/wifi-country.conf var/lib/openp2000/setup.conf var/lib/openp2000/carplay-label.conf var/lib/openp2000/carplay-icon-120.png var/lib/openp2000/carplay-icon-180.png var/lib/openp2000/carplay-icon-256.png"
 NAND_STATE_SYNC_S=${NAND_STATE_SYNC_S:-5}
 # The rename OpenMMI -> OpenP2000 (2026-12-08): files a flash state saved under the
 # old names move to the new ones once, before they are copied in (state_migrate).

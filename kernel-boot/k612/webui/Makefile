@@ -5,7 +5,7 @@
 CC ?= cc
 CFLAGS ?= -Os -Wall -Wextra -Wno-unused-parameter -std=gnu11
 B ?= build/host
-SRC = src/webui.c src/util.c src/status.c src/core.c src/dsp.c src/mdns.c
+SRC = src/webui.c src/util.c src/status.c src/core.c src/dsp.c src/mdns.c src/wifi.c src/carplay.c
 
 all: $(B)/openp2000-webui $(B)/openp2000-testsignal
 

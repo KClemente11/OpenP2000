@@ -22,9 +22,14 @@
 # Calls use the echo canceller (openp2000-call-aec, fixed to the light aecm profile since r6:
 # the heavier ones overloaded the single core in the car; +12 dB: eighth unit session,
 # docs/KERNEL_612.md); LIVI_CALL_MIC_HELPER= (empty) in carplay.env turns it off.
-# Wired CarPlay is off (LIVI_CP_WIRED=0): tried in build r6, it fought the wireless session
-# and the USB link dropped (k612/research/wired-carplay-r6-20261211.md). The work continues
-# on the branch feature/wired-carplay.
+# Wired CarPlay is on (LIVI_CP_WIRED=1, since r6): livi-helperd polls /sys/bus/usb for an
+# iPhone on the external USB port (usb0, the stick port, host mode), switches it to its
+# CarPlay configuration and runs usbmux and NCM in userspace (nusb on /dev/bus/usb, a TAP
+# device from /dev/net/tun: needs CONFIG_TUN, kernel-boot/k612/inner.sh). Pair records go to
+# /var/lib/lockdown (kept only with the flash state on). LIVI_CP_WIRED=0 in carplay.env
+# turns it off. Works on the car since 2026-12-16; start() switches on
+# musb_hdrc.ark_bigfifo, which it needs (k612/research/wired-carplay-r7-20261216.md;
+# the r6 attempt: k612/research/wired-carplay-r6-20261211.md).
 # Idempotent: what already runs is left alone. Optional environment for core from
 # /etc/openp2000/carplay.env (NAME=value lines; see carplay.env.example). Logs: /tmp/livi-core.log,
 # /tmp/openp2000-keys.log (the previous run's as .1). `status` and `logs` mask IP and MAC
@@ -44,6 +49,14 @@
 # the image ships /etc/wireplumber/wireplumber.conf.d/99-livi-hfp.conf (no per-user copy,
 # no systemctl restart); LIVI_AUDIO_PROMOTE_THREADS=0 keeps the audio streaming threads at
 # normal priority (LIVI from 6f08c8c8 raises them all to SCHED_FIFO 10; older cores ignore it).
+# Call delay and first-stream start (research/audio-first-stream-and-call-delay-20261215.md; fork
+# patch 0011; older cores ignore all of these): LIVI_AUDIO_REALTIME_MAX_DELAY_MS=120 and
+# LIVI_UPLINK_MAX_DELAY_MS=200 bound how late a call's downlink plays and its uplink sends after
+# a stall (without them a stall stayed as delay for the rest of the call, both ways);
+# LIVI_AUDIO_WARM_MAX=3 and LIVI_AUDIO_WARM_ACROSS_TYPES=1 keep three outputs ready and let one
+# serve Siri, calls and navigation prompts of its rate alike; LIVI_UPLINK_PREWARM=1 runs the
+# microphone path once at the first music stream. Each one off in carplay.env: =0 (MAX_DELAY_MS,
+# WARM_ACROSS_TYPES, UPLINK_PREWARM), =2 (WARM_MAX).
 # The web page (research/webui): when /var/lib/openp2000/webui.conf says enabled=1 a background
 # waiter, after the autostart's "done" (CarPlay's start is over) plus OPENP2000_WEB_DELAY (20 s),
 # runs `openp2000-services start web --if-enabled`. Nothing else here waits for it.
@@ -106,6 +119,13 @@ start() {
 	[ -s "$CFG" ] || die "no $CFG: it is written on the unit by 'unit.sh carplay-612' (needs the access point passphrase; never created or printed here)"
 
 	stamp "start"
+	# Wired CarPlay: let the external port's MUSB driver also use its 8 KiB FIFO, so that
+	# every stream of a phone gets a hardware endpoint of its own (kernel patch 0015,
+	# k612/research/wired-carplay-r7-20261216.md). Set here, after boot has finished with
+	# any USB stick; a kernel without the parameter is left alone.
+	if [ -w /sys/module/musb_hdrc/parameters/ark_bigfifo ]; then
+		echo 1 > /sys/module/musb_hdrc/parameters/ark_bigfifo 2> /dev/null || true
+	fi
 	# What core and its helper need at once: BlueZ on the system bus and mDNS.
 	if [ ! -S /run/dbus/system_bus_socket ] || ! running bluetoothd || ! running avahi-daemon; then
 		say "system bus, bluetoothd or avahi-daemon missing: openp2000-services start bt"
@@ -143,9 +163,11 @@ start() {
 			env HOME=/root USER=root XDG_RUNTIME_DIR=$RT DBUS_SESSION_BUS_ADDRESS=unix:path=$RT/bus \
 				LIVI_HELPER_BIN="$APP/livi-helperd" LIVI_GST_HOST_BIN="$APP/livi-gst-host" \
 				LIVI_NO_COMPOSITOR=1 LIVI_NO_UI=1 LIVI_GST_SINK=arkfb LIVI_ARKFB_DEVICE=/dev/fb4 \
-				LIVI_AA_WIRELESS=0 LIVI_CP_WIRED=0 LIVI_AA_USB=0 LIVI_DONGLE=0 LIVI_UPLINK_OPUS_ARGS=complexity=2 LIVI_AUDIO_PREWARM_OPUS_RATES=24000,16000 LIVI_AUDIO_REALTIME_SINK_ARGS=sync=false \
+				LIVI_AA_WIRELESS=0 LIVI_CP_WIRED=1 LIVI_AA_USB=0 LIVI_DONGLE=0 LIVI_UPLINK_OPUS_ARGS=complexity=2 LIVI_AUDIO_PREWARM_OPUS_RATES=24000,16000 LIVI_AUDIO_REALTIME_SINK_ARGS=sync=false \
 				LIVI_AUDIO_AAC_DECODER=avdec_aac LIVI_AUDIO_SINK_CAPS=audio/x-raw \
 				LIVI_CALL_MIC_HELPER=/usr/local/sbin/openp2000-call-aec LIVI_CALL_MIC_DEVICE=p2000_mic LIVI_CALL_MIC_WAIT_MS=4000 \
+				LIVI_AUDIO_REALTIME_MAX_DELAY_MS=120 LIVI_UPLINK_MAX_DELAY_MS=200 \
+				LIVI_AUDIO_WARM_MAX=3 LIVI_AUDIO_WARM_ACROSS_TYPES=1 LIVI_UPLINK_PREWARM=1 \
 				LIVI_HELPER_FIRST=1 LIVI_WIFI_AP_EXTERNAL=1 LIVI_BT_PAGE_AT_ONCE=1 LIVI_LOG_UPTIME=1 \
 				LIVI_AUDIO_DEVICE_MONITOR_DELAY_S=60 LIVI_WIREPLUMBER_ROLES_SHIPPED=1 LIVI_GST_CODECS="$GST_CODECS" \
 				TOKIO_WORKER_THREADS=2 LIVI_UPDATE=0 LIVI_AUDIO_PROMOTE_THREADS=0 "$@" \

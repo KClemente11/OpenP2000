@@ -1,0 +1,1252 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 21:49:16 +1100
+Subject: [PATCH 12/16] OpenP2000: bounded call delay both ways, one warm
+ output per shape, microphone prewarm
+
+All opt-in (unset: as before); openp2000-carplay sets them on the P2000.
+
+Uplink, LIVI_UPLINK_MAX_DELAY_MS: microphone audio older than the bound by
+the pipeline clock is not sent. Lateness that stays above it is time the
+capture lost in a stall (the sample count then runs behind the clock for
+the rest of the call); it is counted once, and the RTP timestamps and
+sequence numbers move on by as much, so a phone that plays by timestamp
+does not keep the stall as delay. A gap in the capture's own timestamps
+moves them the same way. LIVI_UPLINK_THREAD_PRIO raises the uplink's
+streaming threads to SCHED_FIFO.
+
+Warm outputs: LIVI_AUDIO_WARM_MAX (1 to 4, default 2) sizes the pool;
+LIVI_AUDIO_WARM_ACROSS_TYPES=1 keys a parked output by its pipeline only,
+so one output serves Siri, calls and navigation prompts (alternate audio)
+of its rate; a reused output rewrites the payload type to its own.
+
+LIVI_UPLINK_PREWARM=1 (or a source name) runs the microphone path once
+after the output prewarm at the first media stream, with 40 ms periods.
+
+examples/call_delay_repro: phone-free reproducer for both call directions
+after a stall, and for a new stream starting while music plays.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../livi-audio/examples/call_delay_repro.rs   | 438 ++++++++++++++++++
+ native/crates/livi-audio/src/player.rs        | 184 ++++++--
+ native/crates/livi-audio/src/player/uplink.rs | 214 ++++++++-
+ native/crates/livi-audio/src/uplink.rs        | 139 ++++++
+ native/crates/livi-output/src/gst.rs          |  13 +-
+ 5 files changed, 954 insertions(+), 34 deletions(-)
+ create mode 100644 native/crates/livi-audio/examples/call_delay_repro.rs
+
+diff --git a/native/crates/livi-audio/examples/call_delay_repro.rs b/native/crates/livi-audio/examples/call_delay_repro.rs
+new file mode 100644
+index 00000000..97835c5b
+--- /dev/null
++++ b/native/crates/livi-audio/examples/call_delay_repro.rs
+@@ -0,0 +1,438 @@
++// SPDX-FileCopyrightText: 2026 Yoni Gozman
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Additional terms: see NOTICE
++
++//! Phone-free reproducer for the delay of a CarPlay call and for the stutter
++//! when a new low-latency stream starts. Runs against a PipeWire graph with
++//! null nodes named like the P2000's (`ark_dac`, `ark_adc`).
++//!
++//! `REPRO_ROLE` (default `call`):
++//! - `call`: a 16 kHz Opus call downlink of clicks (one per second, click k
++//!   at 500 + 250 * (k % 8) Hz, 30 ms) pushed in real time through LIVI's
++//!   own `Player`, plus LIVI's own microphone `Uplink` (Opus) sending to
++//!   127.0.0.1:`REPRO_PORT`. A stall of the whole process (SIGSTOP from
++//!   outside, the way a starved `livi-gst-host` stalls) keeps the push
++//!   schedule: the packets that were due come in one burst afterwards, as
++//!   from the kernel's socket buffer.
++//! - `receive`: the phone's side of the uplink. Unseals the packets, keeps
++//!   their arrival times, decodes them at the end and prints one line per
++//!   click found: `click <index> arrival_ms <ms since first packet>`.
++//! - `stutter`: a continuous 440 Hz "music" output (a media-like Opus output:
++//!   1 s jitter buffer, 300 ms sink buffer), then after `REPRO_START_S` a
++//!   new speech output (24 kHz Opus, 1 kHz tone) and a microphone uplink are
++//!   opened. Prints the process CPU time spent until the speech output plays.
++//!   `REPRO_PT=101` makes it a navigation prompt (alternate audio, latency
++//!   `REPRO_LATENCY_MS`, no microphone).
++//!
++//! Other variables: `REPRO_SECONDS` (30; `stutter`: 14), `REPRO_PREWARM=1` builds the speech
++//! output (and with `LIVI_UPLINK_PREWARM=1` the microphone path) ahead, the
++//! way `livi-gst-host` does at the first media stream; every `LIVI_*`
++//! variable of the player and the uplink applies as in `livi-gst-host`.
++
++use gst::prelude::*;
++use gstreamer as gst;
++use gstreamer_app as gst_app;
++use livi_audio::player::uplink::{Uplink, UplinkConfig};
++use livi_audio::player::{Config, Player, ensure_init};
++use livi_audio::stream::Codec;
++use livi_audio::uplink::{RTP_HEADER_LEN, UplinkCodec};
++use std::time::{Duration, Instant};
++
++const KEY: [u8; 32] = [7u8; 32];
++
++fn env<T: std::str::FromStr>(name: &str, default: T) -> T {
++    std::env::var(name)
++        .ok()
++        .and_then(|v| v.parse().ok())
++        .unwrap_or(default)
++}
++
++fn rss_kb() -> u64 {
++    std::fs::read_to_string("/proc/self/status")
++        .ok()
++        .and_then(|s| {
++            s.lines()
++                .find_map(|l| l.strip_prefix("VmRSS:"))
++                .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
++        })
++        .unwrap_or(0)
++}
++
++fn cpu_ms() -> u64 {
++    // SAFETY: an all-zero rusage is a valid out value for getrusage.
++    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
++    // SAFETY: u is a valid out pointer.
++    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
++    let ms = |t: libc::timeval| t.tv_sec as u64 * 1000 + t.tv_usec as u64 / 1000;
++    ms(u.ru_utime) + ms(u.ru_stime)
++}
++
++/// Opus frames of `seconds` of audio at `rate`: clicks (`clicks`) or a
++/// continuous tone at `tone` Hz.
++fn encode(seconds: u32, rate: u32, clicks: bool, tone: u32) -> Vec<Vec<u8>> {
++    let frames = seconds * 50;
++    let spb = rate / 50;
++    let mut pcm: Vec<i16> = Vec::with_capacity((seconds * rate) as usize);
++    for n in 0..seconds * rate {
++        let t = f64::from(n) / f64::from(rate);
++        let v = if clicks {
++            let k = n / rate;
++            let within = n % rate;
++            if within < rate * 30 / 1000 {
++                let f = 500.0 + 250.0 * f64::from(k % 8);
++                0.6 * (2.0 * std::f64::consts::PI * f * t).sin()
++            } else {
++                0.0
++            }
++        } else {
++            0.5 * (2.0 * std::f64::consts::PI * f64::from(tone) * t).sin()
++        };
++        pcm.push((v * 32767.0) as i16);
++    }
++    let desc = format!(
++        "appsrc name=src format=time caps=audio/x-raw,format=S16LE,rate={rate},channels=1,layout=interleaved ! \
++         opusenc frame-size=20 bitrate=48000 ! appsink name=out sync=false"
++    );
++    let pipeline = gst::parse::launch(&desc)
++        .expect("encoder pipeline")
++        .downcast::<gst::Pipeline>()
++        .unwrap();
++    let src = pipeline
++        .by_name("src")
++        .unwrap()
++        .downcast::<gst_app::AppSrc>()
++        .unwrap();
++    let sink = pipeline
++        .by_name("out")
++        .unwrap()
++        .downcast::<gst_app::AppSink>()
++        .unwrap();
++    pipeline.set_state(gst::State::Playing).unwrap();
++    for (i, chunk) in pcm.chunks(spb as usize).enumerate().take(frames as usize) {
++        let bytes: Vec<u8> = chunk.iter().flat_map(|s| s.to_le_bytes()).collect();
++        let mut b = gst::Buffer::from_mut_slice(bytes);
++        b.get_mut()
++            .unwrap()
++            .set_pts(gst::ClockTime::from_mseconds(20 * i as u64));
++        let _ = src.push_buffer(b);
++    }
++    let _ = src.end_of_stream();
++    let mut out = Vec::new();
++    while let Ok(sample) = sink.pull_sample() {
++        if let Some(b) = sample.buffer()
++            && let Ok(m) = b.map_readable()
++        {
++            out.push(m.to_vec());
++        }
++    }
++    let _ = pipeline.set_state(gst::State::Null);
++    out
++}
++
++fn speech_cfg(rate: u32, label: &str) -> Config {
++    Config {
++        codec: Codec::Opus,
++        payload_type: 100,
++        clock_rate: rate,
++        channels: 1,
++        latency_ms: 80,
++        realtime: true,
++        paced: false,
++        device: None,
++        label: label.into(),
++        codec_data: Vec::new(),
++    }
++}
++
++fn uplink(rate: u32, port: u16) -> Uplink {
++    let up = Uplink::new(UplinkConfig {
++        codec: UplinkCodec::Opus,
++        payload_type: 100,
++        sample_rate: rate,
++        channels: 1,
++        bitrate: 48000,
++        frame_ms: 20,
++        key: KEY,
++        device: std::env::var("REPRO_INPUT_DEVICE").ok(),
++        phone: "127.0.0.1".into(),
++        port,
++        label: "mic".into(),
++    })
++    .expect("uplink");
++    up.start();
++    up
++}
++
++/// Pushes `frames` in real time (absolute schedule from `t0`).
++fn push_all(player: &Player, frames: &[Vec<u8>], rate: u32, pt: u8, t0: Instant) {
++    let step = rate / 50;
++    let mut ts: u32 = 0;
++    for (i, frame) in frames.iter().enumerate() {
++        let due = t0 + Duration::from_millis(20 * i as u64);
++        if let Some(wait) = due.checked_duration_since(Instant::now()) {
++            std::thread::sleep(wait);
++        }
++        let mut rtp = vec![0x80, pt];
++        rtp.extend_from_slice(&(i as u16).wrapping_add(1).to_be_bytes());
++        rtp.extend_from_slice(&ts.to_be_bytes());
++        rtp.extend_from_slice(&0x1234_5678u32.to_be_bytes());
++        rtp.extend_from_slice(frame);
++        player.push_rtp(&rtp);
++        ts = ts.wrapping_add(step);
++    }
++}
++
++fn call() {
++    let seconds: u32 = env("REPRO_SECONDS", 30);
++    let rate: u32 = 16000;
++    let port: u16 = env("REPRO_PORT", 47000);
++    let frames = encode(seconds, rate, true, 0);
++    let cfg = speech_cfg(rate, "call");
++    if std::env::var("REPRO_PREWARM").is_ok_and(|v| v == "1") {
++        let c0 = cpu_ms();
++        livi_audio::player::prewarm(&cfg);
++        if let Some(device) = livi_audio::player::uplink::prewarm_device(
++            std::env::var("LIVI_UPLINK_PREWARM").ok().as_deref(),
++        ) {
++            livi_audio::player::uplink::prewarm(rate, device.as_deref(), Duration::from_secs(1));
++        }
++        eprintln!("repro: prewarm cpu {} ms", cpu_ms() - c0);
++    }
++    let c0 = cpu_ms();
++    let built = Instant::now();
++    let player = Player::new(&cfg).expect("player");
++    player.set_volume(0.95, 0);
++    player.start();
++    let up = uplink(rate, port);
++    eprintln!(
++        "repro: call outputs built in {} ms, cpu {} ms",
++        built.elapsed().as_millis(),
++        cpu_ms() - c0
++    );
++    std::thread::sleep(Duration::from_millis(300));
++    eprintln!("repro: sending {} packets", frames.len());
++    // marks the push schedule's start for the analysis (wall clock, ms)
++    let now = std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .unwrap();
++    eprintln!("repro: push t0 {}", now.as_millis());
++    push_all(&player, &frames, rate, 100, Instant::now());
++    std::thread::sleep(Duration::from_millis(1500));
++    eprintln!("repro: output delay at the end {:?}", player.output_delay());
++    drop(up);
++    player.stop();
++}
++
++fn receive() {
++    let port: u16 = env("REPRO_PORT", 47000);
++    let seconds: u64 = env("REPRO_SECONDS", 30);
++    let sock = std::net::UdpSocket::bind(("127.0.0.1", port)).expect("bind");
++    sock.set_read_timeout(Some(Duration::from_millis(200)))
++        .unwrap();
++    let mut packets: Vec<(u64, Vec<u8>)> = Vec::new();
++    let mut first: Option<Instant> = None;
++    let end = Instant::now() + Duration::from_secs(seconds + 15);
++    let mut buf = [0u8; 2048];
++    while Instant::now() < end {
++        let Ok(n) = sock.recv(&mut buf) else {
++            continue;
++        };
++        let at = *first.get_or_insert_with(Instant::now);
++        let p = &buf[..n];
++        if n < RTP_HEADER_LEN + 8 {
++            continue;
++        }
++        let counter = u64::from_le_bytes(p[n - 8..].try_into().unwrap());
++        let Some(body) = livi_crypto::chacha_open(
++            &KEY,
++            &livi_crypto::nonce64(counter),
++            &p[RTP_HEADER_LEN..n - 8],
++            &p[4..RTP_HEADER_LEN],
++        ) else {
++            continue;
++        };
++        let seq = u16::from_be_bytes([p[2], p[3]]);
++        let ts = u32::from_be_bytes([p[4], p[5], p[6], p[7]]);
++        let ms = at.elapsed().as_millis() as u64;
++        println!("pkt {ms} {seq} {ts}");
++        packets.push((ms, body));
++    }
++    eprintln!("receive: {} packets", packets.len());
++    if let Some(at) = first {
++        let wall = std::time::SystemTime::now()
++            .duration_since(std::time::UNIX_EPOCH)
++            .unwrap()
++            .as_millis()
++            - at.elapsed().as_millis();
++        eprintln!("receive: first packet wall {wall}");
++    }
++    // decode, one packet at a time, at 16 kHz
++    let pipeline = gst::parse::launch(
++        "appsrc name=src format=time caps=audio/x-opus,channel-mapping-family=0,channels=1,rate=48000 ! \
++         opusdec plc=false ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=16000,channels=1 ! \
++         appsink name=out sync=false",
++    )
++    .unwrap()
++    .downcast::<gst::Pipeline>()
++    .unwrap();
++    let src = pipeline
++        .by_name("src")
++        .unwrap()
++        .downcast::<gst_app::AppSrc>()
++        .unwrap();
++    let sink = pipeline
++        .by_name("out")
++        .unwrap()
++        .downcast::<gst_app::AppSink>()
++        .unwrap();
++    pipeline.set_state(gst::State::Playing).unwrap();
++    let mut pcm: Vec<(u64, Vec<i16>)> = Vec::new();
++    for (i, (at, body)) in packets.iter().enumerate() {
++        let mut b = gst::Buffer::from_slice(body.clone());
++        b.get_mut()
++            .unwrap()
++            .set_pts(gst::ClockTime::from_mseconds(20 * i as u64));
++        let _ = src.push_buffer(b);
++        if let Ok(sample) = sink.pull_sample()
++            && let Some(b) = sample.buffer()
++            && let Ok(m) = b.map_readable()
++        {
++            let s: Vec<i16> = m
++                .as_chunks::<2>()
++                .0
++                .iter()
++                .map(|c| i16::from_le_bytes(*c))
++                .collect();
++            pcm.push((*at, s));
++        }
++    }
++    let _ = pipeline.set_state(gst::State::Null);
++    // click onsets: a 2 ms step above the threshold after 200 ms of quiet;
++    // the click's index from the strongest of its 8 frequencies over 25 ms
++    let mut flat: Vec<i16> = Vec::new();
++    let mut when: Vec<u64> = Vec::new();
++    for (at, s) in &pcm {
++        flat.extend_from_slice(s);
++        when.extend(std::iter::repeat_n(*at, s.len()));
++    }
++    let mut quiet = 0usize;
++    let mut n = 0usize;
++    while n + 400 < flat.len() {
++        let w = &flat[n..n + 32];
++        let e = w.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / 32.0;
++        if e > 1.0e6 && quiet >= 3200 {
++            let win = &flat[n..n + 400];
++            let idx = (0..8)
++                .map(|k| {
++                    let f = 500.0 + 250.0 * f64::from(k);
++                    let (mut re, mut im) = (0.0, 0.0);
++                    for (j, v) in win.iter().enumerate() {
++                        let ph = 2.0 * std::f64::consts::PI * f * j as f64 / 16000.0;
++                        re += f64::from(*v) * ph.cos();
++                        im += f64::from(*v) * ph.sin();
++                    }
++                    (k, re * re + im * im)
++                })
++                .max_by(|a, b| a.1.total_cmp(&b.1))
++                .map_or(0, |(k, _)| k);
++            println!("click {idx} arrival_ms {}", when[n]);
++            quiet = 0;
++            n += 400;
++            continue;
++        }
++        quiet = if e <= 1.0e6 { quiet + 32 } else { 0 };
++        n += 32;
++    }
++}
++
++fn stutter() {
++    let seconds: u32 = env("REPRO_SECONDS", 14);
++    let start_s: u64 = env("REPRO_START_S", 5);
++    let music_frames = encode(seconds, 48000, false, 440);
++    let speech_frames = encode(3, 24000, false, 1000);
++    if std::env::var("REPRO_PREWARM").is_ok_and(|v| v == "1") {
++        // REPRO_PREWARM_RATES (24000): one parked output per rate, in order
++        let rates = std::env::var("REPRO_PREWARM_RATES").unwrap_or_else(|_| "24000".into());
++        let (mut c1, mut r1) = (cpu_ms(), rss_kb());
++        for rate in rates
++            .split(',')
++            .filter_map(|r| r.trim().parse::<u32>().ok())
++        {
++            let (c0, r0) = (c1, r1);
++            livi_audio::player::prewarm(&speech_cfg(rate, "speech"));
++            (c1, r1) = (cpu_ms(), rss_kb());
++            eprintln!(
++                "repro: parked output {rate} Hz built: cpu {} ms, rss +{} kB",
++                c1 - c0,
++                r1.saturating_sub(r0)
++            );
++        }
++        if let Some(device) = livi_audio::player::uplink::prewarm_device(
++            std::env::var("LIVI_UPLINK_PREWARM").ok().as_deref(),
++        ) {
++            livi_audio::player::uplink::prewarm(24000, device.as_deref(), Duration::from_secs(1));
++            eprintln!(
++                "repro: microphone path run once: cpu {} ms, rss +{} kB",
++                cpu_ms() - c1,
++                rss_kb().saturating_sub(r1)
++            );
++        }
++    }
++    let music = Player::new(&Config {
++        codec: Codec::Opus,
++        payload_type: 102,
++        clock_rate: 48000,
++        channels: 1,
++        latency_ms: 1000,
++        realtime: false,
++        paced: false,
++        device: None,
++        label: "music".into(),
++        codec_data: Vec::new(),
++    })
++    .expect("music");
++    music.start();
++    let t0 = Instant::now();
++    let pusher = std::thread::spawn(move || {
++        push_all(&music, &music_frames, 48000, 102, t0);
++        std::thread::sleep(Duration::from_millis(1500));
++        music.stop();
++    });
++    std::thread::sleep(Duration::from_secs(start_s));
++    let c0 = cpu_ms();
++    let built = Instant::now();
++    eprintln!("repro: new stream at {} ms", t0.elapsed().as_millis());
++    // a navigation prompt: REPRO_PT=101 (its latency REPRO_LATENCY_MS), no microphone
++    let pt: u8 = env("REPRO_PT", 100);
++    let stream = Config {
++        payload_type: pt,
++        latency_ms: env("REPRO_LATENCY_MS", 80),
++        ..speech_cfg(24000, "speech")
++    };
++    let player = Player::new(&stream).expect("speech");
++    player.set_volume(0.5, 0);
++    player.start();
++    let up = (pt == 100).then(|| uplink(24000, env("REPRO_PORT", 47000)));
++    eprintln!(
++        "repro: speech output and uplink built in {} ms, cpu {} ms",
++        built.elapsed().as_millis(),
++        cpu_ms() - c0
++    );
++    push_all(&player, &speech_frames, 24000, pt, Instant::now());
++    eprintln!(
++        "repro: cpu from the new stream to its end {} ms",
++        cpu_ms() - c0
++    );
++    drop(up);
++    drop(player);
++    let _ = pusher.join();
++}
++
++fn main() {
++    ensure_init();
++    match std::env::var("REPRO_ROLE").as_deref() {
++        Ok("receive") => receive(),
++        Ok("stutter") => stutter(),
++        _ => call(),
++    }
++}
+diff --git a/native/crates/livi-audio/src/player.rs b/native/crates/livi-audio/src/player.rs
+index 34b9b37b..29a5212a 100644
+--- a/native/crates/livi-audio/src/player.rs
++++ b/native/crates/livi-audio/src/player.rs
+@@ -468,17 +468,65 @@ impl RtpSeries {
+ /// (and the whole of its start chime), which then arrives late and is lost.
+ static WARM: Mutex<Vec<Player>> = Mutex::new(Vec::new());
+ const WARM_MAX: usize = 2;
++/// The most outputs `LIVI_AUDIO_WARM_MAX` may keep parked.
++const WARM_LIMIT: usize = 4;
++
++/// How many outputs are kept parked: `LIVI_AUDIO_WARM_MAX` (1 to 4), else 2.
++/// One more than the shapes in use (Siri, a call, a navigation prompt) keeps
++/// one from pushing another out; each parked output is one more stream in
++/// the audio server.
++fn warm_max(wanted: Option<&str>) -> usize {
++    wanted
++        .and_then(|v| v.trim().parse::<usize>().ok())
++        .filter(|n| (1..=WARM_LIMIT).contains(n))
++        .unwrap_or(WARM_MAX)
++}
++
++fn warm_max_from_env() -> usize {
++    warm_max(std::env::var("LIVI_AUDIO_WARM_MAX").ok().as_deref())
++}
++
++/// Whether one parked output serves every low-latency stream type of its
++/// shape (main audio 100, alternate audio 101: navigation prompts) and every
++/// `audioLatencyMs` that gives the same pipeline. The stream type only names
++/// the RTP payload type, which a reused output rewrites to its own; the
++/// latency only matters through the jitter buffer depth, which is in the
++/// pipeline description. On with `LIVI_AUDIO_WARM_ACROSS_TYPES=1`; unset,
++/// they are keyed apart, as before.
++fn warm_across_types(wanted: Option<&str>) -> bool {
++    wanted.is_some_and(|v| v.trim() == "1")
++}
+ 
+ /// Identity of an output that can serve another stream unchanged: a
+-/// low-latency Opus stream (Siri, calls) with the same pipeline, caps and
+-/// device. `LIVI_AUDIO_WARM_REALTIME=0` turns the reuse off.
++/// low-latency Opus stream (Siri, calls, navigation) with the same pipeline,
++/// caps and device. `LIVI_AUDIO_WARM_REALTIME=0` turns the reuse off.
+ fn warm_key(cfg: &Config, desc: &str) -> Option<String> {
++    warm_key_with(
++        cfg,
++        desc,
++        warm_across_types(
++            std::env::var("LIVI_AUDIO_WARM_ACROSS_TYPES")
++                .ok()
++                .as_deref(),
++        ),
++    )
++}
++
++fn warm_key_with(cfg: &Config, desc: &str, across_types: bool) -> Option<String> {
+     if !(cfg.realtime && cfg.codec == Codec::Opus) {
+         return None;
+     }
+     if std::env::var("LIVI_AUDIO_WARM_REALTIME").is_ok_and(|v| v.trim() == "0") {
+         return None;
+     }
++    if across_types {
++        return Some(format!(
++            "{desc}|{}|{}|{:?}",
++            opus_sender_clock_rate(cfg),
++            cfg.channels,
++            cfg.device
++        ));
++    }
+     Some(format!(
+         "{desc}|{}|{}|{}|{}|{:?}",
+         cfg.payload_type,
+@@ -500,10 +548,13 @@ pub fn prewarm(cfg: &Config) {
+     let Some(key) = warm_key(cfg, &pipeline_desc(cfg)) else {
+         return;
+     };
+-    if WARM
+-        .lock()
+-        .is_ok_and(|w| !room_to_prewarm(w.iter().map(|p| p.warm_key.as_deref()), &key))
+-    {
++    if WARM.lock().is_ok_and(|w| {
++        !room_to_prewarm(
++            w.iter().map(|p| p.warm_key.as_deref()),
++            &key,
++            warm_max_from_env(),
++        )
++    }) {
+         return;
+     }
+     let Some(player) = Player::new(cfg) else {
+@@ -528,7 +579,11 @@ pub fn prewarm(cfg: &Config) {
+ }
+ 
+ /// Whether an output with `key` may be built ahead, given what is parked.
+-fn room_to_prewarm<'a>(parked: impl Iterator<Item = Option<&'a str>>, key: &str) -> bool {
++fn room_to_prewarm<'a>(
++    parked: impl Iterator<Item = Option<&'a str>>,
++    key: &str,
++    max: usize,
++) -> bool {
+     let mut count = 0;
+     for parked_key in parked {
+         if parked_key == Some(key) {
+@@ -536,20 +591,25 @@ fn room_to_prewarm<'a>(parked: impl Iterator<Item = Option<&'a str>>, key: &str)
+         }
+         count += 1;
+     }
+-    count < WARM_MAX
++    count < max
+ }
+ 
+ /// The low-latency Opus shapes to build ahead (`prewarm`), as the rates the
+ /// phone encodes at: CarPlay's Siri stream is 24 kHz, a telephony stream
+ /// 16 kHz. `LIVI_AUDIO_PREWARM_OPUS_RATES` lists them ("24000,16000"); unset
+-/// it is the speech stream alone. At most as many as the pool holds.
++/// it is the speech stream alone. At most as many as the pool holds
++/// (`LIVI_AUDIO_WARM_MAX`).
+ pub fn prewarm_opus_rates(wanted: Option<&str>) -> Vec<u32> {
++    prewarm_opus_rates_max(wanted, warm_max_from_env())
++}
++
++fn prewarm_opus_rates_max(wanted: Option<&str>, max: usize) -> Vec<u32> {
+     let mut rates = Vec::new();
+     for rate in wanted.unwrap_or("24000").split(',') {
+         if let Ok(rate) = rate.trim().parse::<u32>()
+             && opus_timestamp_scale(rate) * rate == OPUS_RTP_CLOCK_RATE
+             && !rates.contains(&rate)
+-            && rates.len() < WARM_MAX
++            && rates.len() < max
+         {
+             rates.push(rate);
+         }
+@@ -575,7 +635,8 @@ fn realtime_thread_prio(cfg: &Config, wanted: Option<&str>) -> Option<i32> {
+ }
+ 
+ /// Gives the calling thread `SCHED_FIFO` at `prio`; false where not allowed.
+-fn raise_current_thread(prio: i32) -> bool {
++pub(crate) fn raise_current_thread(prio: i32) -> bool {
++    // SAFETY: an all-zero sched_param is valid.
+     let mut param: libc::sched_param = unsafe { std::mem::zeroed() };
+     param.sched_priority = prio;
+     // SAFETY: plain call on the calling thread with an initialised parameter.
+@@ -938,7 +999,8 @@ impl Player {
+                     .as_deref(),
+             );
+             let refused = AtomicBool::new(false);
+-            let promote = promotes_threads(std::env::var("LIVI_AUDIO_PROMOTE_THREADS").ok().as_deref());
++            let promote =
++                promotes_threads(std::env::var("LIVI_AUDIO_PROMOTE_THREADS").ok().as_deref());
+             bus.set_sync_handler(move |_, msg| {
+                 match msg.view() {
+                     gst::MessageView::Error(e) => eprintln!(
+@@ -951,8 +1013,7 @@ impl Player {
+                         if status.get().0 == gst::StreamStatusType::Enter =>
+                     {
+                         if let Some(prio) = prio {
+-                            if !raise_current_thread(prio)
+-                                && !refused.swap(true, Ordering::Relaxed)
++                            if !raise_current_thread(prio) && !refused.swap(true, Ordering::Relaxed)
+                             {
+                                 eprintln!(
+                                     "[cp_audio:{label}] SCHED_FIFO {prio} refused, normal priority"
+@@ -1051,6 +1112,9 @@ impl Player {
+                     && let Ok(mut series) = self.series.lock()
+                 {
+                     series.apply(&mut packet, std::time::Instant::now());
++                    // A warm output may serve another stream type (payload
++                    // type) than the one its caps were built for.
++                    own_payload_type(&mut packet, self.payload_type);
+                 }
+                 packet
+             }
+@@ -1219,10 +1283,7 @@ impl Drop for Player {
+                 units: Mutex::new(UnitClock {
+                     next: None,
+                     frame: self.units.lock().map(|u| u.frame).unwrap_or_default(),
+-                    headroom: self
+-                        .units
+-                        .lock()
+-                        .map_or(UNIT_HEADROOM, |u| u.headroom),
++                    headroom: self.units.lock().map_or(UNIT_HEADROOM, |u| u.headroom),
+                 }),
+                 newest: self.newest.clone(),
+                 played: self.played.clone(),
+@@ -1241,7 +1302,7 @@ impl Drop for Player {
+             let mut evicted = match WARM.lock() {
+                 Ok(mut warm) => {
+                     warm.push(parked);
+-                    (warm.len() > WARM_MAX).then(|| warm.remove(0))
++                    (warm.len() > warm_max_from_env()).then(|| warm.remove(0))
+                 }
+                 Err(_) => None,
+             };
+@@ -1255,6 +1316,13 @@ impl Drop for Player {
+     }
+ }
+ 
++/// Sets the RTP payload type of `rtp` to `payload_type`, keeping the marker bit.
++fn own_payload_type(rtp: &mut [u8], payload_type: u8) {
++    if let Some(b) = rtp.get_mut(1) {
++        *b = (*b & 0x80) | (payload_type & 0x7f);
++    }
++}
++
+ pub fn ensure_init() {
+     static ONCE: Once = Once::new();
+     ONCE.call_once(|| {
+@@ -1446,18 +1514,78 @@ mod tests {
+ 
+     #[test]
+     fn outputs_are_built_ahead_only_into_free_room_and_for_listed_rates() {
+-        assert!(room_to_prewarm([].into_iter(), "call"));
+-        assert!(room_to_prewarm([Some("speech")].into_iter(), "call"));
+-        assert!(!room_to_prewarm([Some("call")].into_iter(), "call"));
++        assert!(room_to_prewarm([].into_iter(), "call", WARM_MAX));
++        assert!(room_to_prewarm(
++            [Some("speech")].into_iter(),
++            "call",
++            WARM_MAX
++        ));
++        assert!(!room_to_prewarm(
++            [Some("call")].into_iter(),
++            "call",
++            WARM_MAX
++        ));
+         let full = [Some("speech"), Some("other")];
+         assert_eq!(full.len(), WARM_MAX);
+-        assert!(!room_to_prewarm(full.into_iter(), "call"));
++        assert!(!room_to_prewarm(full.into_iter(), "call", WARM_MAX));
++        assert!(room_to_prewarm(full.into_iter(), "call", 3));
++
++        let rates = |w| prewarm_opus_rates_max(w, WARM_MAX);
++        assert_eq!(rates(None), [24000]);
++        assert_eq!(rates(Some("24000, 16000")), [24000, 16000]);
++        assert_eq!(rates(Some("16000,16000,44100,x")), [16000]);
++        assert_eq!(rates(Some("")), [] as [u32; 0]);
++        assert!(rates(Some("48000,24000,16000,12000,8000")).len() <= WARM_MAX);
++        assert_eq!(
++            prewarm_opus_rates_max(Some("24000,16000,48000"), 3),
++            [24000, 16000, 48000]
++        );
++    }
++
++    #[test]
++    fn the_pool_size_is_two_unless_set_within_bounds() {
++        assert_eq!(warm_max(None), 2);
++        assert_eq!(warm_max(Some(" 3 ")), 3);
++        assert_eq!(warm_max(Some("4")), 4);
++        assert_eq!(warm_max(Some("0")), 2);
++        assert_eq!(warm_max(Some("5")), 2);
++        assert_eq!(warm_max(Some("many")), 2);
++    }
++
++    #[test]
++    fn one_warm_output_serves_every_stream_type_of_its_shape_when_asked() {
++        assert!(!warm_across_types(None));
++        assert!(!warm_across_types(Some("0")));
++        assert!(warm_across_types(Some(" 1 ")));
++        // Siri at 80 ms and a prompt at 60 ms both get the 100 ms jitter buffer.
++        let mut speech = cfg(Codec::Opus, true);
++        speech.latency_ms = 80;
++        let mut nav = cfg(Codec::Opus, true);
++        nav.payload_type = 101;
++        nav.latency_ms = 60;
++        let (ds, dn) = (
++            desc_bounded(&speech, SINK_CAPS, "audioresample", None, None),
++            desc_bounded(&nav, SINK_CAPS, "audioresample", None, None),
++        );
++        assert_eq!(
++            warm_key_with(&speech, &ds, true),
++            warm_key_with(&nav, &dn, true)
++        );
++        assert_ne!(
++            warm_key_with(&speech, &ds, false),
++            warm_key_with(&nav, &dn, false)
++        );
++        let mut slow = cfg(Codec::Opus, true);
++        slow.clock_rate = speech.clock_rate / 2;
++        assert_ne!(
++            warm_key_with(&speech, &ds, true),
++            warm_key_with(&slow, &ds, true)
++        );
+ 
+-        assert_eq!(prewarm_opus_rates(None), [24000]);
+-        assert_eq!(prewarm_opus_rates(Some("24000, 16000")), [24000, 16000]);
+-        assert_eq!(prewarm_opus_rates(Some("16000,16000,44100,x")), [16000]);
+-        assert_eq!(prewarm_opus_rates(Some("")), [] as [u32; 0]);
+-        assert!(prewarm_opus_rates(Some("48000,24000,16000,12000,8000")).len() <= WARM_MAX);
++        let mut rtp = [0x80, 0x80 | 101, 0, 1];
++        own_payload_type(&mut rtp, 100);
++        assert_eq!(rtp[1], 0x80 | 100, "the marker bit stays");
++        own_payload_type(&mut [0x80], 100);
+     }
+ 
+     #[test]
+diff --git a/native/crates/livi-audio/src/player/uplink.rs b/native/crates/livi-audio/src/player/uplink.rs
+index 55ab2205..9bd0a643 100644
+--- a/native/crates/livi-audio/src/player/uplink.rs
++++ b/native/crates/livi-audio/src/player/uplink.rs
+@@ -5,12 +5,16 @@
+ use gstreamer as gst;
+ use gstreamer_app as gst_app;
+ 
+-use crate::uplink::{Counters, RTP_HEADER_LEN, UplinkCodec, seal_packet, to_wire_pcm};
++use crate::uplink::{
++    Counters, Gaps, LateGate, RTP_HEADER_LEN, UplinkCodec, Verdict, seal_packet, skip_frames,
++    to_wire_pcm,
++};
+ use gst::prelude::*;
+ use livi_crypto::ChaCha;
+ use std::net::{IpAddr, SocketAddr, SocketAddrV6, UdpSocket};
+ use std::sync::Mutex;
+-use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::time::Duration;
+ 
+ pub struct UplinkConfig {
+     pub codec: UplinkCodec,
+@@ -143,8 +147,63 @@ pub fn pipeline_desc(cfg: &UplinkConfig) -> String {
+     }
+ }
+ 
++/// Upper bound of the microphone audio the uplink may send late, from
++/// `LIVI_UPLINK_MAX_DELAY_MS` (unset: no bound, as before). After the capture
++/// chain has stalled (a busy CPU at call start), what the audio server kept
++/// for it arrives in one burst, and the audio it let go leaves the sample
++/// count behind the clock for the rest of the call. Sent unchanged, the RTP
++/// timestamps then run that far behind real time and a phone that plays by
++/// them hears the driver that much late. With a bound (`LateGate`): audio
++/// older than `ms` is not sent, time the capture lost moves the RTP
++/// timestamps and sequence numbers on by as much (the phone conceals the gap
++/// as packet loss), and so does a gap in the capture's own timestamps.
++fn uplink_max_delay(wanted: Option<&str>) -> Option<Duration> {
++    wanted
++        .and_then(|v| v.trim().parse::<u64>().ok())
++        .filter(|ms| *ms > 0)
++        .map(Duration::from_millis)
++}
++
++/// `SCHED_FIFO` priority for the uplink's streaming threads (capture reader,
++/// converter and encoder), from `LIVI_UPLINK_THREAD_PRIO` (1 to 99; unset:
++/// the process's policy, as before). Keep it at or below the low-latency
++/// outputs' `LIVI_AUDIO_REALTIME_THREAD_PRIO` and under the audio server.
++fn uplink_thread_prio(wanted: Option<&str>) -> Option<i32> {
++    wanted
++        .and_then(|v| v.trim().parse::<i32>().ok())
++        .filter(|p| (1..=99).contains(p))
++}
++
++/// How long lateness above the bound must last before it counts as time
++/// the capture lost rather than a backlog still draining (a backlog drains
++/// at the speed of the CPU, in tens of milliseconds).
++const LOST_TIME_SETTLE: Duration = Duration::from_millis(200);
++
++fn raise_threads(pipeline: &gst::Pipeline, label: &str, prio: Option<i32>) {
++    let (Some(prio), Some(bus)) = (prio, pipeline.bus()) else {
++        return;
++    };
++    let label = label.to_owned();
++    let refused = AtomicBool::new(false);
++    bus.set_sync_handler(move |_, msg| {
++        let gst::MessageView::StreamStatus(status) = msg.view() else {
++            return gst::BusSyncReply::Pass;
++        };
++        // Posted synchronously from the new streaming thread.
++        if status.get().0 == gst::StreamStatusType::Enter
++            && !super::raise_current_thread(prio)
++            && !refused.swap(true, Ordering::Relaxed)
++        {
++            eprintln!("[cp_mic:{label}] SCHED_FIFO {prio} refused, normal priority");
++        }
++        gst::BusSyncReply::Drop
++    });
++}
++
+ pub struct Uplink {
+     pipeline: gst::Pipeline,
++    label: String,
++    stale: std::sync::Arc<AtomicU64>,
+ }
+ 
+ impl Uplink {
+@@ -182,6 +241,17 @@ impl Uplink {
+             "[::]:0"
+         })
+         .ok()?;
++        raise_threads(
++            &pipeline,
++            &cfg.label,
++            uplink_thread_prio(std::env::var("LIVI_UPLINK_THREAD_PRIO").ok().as_deref()),
++        );
++        let bound = uplink_max_delay(std::env::var("LIVI_UPLINK_MAX_DELAY_MS").ok().as_deref());
++        let stale = std::sync::Arc::new(AtomicU64::new(0));
++        let dropped = stale.clone();
++        let weak = pipeline.downgrade();
++        let uplink_label = cfg.label.clone();
++        let late_label = cfg.label.clone();
+         let label = cfg.label.clone();
+         let send_failed = AtomicBool::new(false);
+         let send = move |pkt: &[u8]| {
+@@ -193,7 +263,15 @@ impl Uplink {
+         };
+         let samples = cfg.samples_per_packet();
+         let frame_bytes = (samples * u32::from(cfg.channels) * 2) as usize;
+-        let state = Mutex::new((Counters::default(), Vec::<u8>::new()));
++        let frame_ns = u64::from(samples) * 1_000_000_000 / u64::from(cfg.sample_rate.max(1));
++        let gate = bound.map(|b| {
++            LateGate::new(
++                b.as_nanos() as u64,
++                LOST_TIME_SETTLE.as_nanos() as u64,
++                frame_ns,
++            )
++        });
++        let state = Mutex::new((Counters::default(), Vec::<u8>::new(), Gaps::default(), gate));
+         let key = ChaCha::new(&cfg.key);
+ 
+         sink.set_callbacks(
+@@ -211,7 +289,45 @@ impl Uplink {
+                     let Ok(mut guard) = state.lock() else {
+                         return Ok(gst::FlowSuccess::Ok);
+                     };
+-                    let (counters, pending) = &mut *guard;
++                    let (counters, pending, gaps, gate) = &mut *guard;
++                    if let Some(gate) = gate.as_mut()
++                        && let Some(pts) = buffer.pts()
++                    {
++                        let pts = pts.nseconds();
++                        let end = pts + buffer.duration().map_or(frame_ns, |d| d.nseconds());
++                        let mut missing = 0;
++                        let now = weak.upgrade().and_then(|p| p.current_running_time());
++                        if let Some(now) = now {
++                            match gate.judge(now.nseconds(), end) {
++                                Verdict::Send => {}
++                                Verdict::Drop => {
++                                    let ms = (end - pts) / 1_000_000;
++                                    if dropped.fetch_add(ms, Ordering::Relaxed) == 0 {
++                                        eprintln!(
++                                            "[cp_mic:{late_label}] microphone audio {} ms late, dropped instead of sent (bound {} ms)",
++                                            (now.nseconds().saturating_sub(end)) / 1_000_000,
++                                            bound.map_or(0, |b| b.as_millis())
++                                        );
++                                    }
++                                    return Ok(gst::FlowSuccess::Ok);
++                                }
++                                Verdict::Resync(frames) => {
++                                    eprintln!(
++                                        "[cp_mic:{late_label}] the capture lost {} ms; RTP time moved on by as much",
++                                        u64::from(frames) * frame_ns / 1_000_000
++                                    );
++                                    missing += frames;
++                                }
++                            }
++                        }
++                        // a gap in the capture's timestamps, the dropped packets included
++                        missing += gaps.missing(pts, end, frame_ns);
++                        if missing > 0 {
++                            // a partial PCM frame before the gap is not sent
++                            pending.clear();
++                            skip_frames(counters, missing, samples);
++                        }
++                    }
+ 
+                     match cfg.codec {
+                         UplinkCodec::Opus => {
+@@ -243,7 +359,11 @@ impl Uplink {
+                 .build(),
+         );
+ 
+-        Some(Self { pipeline })
++        Some(Self {
++            pipeline,
++            label: uplink_label,
++            stale,
++        })
+     }
+ 
+     pub fn start(&self) {
+@@ -254,6 +374,67 @@ impl Uplink {
+ impl Drop for Uplink {
+     fn drop(&mut self) {
+         let _ = self.pipeline.set_state(gst::State::Null);
++        let stale = self.stale.load(Ordering::Relaxed);
++        if stale > 0 {
++            eprintln!(
++                "[cp_mic:{}] {stale} ms of late microphone audio dropped",
++                self.label
++            );
++        }
++    }
++}
++
++/// Builds the microphone uplink's capture and encoder once and runs it for
++/// `run`, then tears it down, so that the first Siri request or call of a
++/// session finds the capture device open, the encoder's code loaded and the
++/// audio server's capture path set up. Nothing is sent anywhere. Blocks for
++/// about `run`; call it from a thread of its own.
++pub fn prewarm(sample_rate: u32, device: Option<&str>, run: Duration) {
++    super::ensure_init();
++    let channels = 1;
++    let desc = format!(
++        "{} name={SOURCE_NAME} ! {front}audioconvert ! {resample} ! \
++         audio/x-raw,rate={sample_rate},channels={channels} ! \
++         opusenc bitrate=48000 frame-size=20{extra} ! fakesink sync=false",
++        source_element(),
++        front = mic_front_from_env(channels),
++        resample = super::resampler_from_env(),
++        extra = opus_encoder_args(),
++    );
++    let Ok(pipeline) = gst::parse::launch(&desc).map(|p| p.downcast::<gst::Pipeline>()) else {
++        eprintln!("[cp_mic:prewarm] pipeline failed");
++        return;
++    };
++    let Ok(pipeline) = pipeline else {
++        return;
++    };
++    if let Some(source) = pipeline.by_name(SOURCE_NAME) {
++        if let Some(device) = device {
++            source.set_property(source_device_property(), device);
++        }
++        // Periods of 40 ms, not a call's 10 ms, so that this run does not
++        // shrink the audio server's period under the music playing now.
++        if source.has_property("latency-time") {
++            source.set_property("latency-time", 40_000i64);
++        }
++    }
++    let started = std::time::Instant::now();
++    let _ = pipeline.set_state(gst::State::Playing);
++    std::thread::sleep(run);
++    let _ = pipeline.set_state(gst::State::Null);
++    eprintln!(
++        "[cp_mic:prewarm] microphone path built and run once ({} ms)",
++        started.elapsed().as_millis()
++    );
++}
++
++/// `LIVI_UPLINK_PREWARM`: unset or "0" off; "1" warms the default capture
++/// device; any other value names the device.
++pub fn prewarm_device(wanted: Option<&str>) -> Option<Option<String>> {
++    match wanted.map(str::trim) {
++        None | Some("" | "0") => None,
++        Some("1") => Some(None),
++        Some(device) => Some(Some(device.to_owned())),
+     }
+ }
+ 
+@@ -463,6 +644,29 @@ mod tests {
+         assert_eq!(mic_front(2, Some("left"), None), "");
+     }
+ 
++    #[test]
++    fn late_microphone_audio_is_bounded_only_when_asked() {
++        assert_eq!(uplink_max_delay(None), None);
++        assert_eq!(uplink_max_delay(Some("0")), None);
++        assert_eq!(uplink_max_delay(Some("x")), None);
++        assert_eq!(
++            uplink_max_delay(Some(" 150 ")),
++            Some(Duration::from_millis(150))
++        );
++        assert_eq!(uplink_thread_prio(None), None);
++        assert_eq!(uplink_thread_prio(Some(" 5 ")), Some(5));
++        assert_eq!(uplink_thread_prio(Some("0")), None);
++        assert_eq!(uplink_thread_prio(Some("100")), None);
++
++        assert_eq!(prewarm_device(None), None);
++        assert_eq!(prewarm_device(Some("0")), None);
++        assert_eq!(prewarm_device(Some(" 1 ")), Some(None));
++        assert_eq!(
++            prewarm_device(Some("ark_adc")),
++            Some(Some("ark_adc".into()))
++        );
++    }
++
+     #[test]
+     fn the_phone_is_reached_on_its_interface() {
+         let link_local = phone_target("fe80::fe:6721:d43e:f866%41", 56505).unwrap();
+diff --git a/native/crates/livi-audio/src/uplink.rs b/native/crates/livi-audio/src/uplink.rs
+index 95d82bc2..63693b30 100644
+--- a/native/crates/livi-audio/src/uplink.rs
++++ b/native/crates/livi-audio/src/uplink.rs
+@@ -19,6 +19,104 @@ pub struct Counters {
+     pub nonce: u64,
+ }
+ 
++/// Follows the capture timestamps of what the uplink sends, so that audio it
++/// never sends (dropped as late, or lost by the capture source) leaves a gap
++/// of the same length in the RTP stream instead of pulling every later
++/// packet earlier. A receiver that plays by RTP timestamp would otherwise
++/// take those later packets as late and add the missing time to its delay.
++#[derive(Default)]
++pub struct Gaps {
++    next: Option<u64>,
++}
++
++impl Gaps {
++    /// Whole frames of `frame_ns` missing between the end of the buffer
++    /// before and one from `pts_ns` to `end_ns` (all in nanoseconds of the
++    /// capture clock); half a frame or less counts as none.
++    pub fn missing(&mut self, pts_ns: u64, end_ns: u64, frame_ns: u64) -> u32 {
++        let n = match self.next {
++            Some(next) if frame_ns > 0 && pts_ns > next + frame_ns / 2 => {
++                u32::try_from((pts_ns - next + frame_ns / 2) / frame_ns).unwrap_or(u32::MAX)
++            }
++            _ => 0,
++        };
++        self.next = Some(end_ns.max(pts_ns));
++        n
++    }
++}
++
++/// What to do with one uplink packet (`LateGate::judge`).
++#[derive(Debug, PartialEq, Eq)]
++pub enum Verdict {
++    /// Send it.
++    Send,
++    /// Do not send it: its audio is older than the bound.
++    Drop,
++    /// The capture lost this many whole frames of time for good (it stalled
++    /// and the audio server let the audio go, so the sample count runs
++    /// behind the clock): move the counters on by them, then send it.
++    Resync(u32),
++}
++
++/// Bounds how late the uplink sends microphone audio, by the pipeline clock.
++/// A packet whose newest sample is more than `bound` behind the clock (less
++/// the time already accounted as lost) is not sent. Lateness that stays above
++/// the bound for `settle` is not a backlog that will drain but lost time: the
++/// sample count of the capture now runs that far behind the clock (measured
++/// after a stall: 2.36 s, unchanged to the end of the call). The gate then
++/// counts it as lost, once, so the RTP timestamps keep real time and the
++/// packets after it are sent again.
++pub struct LateGate {
++    bound_ns: u64,
++    settle_ns: u64,
++    frame_ns: u64,
++    offset_ns: u64,
++    late: Option<(u64, u64)>,
++}
++
++impl LateGate {
++    pub fn new(bound_ns: u64, settle_ns: u64, frame_ns: u64) -> Self {
++        Self {
++            bound_ns,
++            settle_ns,
++            frame_ns: frame_ns.max(1),
++            offset_ns: 0,
++            late: None,
++        }
++    }
++
++    /// `now_ns`: the pipeline clock's running time; `end_ns`: the end of the
++    /// packet's audio on the same clock.
++    pub fn judge(&mut self, now_ns: u64, end_ns: u64) -> Verdict {
++        let excess = now_ns.saturating_sub(end_ns).saturating_sub(self.offset_ns);
++        if excess <= self.bound_ns {
++            self.late = None;
++            return Verdict::Send;
++        }
++        let (since, least) = match self.late {
++            Some((since, least)) => (since, least.min(excess)),
++            None => (now_ns, excess),
++        };
++        if now_ns.saturating_sub(since) < self.settle_ns {
++            self.late = Some((since, least));
++            return Verdict::Drop;
++        }
++        self.late = None;
++        let frames = least / self.frame_ns;
++        self.offset_ns += frames * self.frame_ns;
++        Verdict::Resync(u32::try_from(frames).unwrap_or(u32::MAX))
++    }
++}
++
++/// Moves the counters on by `frames` packets that were not sent: the
++/// sequence number shows them as lost, the timestamp keeps the time.
++pub fn skip_frames(counters: &mut Counters, frames: u32, samples: u32) {
++    counters.seq = counters.seq.wrapping_add(frames as u16);
++    counters.timestamp = counters
++        .timestamp
++        .wrapping_add(frames.wrapping_mul(samples));
++}
++
+ pub fn rtp_header(payload_type: u8, seq: u16, timestamp: u32) -> [u8; RTP_HEADER_LEN] {
+     let mut header = [0u8; RTP_HEADER_LEN];
+     header[0] = 0x80;
+@@ -114,6 +212,47 @@ mod tests {
+         assert_eq!(c.seq, 0);
+     }
+ 
++    #[test]
++    fn a_gap_in_the_capture_moves_the_counters_by_the_missing_frames() {
++        const F: u64 = 20_000_000;
++        let mut g = Gaps::default();
++        assert_eq!(g.missing(0, F, F), 0, "the first buffer");
++        assert_eq!(g.missing(F, 2 * F, F), 0, "back to back");
++        assert_eq!(
++            g.missing(2 * F + F / 4, 3 * F, F),
++            0,
++            "jitter under half a frame"
++        );
++        assert_eq!(g.missing(10 * F, 11 * F, F), 7);
++        assert_eq!(g.missing(5 * F, 6 * F, F), 0, "a step back is no gap");
++
++        let mut c = Counters {
++            seq: 0xfffe,
++            timestamp: 100,
++            nonce: 9,
++        };
++        skip_frames(&mut c, 3, 320);
++        assert_eq!((c.seq, c.timestamp, c.nonce), (1, 1060, 9));
++    }
++
++    #[test]
++    fn late_audio_is_dropped_and_lost_time_is_counted_once() {
++        const MS: u64 = 1_000_000;
++        let mut g = LateGate::new(200 * MS, 200 * MS, 20 * MS);
++        // on time, and a little behind
++        assert_eq!(g.judge(1000 * MS, 990 * MS), Verdict::Send);
++        assert_eq!(g.judge(1020 * MS, 960 * MS), Verdict::Send);
++        // a backlog that drains within the settle time: its head is dropped
++        assert_eq!(g.judge(3000 * MS, 1500 * MS), Verdict::Drop);
++        assert_eq!(g.judge(3050 * MS, 2950 * MS), Verdict::Send);
++        // lateness that stays: 2.36 s lost, counted after 200 ms
++        assert_eq!(g.judge(6000 * MS, 3640 * MS), Verdict::Drop);
++        assert_eq!(g.judge(6100 * MS, 3740 * MS), Verdict::Drop);
++        assert_eq!(g.judge(6210 * MS, 3845 * MS), Verdict::Resync(118));
++        assert_eq!(g.judge(6230 * MS, 3870 * MS), Verdict::Send);
++        assert_eq!(g.judge(9000 * MS, 6640 * MS), Verdict::Send);
++    }
++
+     #[test]
+     fn every_second_byte_leads_on_the_wire() {
+         assert_eq!(
+diff --git a/native/crates/livi-output/src/gst.rs b/native/crates/livi-output/src/gst.rs
+index 1e341c20..524300df 100644
+--- a/native/crates/livi-output/src/gst.rs
++++ b/native/crates/livi-output/src/gst.rs
+@@ -3,7 +3,7 @@
+ // Additional terms: see NOTICE
+ 
+ use livi_audio::file::FileDecoder;
+-use livi_audio::player::uplink::{SocketTap, Uplink, UplinkConfig as UplinkPipeline};
++use livi_audio::player::uplink::{self, SocketTap, Uplink, UplinkConfig as UplinkPipeline};
+ use livi_audio::player::{Config as AudioPipeline, Player as AudioPipelinePlayer};
+ use livi_audio::stream::AudioSink;
+ use livi_output_proto::{Decoders, Probe};
+@@ -192,6 +192,10 @@ impl Outside for Gst {
+                     .as_deref(),
+             );
+             let device = cfg.device.clone();
++            // OpenP2000: LIVI_UPLINK_PREWARM=1 (or a device name) also runs the
++            // microphone path once, after the outputs (livi_audio uplink::prewarm).
++            let mic = uplink::prewarm_device(std::env::var("LIVI_UPLINK_PREWARM").ok().as_deref());
++            let mic_rate = rates.first().copied().unwrap_or(24000);
+             PREWARM.call_once(|| {
+                 std::thread::spawn(move || {
+                     for clock_rate in rates {
+@@ -208,6 +212,13 @@ impl Outside for Gst {
+                             codec_data: Vec::new(),
+                         });
+                     }
++                    if let Some(device) = mic {
++                        uplink::prewarm(
++                            mic_rate,
++                            device.as_deref(),
++                            std::time::Duration::from_secs(1),
++                        );
++                    }
+                 });
+             });
+         }

@@ -34,6 +34,12 @@
 #   AP_PASSPHRASE_FILE). Our template has none: then per unit, from the flash
 #   state (/r/state/wifi/passphrase) or made here from the kernel RNG and
 #   saved there (fc_passphrase below). Never in a tracked file, never printed.
+#   the band, channel and country: from the owner's Wi-Fi country setting
+#     (the flash state's root/var/lib/openp2000/wifi-country.conf, written by
+#     the web interface and kept by p2000-state flash-sync) and the in-car
+#     table /lib/p2000/wifi-country.tab; no setting: 2.4 GHz channel 6 under
+#     the worldwide domain. Applied to every carry before net_up, whatever its
+#     source (fc_ap_apply below; research/wifi-country-20261212.md).
 #   fixed: wlan0.addr  192.168.43.1 255.255.255.0 (the stock UI's address)
 #   ssh-provisioned    empty; only when userdata held an owner credential or
 #                      owner keys (the unit had SSH before the Settings page)
@@ -77,13 +83,25 @@ FC_RANDOM=${FC_RANDOM:-/dev/random}
 FC_ALPHA=abcdefghijkmnpqrstuvwxyz23456789
 FC_ADDR="192.168.43.1 255.255.255.0"
 # The stock UI's settings for its CarPlay access point (MsnCoreApp::enableHostApd
-# with mode 1, 5 GHz as on this unit): these keys are replaced in the template;
-# ssid is carplay_ + the last four hex digits of wlan0's address (stock: of the
-# Bluetooth address). The template's own wpa_passphrase line is kept (the stock
-# UI sets the same value: research/cold-start-credentials.md, section 2); a
-# template without one gets the unit's own (fc_passphrase).
+# with mode 1): these keys are replaced in the template; ssid is carplay_ + the
+# last four hex digits of wlan0's address (stock: of the Bluetooth address). The
+# template's own wpa_passphrase line is kept (the stock UI sets the same value:
+# research/cold-start-credentials.md, section 2); a template without one gets the
+# unit's own (fc_passphrase). The band, channel and country are not here: they
+# come from the owner's country setting and the in-car table (fc_ap_apply).
 FC_AP_KEYS="ssid preamble hw_mode channel dtim_period ht_capab ieee80211n wmm_enabled bssid vendor_elements"
-FC_AP_SET="preamble=1 hw_mode=a channel=36 dtim_period=1 ht_capab=[SHORT-GI-20][SHORT-GI-40] ieee80211n=1 wmm_enabled=1 vendor_elements=DD0800A0400000020023"
+FC_AP_SET="preamble=1 dtim_period=1 ieee80211n=1 wmm_enabled=1 vendor_elements=DD0800A0400000020023"
+# The Wi-Fi country (research/wifi-country-20261212.md): the in-car table, the
+# owner's setting (one line "country=XX"; 00 or no file = not set), and a short
+# note of what the access point runs, for the web interface (nothing secret).
+# The regulatory domain is set by hostapd itself (country_code=, ieee80211d=1):
+# its NL80211_CMD_REQ_SET_REG ends in the same regulatory_hint_user() as the
+# kernel parameter cfg80211.ieee80211_regdom, which is now "00" (worldwide).
+FC_COUNTRY_TAB=${FC_COUNTRY_TAB:-/lib/p2000/wifi-country.tab}
+FC_COUNTRY_FILE=${FC_COUNTRY_FILE:-$FC_STATE/root/var/lib/openp2000/wifi-country.conf}
+FC_AP_INFO=${FC_AP_INFO:-/run/p2000-ap.info}
+# keys of a carry's hostapd.conf that fc_ap_apply replaces (band, channel, width, country)
+FC_BAND_KEYS="hw_mode channel ht_capab country_code country3 ieee80211d ieee80211h ieee80211ac vht_oper_chwidth vht_oper_centr_freq_seg0_idx vht_capab"
 # How long the access point step waits for wlan0 (its address names the
 # network). 150 s: the Wi-Fi watcher (wifi-watch.sh) starts repairing a
 # missing wlan0 at 30 s and its USB steps take up to about 25 s each, so the
@@ -305,6 +323,9 @@ fc_build() {
 		grep -v -E '^[[:space:]]*(#|$)' "$FC_WORK/ap.template" | grep -v -E "^($re)="
 		echo "ssid=carplay_$sfx"
 		for kv in $FC_AP_SET; do echo "$kv"; done
+		# band, channel, country (carry_start's fc_ap_apply sets the same again
+		# and logs it; here so that the file is complete by itself)
+		fc_ap_band; printf '%s\n' "$fc_ap_lines"
 		[ ! -f "$FC_WORK/ap.pass" ] || { printf 'wpa_passphrase='; cat "$FC_WORK/ap.pass"; echo; }
 	} > "$FC_WORK/hostapd.conf"
 	rm -f "$FC_WORK/ap.template" "$FC_WORK/ap.pass"
@@ -317,6 +338,94 @@ fc_build() {
 
 flash_carry() { ( umask 077; fc_build ); }
 
+# ---- the Wi-Fi country (research/wifi-country-20261212.md) -------------------------
+# fc_country: fc_cc = the owner's choice from $FC_COUNTRY_FILE: its first
+# "country=" line if the file is a regular file (not a link) of at most 256
+# bytes and the value is two capital letters; 00 otherwise (not set). fc_cc_why
+# says why a file that is there was not used.
+fc_country() {
+	fc_cc=00 fc_cc_why=
+	f=$FC_COUNTRY_FILE
+	[ -e "$f" ] || [ -L "$f" ] || return 0
+	if [ -L "$f" ] || [ ! -f "$f" ]; then fc_cc_why="the setting is not a regular file"; return 0; fi
+	n=$(wc -c < "$f" 2>/dev/null) || n=999
+	n=$((n))
+	[ "$n" -le 256 ] || { fc_cc_why="the setting file is too large"; return 0; }
+	v=$(sed -n 's/^country=//p' "$f" | head -n 1 | tr -d '\r')
+	case $v in
+	'' | 00) ;;
+	[A-Z][A-Z]) fc_cc=$v ;;
+	*) fc_cc_why="the setting is not a country code" ;;
+	esac
+}
+
+# fc_row CC: the in-car table's row for CC, checked: fc_name fc_band fc_chan.
+# Accepted only band 2.4 with channel 1, 6 or 11, or band 5 with channel 36,
+# and cap "-" (rtw88 cannot hold a power cap: the table's header). Else 1.
+fc_row() {
+	fc_name= fc_band= fc_chan=
+	[ -f "$FC_COUNTRY_TAB" ] || return 1
+	r=$(awk -F'|' -v c="$1" '/^[[:space:]]*(#|$)/ { next } $1 == c { print $2 "|" $3 "|" $4 "|" $5; exit }' "$FC_COUNTRY_TAB" 2>/dev/null)
+	[ -n "$r" ] || return 1
+	nm=${r%%|*}; r=${r#*|}
+	b=${r%%|*}; r=${r#*|}
+	ch=${r%%|*}; cap=${r#*|}
+	[ "$cap" = - ] || return 1
+	case $b:$ch in 2.4:1 | 2.4:6 | 2.4:11 | 5:36) ;; *) return 1 ;; esac
+	fc_name=$nm fc_band=$b fc_chan=$ch
+}
+
+# fc_ap_band: the access point's band settings for the owner's choice:
+# fc_ap_lines (hostapd lines), fc_ap_desc (for the log), fc_ap_cc (the country
+# in use, 00 = worldwide). A country without a usable row gets the 00 row;
+# without a usable 00 row (no table), 2.4 GHz channel 6 all the same.
+fc_ap_band() {
+	fc_country
+	fc_ap_cc=$fc_cc fc_ap_why=$fc_cc_why
+	if [ "$fc_ap_cc" != 00 ] && ! fc_row "$fc_ap_cc"; then
+		fc_ap_why="no usable row for $fc_ap_cc in the in-car table"
+		fc_ap_cc=00
+	fi
+	if [ "$fc_ap_cc" = 00 ] && ! fc_row 00; then
+		fc_band=2.4 fc_chan=6
+		fc_ap_why="${fc_ap_why:+$fc_ap_why; }no usable worldwide row in the in-car table"
+	fi
+	if [ "$fc_band" = 5 ]; then fc_ap_lines="hw_mode=a"; else fc_ap_lines="hw_mode=g"; fi
+	fc_ap_lines="$fc_ap_lines
+channel=$fc_chan
+ht_capab=[SHORT-GI-20][SHORT-GI-40]"
+	if [ "$fc_ap_cc" = 00 ]; then
+		fc_ap_desc="$fc_band GHz channel $fc_chan, 20 MHz, no country set (worldwide domain 00)"
+	else
+		fc_ap_lines="$fc_ap_lines
+country_code=$fc_ap_cc
+ieee80211d=1"
+		fc_ap_desc="$fc_band GHz channel $fc_chan, 20 MHz, country $fc_ap_cc"
+	fi
+	[ -z "$fc_ap_why" ] || fc_ap_desc="$fc_ap_desc ($fc_ap_why)"
+}
+
+# fc_ap_apply: the band settings into the carry's hostapd.conf ($FC_OUT), for
+# every source of the carry (kboot, a stick's p2000-carry.cpio, the flash
+# carry): the keys of FC_BAND_KEYS are dropped and fc_ap_band's lines added,
+# through a 0600 file in the same directory. $FC_AP_INFO (country, band,
+# channel; nothing secret) tells the web interface what runs.
+fc_ap_apply() {
+	h=$FC_OUT/hostapd.conf
+	[ -f "$h" ] && [ ! -L "$h" ] || { say "wifi country: no hostapd.conf in the carry, nothing to set"; return 0; }
+	fc_ap_band
+	re=
+	for k in $FC_BAND_KEYS; do re="$re${re:+|}$k"; done
+	if (umask 077; { grep -v -E "^[[:space:]]*($re)=" "$h"; printf '%s\n' "$fc_ap_lines"; } > "$h.new") && mv -f "$h.new" "$h"; then
+		printf 'country=%s\nband=%s\nchannel=%s\n' "$fc_ap_cc" "$fc_band" "$fc_chan" > "$FC_AP_INFO" 2>/dev/null
+		say "wifi country: access point on $fc_ap_desc"
+	else
+		rm -f "$h.new"
+		say "wifi country: rewriting hostapd.conf FAILED; it is used as it is"
+	fi
+	return 0
+}
+
 # carry_start (replaces the install init's): /carry from kboot or the stick if
 # it is there, else this; at most once per boot.
 carry_start() {
@@ -324,10 +433,10 @@ carry_start() {
 	: > "$FC_STARTED"
 	if [ -d "$FC_OUT" ]; then
 		say "carry archive present: bringing up Wi-Fi and SSH"
-		(net_up; echo "$?" > "$FC_NETSTATUS") &
+		(fc_ap_apply; net_up; echo "$?" > "$FC_NETSTATUS") &
 	else
 		say "no carry archive: reading the unit's flash (userdata, and the stock root or our root image's copy of its files; read-only)"
-		(if flash_carry; then net_up; echo "$?" > "$FC_NETSTATUS"; else echo none > "$FC_NETSTATUS"; fi) &
+		(if flash_carry; then fc_ap_apply; net_up; echo "$?" > "$FC_NETSTATUS"; else echo none > "$FC_NETSTATUS"; fi) &
 	fi
 }
 

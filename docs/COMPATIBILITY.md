@@ -62,11 +62,14 @@ How to read this table:
 - **Other variables on a CIC car.** Another MCU firmware version (the vendor
   has published CIC versions from v1.5 to v3.8), a unit without the DSP
   option and another hardware revision are also untested.
-- **Wi-Fi country.** The release images are fixed to Australia, on 5 GHz
-  channel 36. No other country has been tried, and outside Australia the
-  setting may not match the local radio rules: in Canada it is not allowed
-  in a car, and in the EU only at a lower power, which the images do not
-  limit themselves to
+- **Wi-Fi country.** Without a country chosen the access point runs on
+  2.4 GHz channel 6, allowed in a car in every market checked. The owner
+  chooses the country in the web interface: Australia, New Zealand and the
+  United States get 5 GHz channel 36, every other country stays on 2.4 GHz
+  (in Canada 5 GHz is not allowed in an aftermarket unit in a car; in the
+  EU only at 40 mW, which the unit's Wi-Fi driver cannot hold). Built, not
+  yet confirmed on the car; only Australia on 5 GHz channel 36 has run on a
+  car, with release 0.3.0's fixed setting
   ([SAFETY.md](SAFETY.md#radio)).
 - **Left-hand drive** is a CarPlay layout setting, not a different system,
   and is expected to work. Only right-hand drive has run on a car so far.
