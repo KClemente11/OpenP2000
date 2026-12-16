@@ -35,9 +35,12 @@ unless these notes say so.
   short animation that redraws only the part of the screen that changed;
   `OPENP2000_MOTION=0` turns the animation off and `OPENP2000_ACCENT`
   (`amber`, `ice`, `red`, `white` or an RGB hex colour) changes the accent.
-  It uses the same software renderer as before, no GPU. Built and checked in
-  the simulator; not yet run on the car, and its speed on the unit is not
-  yet measured.
+  Text is set in Roboto Medium, and the Light and Medium weights the design
+  asks for now render (two font files had the wrong family name, so they
+  fell back to Regular). About shows long values in full, and no settings
+  label is cut short. It uses the same software renderer as before, no GPU.
+  A first build ran well on the car; these text changes are checked in the
+  simulator only, and its speed on the unit is not yet measured.
 
 - **No debugging traces in the kernel.** The USB trace and `usbmon` added
   while wired CarPlay was debugged, and the H.264 decoder's per-job trace

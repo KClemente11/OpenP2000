@@ -16,7 +16,7 @@ Tested offline: the ARMv7 build, the P2000 simulator's --check under QEMU (1280x
  .../livi-ui/examples/openp2000_simulator.rs   | 200 ++++++-----
  .../examples/p2000-art/svg-sources.sha256     |   6 +-
  native/crates/livi-ui/ui/amber.slint          |  59 ++++
- native/crates/livi-ui/ui/app.slint            |  15 +-
+ native/crates/livi-ui/ui/app.slint            |  17 +-
  native/crates/livi-ui/ui/assets/README.md     |  16 +-
  .../livi-ui/ui/assets/amber/assistant.png     | Bin 0 -> 30978 bytes
  .../crates/livi-ui/ui/assets/amber/call.png   | Bin 0 -> 27523 bytes
@@ -49,17 +49,19 @@ Tested offline: the ARMv7 build, the P2000 simulator's --check under QEMU (1280x
  native/crates/livi-ui/ui/overlays.slint       |  72 ++--
  native/crates/livi-ui/ui/projection.slint     |  44 ++-
  native/crates/livi-ui/ui/reverse.slint        |  86 +----
- .../crates/livi-ui/ui/settings/controls.slint |  18 +-
- .../livi-ui/ui/settings/equalizer.slint       |  14 +-
+ .../crates/livi-ui/ui/settings/actions.slint  |   2 +-
+ .../crates/livi-ui/ui/settings/controls.slint |  20 +-
+ .../livi-ui/ui/settings/equalizer.slint       |  16 +-
  .../crates/livi-ui/ui/settings/fields.slint   |  45 ++-
+ .../crates/livi-ui/ui/settings/header.slint   |   2 +-
  .../crates/livi-ui/ui/settings/metrics.slint  |   6 +-
  native/crates/livi-ui/ui/settings/row.slint   |  31 +-
  native/crates/livi-ui/ui/settings/view.slint  |  97 ++++--
- native/crates/livi-ui/ui/setup.slint          |   4 +-
+ native/crates/livi-ui/ui/setup.slint          |   6 +-
  native/crates/livi-ui/ui/theme.slint          |  47 +--
  platform/p2000/simulator.py                   |   4 +-
  platform/p2000/tests/test_amber.py            | 105 ++++++
- 51 files changed, 844 insertions(+), 518 deletions(-)
+ 53 files changed, 851 insertions(+), 523 deletions(-)
  create mode 100644 native/crates/livi-ui/ui/amber.slint
  create mode 100644 native/crates/livi-ui/ui/assets/amber/assistant.png
  create mode 100644 native/crates/livi-ui/ui/assets/amber/call.png
@@ -633,7 +635,7 @@ index 00000000..e1fea940
 +    }
 +}
 diff --git a/native/crates/livi-ui/ui/app.slint b/native/crates/livi-ui/ui/app.slint
-index 9eb4463a..b16a13ed 100644
+index 9eb4463a..2ffe80e5 100644
 --- a/native/crates/livi-ui/ui/app.slint
 +++ b/native/crates/livi-ui/ui/app.slint
 @@ -47,8 +47,6 @@ export component AppWindow inherits Window {
@@ -645,7 +647,15 @@ index 9eb4463a..b16a13ed 100644
      out property <length> home-media-note-size: home.media-note-size;
      in property <bool> home-media-enabled: true;
      callback home-open(HomeTile);
-@@ -188,7 +186,7 @@ export component AppWindow inherits Window {
+@@ -142,6 +140,7 @@ export component AppWindow inherits Window {
+ 
+     title: root.product-name;
+     default-font-family: "Roboto";
++    default-font-weight: 500;
+     preferred-width: 1600px;
+     preferred-height: 600px;
+     min-width: 320px;
+@@ -188,7 +187,7 @@ export component AppWindow inherits Window {
      if !root.nav-hidden && !root.reversing: Rectangle {
          y: 0px;
          height: root.chrome-height;
@@ -654,7 +664,7 @@ index 9eb4463a..b16a13ed 100644
          Image {
              x: 24px * Ui.nbt-scale;
              y: 7px * Ui.nbt-scale;
-@@ -208,12 +206,12 @@ export component AppWindow inherits Window {
+@@ -208,12 +207,12 @@ export component AppWindow inherits Window {
              }
          }
          Text {
@@ -671,7 +681,7 @@ index 9eb4463a..b16a13ed 100644
              vertical-alignment: center;
              overflow: elide;
          }
-@@ -401,6 +399,9 @@ export component AppWindow inherits Window {
+@@ -401,6 +400,9 @@ export component AppWindow inherits Window {
          height: root.height;
      }
  
@@ -681,6 +691,14 @@ index 9eb4463a..b16a13ed 100644
      ConnectOverlay {
          window-width: root.width;
          visible: !root.reversing && OverlayState.connect-alpha > 0;
+@@ -424,6 +426,7 @@ export component SecondaryWindow inherits Window {
+     title: root.window-title;
+     in property <string> empty-label: "No content on this screen";
+     default-font-family: "Roboto";
++    default-font-weight: 500;
+     background: root.has-dashboard ? transparent : #000000;
+ 
+     property <bool> banded: root.has-dashboard && DashState.enabled && DashState.strip;
 diff --git a/native/crates/livi-ui/ui/assets/README.md b/native/crates/livi-ui/ui/assets/README.md
 index 5b7ec6ad..994f5b22 100644
 --- a/native/crates/livi-ui/ui/assets/README.md
@@ -78073,7 +78091,7 @@ zXEKyB<T8W<*_jOK3>iRqKZbmUBA^&ZT{uuQ1t^v=`BJm_<oIT($&;JaCVMs;sip!|
 omjYEJ0@VfqbtD0C2@oqFn>)F#X)`x7&|V<;pT&?ec_Xg~00#~{XaE2J
 
 diff --git a/native/crates/livi-ui/ui/home.slint b/native/crates/livi-ui/ui/home.slint
-index 5a915379..631f3637 100644
+index 5a915379..dea03ba7 100644
 --- a/native/crates/livi-ui/ui/home.slint
 +++ b/native/crates/livi-ui/ui/home.slint
 @@ -2,185 +2,70 @@
@@ -78280,7 +78298,7 @@ index 5a915379..631f3637 100644
 +        width: parent.width * 0.63;
 +        text: root.tile == HomeTile.carplay ? "CarPlay" : root.tile == HomeTile.media ? "Media" : "Settings";
 +        font-size: min(54px * root.s, min(parent.width * 0.128, parent.height * 0.44));
-+        font-weight: root.selected ? 700 : 400;
++        font-weight: root.selected ? 700 : 500;
 +        color: Theme.text;
 +        vertical-alignment: center;
 +        overflow: elide;
@@ -78894,8 +78912,21 @@ index 84142558..b18cd3df 100644
 -        }
      }
  }
+diff --git a/native/crates/livi-ui/ui/settings/actions.slint b/native/crates/livi-ui/ui/settings/actions.slint
+index 583dda68..93fb1493 100644
+--- a/native/crates/livi-ui/ui/settings/actions.slint
++++ b/native/crates/livi-ui/ui/settings/actions.slint
+@@ -33,7 +33,7 @@ export component RowButton inherits Rectangle {
+     label := Text {
+         text: root.text;
+         font-size: max(16px, Metrics.row-font * 0.85);
+-        font-weight: 400;
++        font-weight: 500;
+         letter-spacing: 0.4px;
+         color: root.lit ? #ffffff : Theme.text;
+     }
 diff --git a/native/crates/livi-ui/ui/settings/controls.slint b/native/crates/livi-ui/ui/settings/controls.slint
-index 8efc4796..38d70f2f 100644
+index 8efc4796..4e5d9c6b 100644
 --- a/native/crates/livi-ui/ui/settings/controls.slint
 +++ b/native/crates/livi-ui/ui/settings/controls.slint
 @@ -45,6 +45,7 @@ export global SliderGrab {
@@ -78945,8 +78976,17 @@ index 8efc4796..38d70f2f 100644
      if root.has-icon: Image {
          x: root.pill * 0.4;
          y: (parent.height - self.height) / 2;
+@@ -106,7 +116,7 @@ export component Slider inherits Rectangle {
+         y: 0px;
+         text: root.text;
+         font-size: root.small ? Metrics.pill-font-small : Metrics.pill-font;
+-        font-weight: 400;
++        font-weight: 500;
+         color: Theme.text;
+     }
+     touch := TouchArea {
 diff --git a/native/crates/livi-ui/ui/settings/equalizer.slint b/native/crates/livi-ui/ui/settings/equalizer.slint
-index 0dc72072..92d982a9 100644
+index 0dc72072..b1ee04c8 100644
 --- a/native/crates/livi-ui/ui/settings/equalizer.slint
 +++ b/native/crates/livi-ui/ui/settings/equalizer.slint
 @@ -155,14 +155,14 @@ export component EqualizerBody inherits Rectangle {
@@ -78967,15 +79007,17 @@ index 0dc72072..92d982a9 100644
              height: abs(root.gy(g) - root.zero-y);
              background: parent.on ? Theme.primary : Theme.primary.with-alpha(0.38);
          }
-@@ -172,7 +172,7 @@ export component EqualizerBody inherits Rectangle {
+@@ -172,8 +172,8 @@ export component EqualizerBody inherits Rectangle {
              height: root.label-h;
              text: root.labels[i];
              color: parent.on ? Theme.primary : Theme.text-secondary;
 -            font-size: 14px;
+-            font-weight: parent.on ? 700 : 400;
 +            font-size: 17px;
-             font-weight: parent.on ? 700 : 400;
++            font-weight: parent.on ? 700 : 500;
              horizontal-alignment: center;
              vertical-alignment: center;
+         }
 @@ -190,7 +190,7 @@ export component EqualizerBody inherits Rectangle {
          fit: fill;
          commands: root.curve;
@@ -79088,6 +79130,19 @@ index 1e58f095..3cfd5600 100644
      }
  }
  
+diff --git a/native/crates/livi-ui/ui/settings/header.slint b/native/crates/livi-ui/ui/settings/header.slint
+index 3c5fa878..db225ec1 100644
+--- a/native/crates/livi-ui/ui/settings/header.slint
++++ b/native/crates/livi-ui/ui/settings/header.slint
+@@ -47,7 +47,7 @@ export component SettingsHeader inherits Rectangle {
+         text: root.title;
+         color: Theme.text;
+         font-size: Metrics.title-px;
+-        font-weight: 400;
++        font-weight: 500;
+         horizontal-alignment: left;
+         vertical-alignment: center;
+         overflow: elide;
 diff --git a/native/crates/livi-ui/ui/settings/metrics.slint b/native/crates/livi-ui/ui/settings/metrics.slint
 index e92f14a7..5c3fc755 100644
 --- a/native/crates/livi-ui/ui/settings/metrics.slint
@@ -79111,7 +79166,7 @@ index e92f14a7..5c3fc755 100644
      out property <length> swatch-w: clampf(40, 8 * vh, 56) * 1px;
      out property <length> swatch-h: clampf(20, 4 * vh, 28) * 1px;
 diff --git a/native/crates/livi-ui/ui/settings/row.slint b/native/crates/livi-ui/ui/settings/row.slint
-index 8dc1ec21..5eb5c042 100644
+index 8dc1ec21..63381048 100644
 --- a/native/crates/livi-ui/ui/settings/row.slint
 +++ b/native/crates/livi-ui/ui/settings/row.slint
 @@ -86,16 +86,17 @@ export component RowFrame inherits Rectangle {
@@ -79172,7 +79227,7 @@ index 8dc1ec21..5eb5c042 100644
 -                color: root.highlighted ? #ffffff : root.alert ? #f44336 : Theme.text;
 +                color: root.highlighted ? Theme.text : root.alert ? #f44336 : Theme.text;
                  font-size: Metrics.row-font;
-+                font-weight: root.highlighted ? 700 : 400;
++                font-weight: root.highlighted ? 700 : 500;
                  vertical-alignment: center;
                  overflow: elide;
              }
@@ -79340,7 +79395,7 @@ index 4c0f4c06..95e20744 100644
                          text: SettingsState.level-text;
                          moved(v) => { SettingsState.level-moved(v); }
 diff --git a/native/crates/livi-ui/ui/setup.slint b/native/crates/livi-ui/ui/setup.slint
-index 272bd1c0..c138be12 100644
+index 272bd1c0..0758352e 100644
 --- a/native/crates/livi-ui/ui/setup.slint
 +++ b/native/crates/livi-ui/ui/setup.slint
 @@ -48,7 +48,7 @@ component SetupButton inherits Rectangle {
@@ -79361,6 +79416,15 @@ index 272bd1c0..c138be12 100644
                  }
                  Rectangle {
                      y: parent.height - 1px;
+@@ -210,7 +210,7 @@ export component SetupPage inherits Rectangle {
+             text: SetupState.title;
+             color: Theme.text;
+             font-size: 40px * root.s;
+-            font-weight: 400;
++            font-weight: 500;
+             wrap: word-wrap;
+         }
+         for line in SetupState.lines: Text {
 diff --git a/native/crates/livi-ui/ui/theme.slint b/native/crates/livi-ui/ui/theme.slint
 index d77e92ed..17700973 100644
 --- a/native/crates/livi-ui/ui/theme.slint
