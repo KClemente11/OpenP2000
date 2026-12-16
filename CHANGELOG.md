@@ -12,6 +12,33 @@ the About page shows `0.3.0-alpha`. An empty `release/STAGE` ends that.
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.4.0 (2026-12-16)
+
+Second alpha release: the new Amber interface, wired CarPlay, the Wi-Fi
+country setting and first-start setup. **P2000 only; never install on a
+P3000 (green case).** Experimental, at your own risk: read
+[docs/SAFETY.md](https://github.com/gozmanyoni/OpenP2000/blob/main/docs/SAFETY.md)
+and keep a recovery stick ready. Each item below says whether it was
+confirmed on the car; the release image itself has not been run on the car
+unless these notes say so.
+
+- **New interface: Amber.** The car screen has a new look in warm amber,
+  made for the iDrive knob: a vertical menu on the left, and on the right a
+  preview of what is selected (the phone's state, what is playing with its
+  album art, or a summary of the setting, such as the saved 16-band
+  equalizer curve). It covers Home, CarPlay's connection screens, Media,
+  devices, Settings (equalizer with a preview of each preset, volume, camera
+  settings with pictures of the car, system, first-start setup) and the
+  reverse view's guide lines and parking sensors. The focus moves with a
+  short animation that redraws only the part of the screen that changed;
+  `OPENP2000_MOTION=0` turns the animation off and `OPENP2000_ACCENT`
+  (`amber`, `ice`, `red`, `white` or an RGB hex colour) changes the accent.
+  It uses the same software renderer as before, no GPU. Built and checked in
+  the simulator; not yet run on the car, and its speed on the unit is not
+  yet measured.
+
 - **No debugging traces in the kernel.** The USB trace and `usbmon` added
   while wired CarPlay was debugged, and the H.264 decoder's per-job trace
   switch (`hantro_vpu.ark_trace`, off by default), are gone. The fix that made

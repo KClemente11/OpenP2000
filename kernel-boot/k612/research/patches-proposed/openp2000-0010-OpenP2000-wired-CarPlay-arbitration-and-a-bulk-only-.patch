@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 07:43:17 +1100
-Subject: [PATCH 10/16] OpenP2000: wired CarPlay arbitration and a bulk-only
+Subject: [PATCH 10/17] OpenP2000: wired CarPlay arbitration and a bulk-only
  NCM bridge
 
 Bluetooth holds its CarPlayStartSession while a phone on the cable is still

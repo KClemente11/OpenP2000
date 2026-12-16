@@ -6,7 +6,7 @@ Subject: [PATCH 17/17] OpenP2000: amber rotary UI, media, settings and parking
 
 Preserve the upstream phone clock, setup flow and focus model. Add artwork and short motion on the partial repaint path. Preview selected preset curves without sending a change. Keep reverse overlays event driven.
 
-Tested: nine offline resources and tooling checks. Not tested: Slint, ARM, hardware. Docker denied.
+Tested offline: the ARMv7 build, the P2000 simulator's --check under QEMU (1280x480), the host Rust tests, the platform/p2000 Python tests (including full against partial repaint with motion on and off) and art-check. Not run on the unit.
 ---
  docs/SESSION_HANDOFF.md                       |  14 +-
  .../livi-ui/examples/openp2000/artwork.rs     |  10 +-

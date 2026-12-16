@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 09:47:12 +1100
-Subject: [PATCH 03/16] OpenP2000: core and helper options for the P2000
+Subject: [PATCH 03/17] OpenP2000: core and helper options for the P2000
 
 The P2000 config profile (livi-core --features p2000), start-time options
 (helper first, external access point, log uptime, no update checker, no

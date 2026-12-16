@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Yoni Gozman <70152912+gozmanyoni@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 13:26:48 +1100
-Subject: [PATCH 16/16] OpenP2000: the CarPlay button back to the car shows the
+Subject: [PATCH 16/17] OpenP2000: the CarPlay button back to the car shows the
  OpenP2000 ring
 
 The default pictures of the phone's button back to the car (config
