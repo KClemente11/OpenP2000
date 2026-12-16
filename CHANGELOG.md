@@ -4,7 +4,8 @@ Versions follow `VERSION`. To release: write what changed under
 "Unreleased", run `python3 release/bump-version.py patch|minor|major`, commit
 and push to main. CI then builds the release images and publishes the
 release with that version's section as its notes. Every other push to main
-refreshes the rolling "latest build of main" pre-release.
+refreshes the rolling "latest build of main" pre-release, unless the message
+of its last commit contains `[skip release]` (tests only, no build).
 
 All releases are alpha for now: `release/STAGE` holds `alpha`, so version
 0.3.0 is published as `v0.3.0-alpha`, marked as a pre-release on GitHub, and
@@ -120,6 +121,14 @@ unless these notes say so.
   [iPhone 17 CarPlay fix page](https://www.mr12volt.com/pages/iphone-17-series-carplay-disconnection-fix),
   which publishes P2000 update packages per car brand (P2000 only, never a
   P3000). That package has not been tried as a way back from OpenP2000.
+
+- **Commits are signed off (DCO).** Contributions now need a
+  `Signed-off-by` line that certifies the Developer Certificate of Origin;
+  a `DCO` check on pull requests tests every commit. There is no contributor
+  licence agreement. See `CONTRIBUTING.md`.
+- **Pushes that skip the release build.** `[skip release]` in the message
+  of a push's last commit runs the tests on main but no build and no
+  release. See `docs/BUILDING.md`.
 
 ## 0.3.0 (2026-12-12)
 
