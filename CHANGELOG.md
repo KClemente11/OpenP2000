@@ -21,9 +21,11 @@ Second alpha release: the new Amber interface, wired CarPlay, the Wi-Fi
 country setting and first-start setup. **P2000 only; never install on a
 P3000 (green case).** Experimental, at your own risk: read
 [docs/SAFETY.md](https://github.com/gozmanyoni/OpenP2000/blob/main/docs/SAFETY.md)
-and keep a recovery stick ready. Each item below says whether it was
-confirmed on the car; the release image itself has not been run on the car
-unless these notes say so.
+and keep a recovery stick ready. A release candidate with the same
+software (the third, built on 16 December 2026) was installed on the car
+from a stick on 17 December 2026, and it works well. Each item
+below says whether it was confirmed on the car; an item that still says
+"not yet confirmed" was not checked on its own in that test.
 
 - **New interface: Amber.** The car screen has a new look in warm amber,
   made for the iDrive knob: a vertical menu on the left, and on the right a
@@ -39,14 +41,17 @@ unless these notes say so.
   Text is set in Roboto Medium, and the Light and Medium weights the design
   asks for now render (two font files had the wrong family name, so they
   fell back to Regular). About shows long values in full, and no settings
-  label is cut short. It uses the same software renderer as before, no GPU.
-  A first build ran well on the car; these text changes are checked in the
-  simulator only, and its speed on the unit is not yet measured.
+  label is cut short. Settings pages without a picture of their own show the
+  OpenP2000 emblem from a ready-made bitmap instead of redrawing it from its
+  vector source on every frame. It uses the same software renderer as
+  before, no GPU. Confirmed on the car (17 December 2026), with these text
+  fixes; its frame rate on the unit has not been measured.
 
 - **No debugging traces in the kernel.** The USB trace and `usbmon` added
   while wired CarPlay was debugged, and the H.264 decoder's per-job trace
   switch (`hantro_vpu.ark_trace`, off by default), are gone. The fix that made
-  wired CarPlay work stays. Built, not yet confirmed on the car.
+  wired CarPlay work stays. Confirmed on the car: the release candidates of
+  16 and 17 December 2026 run this kernel.
 - **Wired CarPlay works.** Plugging the iPhone into the unit's USB port
   starts CarPlay over the cable, with music and Siri; confirmed on the car
   (2026-12-16). It is on in the release images (0.3.0 had it off), and the

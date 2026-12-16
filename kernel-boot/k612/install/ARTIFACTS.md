@@ -16,9 +16,9 @@
 > new `branding/bootlogo.jpg` is 10,611 bytes (`3b721bee…`); the next NAND root moves a flash
 > state's `var/lib/openmmi/*.conf` to `var/lib/openp2000/` once (`install/nand-root.sh` state_migrate).
 
-## OpenP2000 0.4.0-alpha third release candidate: baked Settings preview emblem (built 2026-12-16; offline only, NOT run on the unit)
+## OpenP2000 0.4.0-alpha third release candidate: baked Settings preview emblem (built 2026-12-16; flashed on the car 2026-12-17)
 
-Built, not confirmed on the car. `release/build-release.sh` of commit `f9a57517` (branch
+Flashed from a stick on the owner's car on 2026-12-17: it works well (owner's report). `release/build-release.sh` of commit `f9a57517` (branch
 `claude/amber-ui-release-integration-039495`), Apple Silicon Mac, Docker Desktop arm64, 2,152 s,
 exit 0, every gate passed.
 
